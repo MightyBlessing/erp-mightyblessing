@@ -143,11 +143,12 @@ function daysBetween(from: string, to: string) {
    매시간 울리면 그 사람은 다음부터 이 알림을 안 본다. */
 async function nag() {
   const t = todayKST();
-  const [dd, ev, ap, cf, mem] = await Promise.all([
+  const [dd, ev, ap, cf, pe, mem] = await Promise.all([
     docs("docs"),
     docs("events"),
     docs("approvals"),
     docs("config"),
+    docs("people"),
     memberMap(),
   ]);
 
@@ -184,8 +185,17 @@ async function nag() {
     );
   });
 
-  /* 정산 — 회계가 전원 끝나야 대표 차례가 된다. 화면과 같은 규칙이다. */
+  /* 정산 — 화면(evTurn)과 같은 규칙이다.
+     회계 전원 → 계정이 연결된 팀원 전원 확인 → 대표 → 그다음은 지급,
+     그리고 지급은 다시 회계 차례다. 결재가 끝났다고 알림이 끊기면
+     승인된 채로 돈이 안 나간 건을 아무도 안 본다. */
+  const pidUid: Record<string, string> = {};
+  pe.forEach((x) => {
+    const pr = x.data as ND;
+    if (pr && pr.uid) pidUid[x.id] = String(pr.uid);
+  });
   const okAcc: Record<string, string[]> = {};
+  const okConf: Record<string, string[]> = {};
   const okCeo: Record<string, boolean> = {};
   ap.forEach((x) => {
     const a = x.data as ND;
@@ -193,21 +203,54 @@ async function nag() {
     if (a.kind === "accounting") {
       (okAcc[a.eventId] = okAcc[a.eventId] || []).push(a.uid);
     }
+    if (a.kind === "confirm") {
+      (okConf[a.eventId] = okConf[a.eventId] || []).push(a.uid);
+    }
     if (a.kind === "ceo") okCeo[a.eventId] = true;
   });
   ev.forEach((x) => {
     const e = x.data as ND;
-    if (!e || e.status !== "submitted") return;
+    if (!e) return;
+    if (e.status !== "submitted" && e.status !== "approved") return;
     if (!accUids.length) return; /* 회계가 없으면 아무도 못 넘긴다 */
-    const done = okAcc[x.id] || [];
-    const left = accUids.filter((u) => done.indexOf(u) < 0);
-    const turn = left.length ? left : (okCeo[x.id] ? [] : ceoUids);
-    turn.forEach((u) =>
-      add(
-        u,
-        `• <${base()}#settle/${x.id}|${e.name || "행사"} 정산>${aging(e.updatedAt)}`,
-      )
-    );
+    const name = `${e.name || "행사"} 정산`;
+    const href = `<${base()}#settle/${x.id}|${name}>`;
+
+    const accDone = accUids.filter((u) => (okAcc[x.id] || []).indexOf(u) < 0);
+    /* 계정이 연결된 팀원만 확인을 누를 수 있다. 명부에만 있는 사람은
+       누를 데가 없으니 세지 않는다. */
+    const needConf: string[] = [];
+    ((e.members || []) as ND[]).forEach((m) => {
+      const u = pidUid[String(m && m.pid || "")];
+      if (u && needConf.indexOf(u) < 0) needConf.push(u);
+    });
+    const leftConf = needConf.filter((u) => (okConf[x.id] || []).indexOf(u) < 0);
+
+    const ceoDone = !!okCeo[x.id];
+    const settled = e.status === "approved" ||
+      (!accDone.length && ceoDone);
+
+    if (e.status === "paid") return;
+    if (settled) {
+      /* 결재는 끝났고 지급만 남았다 — 회계 차례 */
+      accUids.forEach((u) =>
+        add(u, `• ${href} · 지급 차례입니다${aging(e.updatedAt)}`)
+      );
+      return;
+    }
+    if (accDone.length) {
+      accDone.forEach((u) => add(u, `• ${href}${aging(e.updatedAt)}`));
+      return;
+    }
+    if (leftConf.length) {
+      leftConf.forEach((u) =>
+        add(u, `• ${href} · 내 금액 확인${aging(e.updatedAt)}`)
+      );
+      return;
+    }
+    if (!ceoDone) {
+      ceoUids.forEach((u) => add(u, `• ${href}${aging(e.updatedAt)}`));
+    }
   });
 
   const uids = Object.keys(jobs);
@@ -237,7 +280,13 @@ async function nag() {
 async function digest() {
   const t = todayKST();
   const soon = addDays(t, 1);
-  const all = await docs("docs");
+  const [all, dev, dap, dcf, dmem] = await Promise.all([
+    docs("docs"),
+    docs("events"),
+    docs("approvals"),
+    docs("config"),
+    memberMap(),
+  ]);
 
   type D = Record<string, any>;
   const exp = all.filter((x) => (x.data as D)?.type === "expense");
@@ -265,16 +314,67 @@ async function digest() {
   const late = live.filter((x) => sched(x.d) && sched(x.d) < t);
   const noPlan = live.filter((x) => !sched(x.d));
 
-  /* 결재가 멈춰 있는 것 — 올린 지 사흘이 지났는데 아직 도는 중 */
+  /* 결재가 멈춰 있는 것 — 올린 지 사흘이 지났는데 아직 도는 중.
+     status 칸만 보면 안 된다. 화면은 결재선을 보고 상태를 계산하고
+     (docStatus) 저장된 status 는 'submitted' 인 채로 둔다. 그래서
+     진작 결재가 다 끝난 문서도 DB 에는 영원히 'submitted' 이고,
+     그것만 세면 끝난 문서를 사흘째부터 평생 독촉한다. 들어가 보면
+     할 게 없다던 그 알림이 이것이다. 결재선에 아직 안 누른 사람이
+     남아 있는 것만 진짜로 멈춘 것이다. */
+  const waiting = (d: D) => {
+    const st = d.status;
+    if (st === "draft" || st === "canceled" || st === "rejected") return false;
+    const steps = (d.steps || []) as D[];
+    if (!steps.length) return false;
+    if (steps.some((s: D) => s.state === "rejected")) return false;
+    return steps.some((s: D) => s.state !== "approved");
+  };
   const stuck = all.map((x) => ({ id: x.id, d: x.data as D }))
     .filter((x) => {
-      const st = x.d.status;
-      if (st !== "submitted" && st !== "progress") return false;
-      const at = String(x.d.updatedAt || "").slice(0, 10);
+      if (!waiting(x.d)) return false;
+      const at = String(x.d.updatedAt || x.d.createdAt || "").slice(0, 10);
       return at && at < addDays(t, -3);
     });
 
-  if (!dueToday.length && !dueSoon.length && !late.length && !stuck.length) {
+  /* 행사 정산 — 결재가 다 끝났는데 지급이 안 된 것. 화면에서는
+     「승인됨 · 지급 대기」로 서 있는 건이다. 여태 아침 알림은 지출
+     결의서만 봐서, 정산은 승인되는 순간 어디에도 안 나왔다. */
+  const dRoles =
+    ((dcf.find((x) => x.id === "roles")?.data as D)?.map || {}) as Record<string, string>;
+  const dAcc = Object.keys(dRoles).filter((u) => dRoles[u] === "accounting");
+  const dOkAcc: Record<string, string[]> = {};
+  const dOkCeo: Record<string, boolean> = {};
+  dap.forEach((x) => {
+    const a = x.data as D;
+    if (!a || !a.eventId) return;
+    if (a.kind === "accounting") {
+      (dOkAcc[a.eventId] = dOkAcc[a.eventId] || []).push(a.uid);
+    }
+    if (a.kind === "ceo") dOkCeo[a.eventId] = true;
+  });
+  const payWait = dev.map((x) => ({ id: x.id, d: x.data as D }))
+    .filter((x) => {
+      const e = x.d;
+      if (!e || e.status === "paid" || e.status === "draft") return false;
+      if (e.status === "approved") return true;
+      if (e.status !== "submitted") return false;
+      if (!dAcc.length) return false;
+      return dAcc.every((u) => (dOkAcc[x.id] || []).indexOf(u) >= 0) &&
+        !!dOkCeo[x.id];
+    })
+    .map((x) => {
+      const n = daysBetween(String(x.d.updatedAt || "").slice(0, 10), t);
+      return {
+        id: x.id,
+        name: `${x.d.name || "행사"} 정산`,
+        age: n > 0 ? ` · 승인 후 ${n}일째` : "",
+      };
+    });
+
+  if (
+    !dueToday.length && !dueSoon.length && !late.length && !stuck.length &&
+    !payWait.length
+  ) {
     return { ok: true, skipped: "알릴 것이 없습니다" };
   }
 
@@ -303,9 +403,27 @@ async function digest() {
     );
   }
   if (stuck.length) {
+    const whose = (d: D) => {
+      const steps = (d.steps || []) as D[];
+      const s = steps.find((s: D) =>
+        s.state !== "approved" && s.state !== "rejected"
+      );
+      if (!s) return "";
+      const n = s.name || (dmem[String(s.uid || "")] || {}).name || "";
+      return n ? ` · ${n} 님 차례` : "";
+    };
     L.push(`*사흘 넘게 결재가 멈춰 있습니다 — ${stuck.length}건*`);
     stuck.slice(0, 5).forEach((x) =>
-      L.push(`• <${base()}#docs/${x.id}|${x.d.title || "문서"}>`)
+      L.push(
+        `• <${base()}#docs/${x.id}|${x.d.title || x.d.subject || "문서"}>` +
+          whose(x.d),
+      )
+    );
+  }
+  if (payWait.length) {
+    L.push(`*결재가 끝났는데 아직 지급 전입니다 — ${payWait.length}건*`);
+    payWait.slice(0, 8).forEach((x) =>
+      L.push(`• <${base()}#settle/${x.id}|${x.name}>${x.age}`)
     );
   }
   L.push(`:arrow_upper_right: <${base()}#acct|지출 현황 보기>`);

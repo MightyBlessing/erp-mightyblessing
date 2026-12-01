@@ -1700,6 +1700,9 @@
     var ds=document.querySelectorAll('.doc');
     for(var i=0;i<ds.length;i++){
       var d=ds[i], p=d.parentElement; if(!p) continue;
+      /* 찍는 중인 종이는 이미 A4 폭으로 펴 놓은 것이다. 여기서
+         zoom 을 덮어쓰면 PDF 가 엉뚱한 크기로 나간다. */
+      if(d.closest&&d.closest('#printroot')) continue;
       d.style.zoom='1';
       /* 칸 안쪽 폭이다. 테두리 안쪽 여백까지 빼야 종이가 안 삐져나온다. */
       var cs=getComputedStyle(p);
@@ -2677,6 +2680,15 @@
   var PDF_LIB=['https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js',
                'https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js'];
 
+  /* PDF 와 인쇄는 #printroot 라는 칸 하나를 같이 쓴다. PDF 는 장을
+     한 장씩 차례로 찍느라 몇 초가 걸리는데, 그 사이에 누가 인쇄를
+     누르거나 PDF 를 다시 누르면 그 칸이 통째로 비워진다. 찍던 장이
+     문서에서 사라지니 html2canvas 가 자기가 복사해 둔 사본에서
+     그 장을 못 찾고 죽는다 — "Unable to find element in cloned iframe".
+     가끔씩만 PDF 가 안 만들어지던 게 이것이다. 찍는 동안에는 그
+     칸을 아무도 못 건드리게 한다. */
+  var CAPTURING=false;
+
   function docFileName(d){
     var nm=[(d.no||'').replace(/[\\/:*?"<>|]/g,'-'), (d.subject||d.title||'문서')].filter(Boolean).join(' ');
     return nm.replace(/\s+/g,' ').trim();
@@ -2706,11 +2718,16 @@
   }
   function savePdf(d,btn){
     var root=document.getElementById('printroot'); if(!root)return;
+    if(CAPTURING){ flash('PDF를 만드는 중입니다. 잠시만 기다려 주세요.'); return; }
+    CAPTURING=true;
     var label=btn?btn.textContent:'';
     if(btn){ btn.disabled=true; btn.textContent='만드는 중…'; }
     var done=function(){
+      CAPTURING=false;
       root.className=''; root.innerHTML='';
-      if(btn){ btn.disabled=false; btn.textContent=label; }
+      /* 찍는 사이에 화면이 다시 그려졌으면 이 단추는 이미 버려진
+         것이다. 되살려 봤자 아무 데도 안 붙어 있다. */
+      if(btn&&btn.isConnected!==false){ btn.disabled=false; btn.textContent=label; }
     };
     root.innerHTML=previewHTML(d);
     root.className='cap';
@@ -2728,6 +2745,7 @@
         var shots=[];
         return pgs.reduce(function(chain,pg){
           return chain.then(function(){
+            if(!document.body.contains(pg)) throw new Error('만드는 도중 문서가 닫혔습니다');
             return window.html2canvas(pg,{scale:2, backgroundColor:'#ffffff', useCORS:true,
               logging:false, width:pg.offsetWidth, height:pg.offsetHeight,
               windowWidth:pg.offsetWidth, scrollX:0, scrollY:0});
@@ -2761,6 +2779,7 @@
      공문 한 장만 A4에 올린다. 제목을 바꿔 두면 저장될 파일 이름이 된다. */
   function printDoc(d){
     var root=document.getElementById('printroot'); if(!root)return;
+    if(CAPTURING){ flash('PDF를 만드는 중입니다. 끝나면 다시 눌러 주세요.'); return; }
     root.innerHTML=previewHTML(d);
     /* 화면 밖에 A4 폭으로 펼쳐 놓고 장을 나눈다. 안 보이는 채로는
        높이를 못 재서 한 장도 못 나눈다. */
