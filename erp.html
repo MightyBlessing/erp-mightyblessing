@@ -1048,6 +1048,9 @@
   }
 
   /* ============ 정산 계산 ============ */
+  /* 원천세 — 소득세 3% + 지방소득세 0.3%. 계산보다 위에 둔다. */
+  var INC_RATE=0.03, LOC_RATE=0.003, WH_RATE=INC_RATE+LOC_RATE;
+
   function compute(ev){
     var net=ev.mode==='calc'?(num(ev.rev)-num(ev.opex)-num(ev.tax)):num(ev.net);
     var rate=num(ev.rate,150000),ratio=num(ev.ratio,50)/100,cap=num(ev.cap,300000),unit=num(ev.unit,10000)||1;
@@ -1055,12 +1058,21 @@
     var dayList=ms.map(memberDays);
     var workedCount=dayList.reduce(function(a,b){return a+b;},0);   /* 사람 수가 아니라 일수의 합 */
     var dayTotal=rate*workedCount, fundBase=Math.round(net*ratio);
+    /* ─── 예산은 103.3% 로 짠다 ───
+       「애초에 행사 예산에 인건비 세금으로 나갈 부분까지 카운트하여
+       103.3% 로 예산을 짭니다」 — 김준철, 2026-12-04.
+       마블은 원천세 3.3% 를 떼지 않고 전액 보내고 회사가 따로 신고한다.
+       그 3.3% 도 이 행사가 쓰는 돈이다. 예산 전부를 사람에게 나눠 주면
+       세금 낼 몫이 예산 밖으로 새고, 행사는 3.3% 만큼 조용히 적자가 난다.
+       그래서 나눠 줄 수 있는 몫은 예산을 1.033 으로 나눈 것이다. */
+    var whBudget=fundBase-Math.round(fundBase/(1+WH_RATE));  /* 원천세로 나갈 몫 */
+    var payBudget=fundBase-whBudget;                          /* 사람에게 나갈 몫 */
     /* 기본: 사례비 예산 안에 당일 일급이 포함된다. 'opex'로 둔 행사만 운영비에서 따로 나간다. */
     /* 당일 일급도 사례비 예산에서 나간다. 예전에는 「운영비 별도」로
        빼 둘 수 있었는데, 그러면 일급이 예산 밖으로 새면서 지급 후
        잔액이 남는 것처럼 보였다. 실제로는 적자인데 화면은 흑자였다.
        한 주머니에서 일급과 준비 사례비가 같이 나간다. */
-    var pool=fundBase-dayTotal; if(pool<0)pool=0;
+    var pool=payBudget-dayTotal; if(pool<0)pool=0;
     /* ─── 배분 ───
        「상한에서 비율대로」. 가장 높은 포인트가 상한(30만)을 받고
        나머지는 그 비율만큼 받는다. 11·7·3 이면 30만 / 19만 / 8만.
@@ -1098,7 +1110,12 @@
 
     var capped=alloc.map(function(v){ return v>cap; });
     var prepTotal=alloc.reduce(function(a,b){return a+b;},0);
+    /* 실제로 나간 사례비에 붙는 원천세. 예산 몫(whBudget)이 아니라
+       지급액 기준이다 — 신고도 장부도 이 숫자로 간다. */
+    var payTotal0=dayTotal+prepTotal;
+    var whTotal=Math.round(payTotal0*WH_RATE);
     return {net:net,rate:rate,ratio:ratio,cap:cap,workedCount:workedCount,dayTotal:dayTotal,fundBase:fundBase,
+      whBudget:whBudget,payBudget:payBudget,whTotal:whTotal,costTotal:payTotal0+whTotal,
       pool:pool,days:dayList,fixed:ms.map(memberFix),
       alloc:alloc,capped:capped,anyCap:capped.some(Boolean),
       want:want,wantTotal:wantTotal,scale:scale,scaled:scaled,
@@ -4780,7 +4797,11 @@
       '한 일은 <b>직접 적습니다</b>. 그걸 보고 <b>준비 사례비도 직접 적습니다</b> — 자동으로 계산하지 않습니다.<br>'+
       '<b>당일 일급</b>도 사례비 예산에서 나갑니다. 참가일수를 고르면 더해집니다.<br>'+
       '합이 <b>재원을 넘으면</b> 모두 같은 비율로 줄여서 지급합니다 — 적은 금액 밑에 실제 금액이 <b>→</b> 로 나옵니다.</p>';
-    var chain=[['행사 잔여액 (세후)',won(c.net)],['× 사례비 배정 비율',(c.ratio*100).toFixed(0)+'%'],['사례비 예산',won(c.fundBase)]];
+    var chain=[['행사 잔여액 (세후)',won(c.net)],['× 사례비 배정 비율',(c.ratio*100).toFixed(0)+'%'],
+               ['사례비 예산 (원천세 포함)',won(c.fundBase)]];
+    /* 예산은 103.3% 로 잡는다. 3.3% 는 회사가 신고하러 나가는 몫이라
+       사람에게 나눠 줄 수 없다. 숨기면 매번 3.3% 씩 예산이 샌다. */
+    chain.push(['− 원천세 몫 3.3%','−'+won(c.whBudget)]);
     chain.push(['− 당일 일급 '+c.workedCount+'일','−'+won(c.dayTotal)]);
     chain.push(['준비 사례비 재원',won(c.pool)]);
     var delCtl='';
@@ -4845,12 +4866,18 @@
           ptLegend+
           '<div class="actions" style="margin-top:14px">'+(ro?'':'<button class="btn" id="addRow">+ 팀원 추가</button>')+
             '<button class="btn primary" id="copy">표 복사</button></div>'+
-          '<div class="base">'+[['정산 기준액',won(c.net)],['사례비 배정 비율',(c.ratio*100).toFixed(0)+'%'],['사례비 예산',won(c.fundBase)],
+          '<div class="base">'+[['정산 기준액',won(c.net)],['사례비 배정 비율',(c.ratio*100).toFixed(0)+'%'],
+            ['사례비 예산 (원천세 포함)',won(c.fundBase)],
+            ['지급 가능액 (예산 ÷ 1.033)',won(c.payBudget)],
             ['1인당 당일 일급',won(c.rate)],
             /* 일급 합계를 안 보여주면 「예산 − 준비 사례비」만 눈에 남아
                잔액이 남는 것처럼 보인다. 실제로는 일급이 먼저 나갔다. */
             ['당일 일급 지급 ('+c.workedCount+'일)',won(c.dayTotal)],
-            ['준비 사례비 지급',won(c.prepTotal)]]
+            ['준비 사례비 지급',won(c.prepTotal)],
+            /* 실제 지급액에 붙는 원천세. 회사가 따로 신고하지만
+               이 행사가 쓴 돈이다 — 행사 비용으로 같이 센다. */
+            ['원천세 3.3% (회사 신고)',won(c.whTotal)],
+            ['행사가 쓴 인건비 합계',won(c.costTotal)]]
             .map(function(r){return '<div><span class="lab">'+r[0]+'</span><span>'+r[1]+'</span></div>';}).join('')+
             '<div class="fin"><span>지급 후 잔액 (운영통장 이월)</span><span>'+won(c.leftover)+'</span></div></div>'+
           settleNote(c,ev)+'</section>'+
@@ -5335,10 +5362,13 @@
       var direct=e.mode!=='calc';
       var rev=direct?null:num(e.rev);
       var cost=direct?null:(num(e.opex)+num(e.tax));
-      var fee=pr.status==='paid'?c.payTotal:0;
+      /* 「원천세를 행사 비용에 넣어서 손익을 본다」 — 김준철, 2026-12-04 (ㄱ).
+         회사가 3.3% 를 추가로 부담하므로 행사가 실제로 쓴 인건비는
+         지급액 + 원천세다. 지급액만 세면 행사마다 3.3% 가 비용에서 빠진다. */
+      var fee=pr.status==='paid'?c.costTotal:0;
       var own=(byEvent[e.id]||[]).reduce(function(a,d){return a+expTotal(d);},0);
       var sub=S.repNet?0:own;                    /* 운영비에 이미 들어갔다고 보면 빼지 않는다 */
-      return {e:e, direct:direct, rev:rev, cost:cost, net:c.net, fee:fee, feePending:pr.status!=='paid'?c.payTotal:0,
+      return {e:e, direct:direct, rev:rev, cost:cost, net:c.net, fee:fee, feePending:pr.status!=='paid'?c.costTotal:0,
               own:own, bal:c.net-fee-sub};
     });
     var loose=(byEvent['']||[]);
@@ -5369,7 +5399,6 @@
   var ADVWAY=['개인카드','현금','개인계좌'];
   function PAYWAYL(){ return cfgList('payway',PAYWAY_DEF); }
 
-  var INC_RATE=0.03, LOC_RATE=0.003;
   var TAX_DEFAULT='행사도우미';
   function taxOf(amt){
     /* 1원 단위까지 쓴다. 국세청이 신고 때 임의로 반올림하므로 아래에서 고칠 수 있다. */
@@ -5640,7 +5669,7 @@
       '<div class="tiles">'+
         tile('수입', D.income?won(D.income):'—', D.anyDirect?'일부 행사는 직접 입력':esc(r.label))+
         tile('운영비 · 세금', won(D.cost), '행사 운영비와 세금')+
-        tile('사례비 지급', won(D.fee), D.feePending?('미지급 '+won(D.feePending)):'지급 완료분')+
+        tile('사례비 지급', won(D.fee), D.feePending?('미지급 '+won(D.feePending)):'원천세 3.3% 포함')+
         tile('지출결의서', won(D.own+D.looseTotal), D.exps.length+'건 지급')+
         tile('손익', won(D.profit), D.profit<0?'적자':'남은 돈', D.profit<0)+
       '</div>'+
@@ -5648,7 +5677,8 @@
       '<section class="card"><h2>행사별 손익 — '+esc(r.label)+'</h2>'+
         (evRows
           ? '<div class="scroll"><table><thead><tr><th>행사</th><th class="num">수입</th><th class="num">운영비·세금</th>'+
-            '<th class="num">사례비</th><th class="num">지출결의서</th><th class="num">잔액</th></tr></thead><tbody>'+
+            '<th class="num">사례비<br><span style="font-weight:400;font-size:11px">원천세 포함</span></th>'+
+            '<th class="num">지출결의서</th><th class="num">잔액</th></tr></thead><tbody>'+
             evRows+
             '<tr><th>합계</th><th class="num">'+(D.income?won(D.income):'—')+'</th><th class="num">'+won(D.cost)+'</th>'+
             '<th class="num">'+won(D.fee)+'</th><th class="num">'+won(D.own)+'</th>'+
@@ -5685,7 +5715,7 @@
     L.push(row(['마이티블레싱 손익 보고서', D.r.label]));
     L.push(row(['기간', D.r.from, '~', D.r.to]));
     L.push('');
-    L.push(row(['행사','행사일','사례비 이체일','수입','운영비·세금','사례비','지출결의서','잔액']));
+    L.push(row(['행사','행사일','사례비 이체일','수입','운영비·세금','사례비 (원천세 포함)','지출결의서','잔액']));
     D.rows.forEach(function(x){
       L.push(row([x.e.name||'', x.e.date||'', x.fee?evPaidOn(x.e):'', x.direct?'':x.rev, x.direct?'':x.cost, x.fee, x.own, x.bal]));
     });
@@ -7137,7 +7167,9 @@
     });
     L.push(['합계','참가 '+c.workedCount+'일','','','',c.dayTotal,c.prepTotal,c.payTotal].join('\t'),'',
       ['정산 기준액',c.net].join('\t'),['사례비 배정 비율',(c.ratio*100)+'%'].join('\t'),
-      ['사례비 예산',c.fundBase].join('\t'),['1인당 당일 일급',c.rate].join('\t'),['지급 후 잔액',c.leftover].join('\t'));
+      ['사례비 예산 (원천세 포함)',c.fundBase].join('\t'),['지급 가능액',c.payBudget].join('\t'),
+      ['1인당 당일 일급',c.rate].join('\t'),['원천세 3.3%',c.whTotal].join('\t'),
+      ['행사가 쓴 인건비 합계',c.costTotal].join('\t'),['지급 후 잔액',c.leftover].join('\t'));
     put(L.join('\n'),'표를 복사했습니다');
   }
   function put(text,ok){
