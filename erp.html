@@ -617,7 +617,7 @@
 
   var S={db:null,user:null,me:{id:null,name:'',avatarUrl:'',canEdit:false,isOwner:false},
     canWrite:null,events:{},approvals:{},docs:{},roles:{},profiles:{},
-    view:'dash',sel:null,docSel:null,docTab:'mine',acctTab:'pending',acctBy:'event',confirmPay:null,payMemo:'',payOn:'',payBank:'',payWh:true,logo:null,avatars:{},newPanel:null,loading:true,stale:false,fatal:null,confirmDel:null,confirmDocDel:null,demo:false,sb:null,seal:null,
+    view:'dash',sel:null,docSel:null,docTab:'mine',acctTab:'pending',acctBy:'event',confirmPay:null,payMemo:'',payOn:'',payBank:'',payWh:false,logo:null,avatars:{},newPanel:null,loading:true,stale:false,fatal:null,confirmDel:null,confirmDocDel:null,demo:false,sb:null,seal:null,
     notifs:{},profileRows:{},myProfile:null,notifReadAt:'',bellOpen:false,confirmFile:null,upBusy:false,profilesLoaded:false,
     rep:{y:new Date().getFullYear(),seg:'all'},repNet:false,loginMail:'',
     repTab:'pl',whYm:'',wh:{},whEdit:null,
@@ -4417,7 +4417,11 @@
     var inc=(adj.inc===undefined||adj.inc===null)?t.inc:num(adj.inc,0);
     var loc=(adj.loc===undefined||adj.loc===null)?t.loc:num(adj.loc,0);
     var fixed=(inc!==t.inc)||(loc!==t.loc);
-    var netPay=paidSum-inc-loc;
+    /* 마블 기준은 원천세를 떼지 않고 전액 보내는 것이다. 통장에 찍힌
+       금액이 곧 이체액이다. 여기서 또 3.3% 를 빼서 보여주면 「나는
+       덜 받았나」가 되는데, 실제로는 그 돈을 다 받았다. 회사가 따로
+       부담하는 세금을 본인 실수령에서 깎을 이유가 없다. */
+    var netPay=paidSum;
 
     var pr=(key.slice(0,2)==='p:')?(S.people[key.slice(2)]||{}):{};
     var adv=payAdv(key);
@@ -4463,7 +4467,7 @@
         /* 아직 한 푼도 안 나갔으면 '실수령 0원'은 거짓말로 읽힌다.
            못 받은 게 아니라 아직 때가 안 된 것이다. */
         (paidSum>0
-          ? tile('실수령', won(netPay), paidSum<tot?'이체된 '+won(paidSum)+'에서 세금 뗀 금액':'원천세 뗀 금액')
+          ? tile('실수령', won(netPay), paidSum<tot?('아직 '+won(tot-paidSum)+'은 이체 전'):'전액 지급 · 원천세는 회사 부담')
           : tile('실수령', '—', '아직 이체 전입니다'))+
       '</div>'+
       '<section class="card"><h2>'+esc(ym)+' 내역</h2>'+
@@ -4484,15 +4488,17 @@
       '</section>'+
       (paidSum>0
         ? '<section class="card"><h2>원천세</h2>'+
+          '<p class="hint" style="margin:-4px 0 12px">마블은 원천세를 떼지 않고 <b>전액</b> 보냅니다. '+
+            '아래 세액은 <b>회사가 따로 부담해</b> 익월에 신고하는 금액이고, 받으신 돈에서 빠진 게 아닙니다.</p>'+
           '<div class="scroll"><table><tbody>'+
-            '<tr><th style="text-align:left">지급액 (이체 완료분)</th>'+
-              '<td class="num" style="font-family:var(--font-num)">'+won(paidSum)+'</td></tr>'+
-            '<tr><th style="text-align:left">소득세 3%</th>'+
-              '<td class="num" style="font-family:var(--font-num)">−'+won(inc)+'</td></tr>'+
-            '<tr><th style="text-align:left">지방소득세 0.3%</th>'+
-              '<td class="num" style="font-family:var(--font-num)">−'+won(loc)+'</td></tr>'+
-            '<tr><th style="text-align:left">실수령</th>'+
-              '<td class="num" style="font-family:var(--font-num);font-weight:700">'+won(netPay)+'</td></tr>'+
+            '<tr><th style="text-align:left">받으신 금액 (이체 완료분)</th>'+
+              '<td class="num" style="font-family:var(--font-num);font-weight:700">'+won(paidSum)+'</td></tr>'+
+            '<tr><th style="text-align:left">소득세 3% <span class="hint">· 회사 부담</span></th>'+
+              '<td class="num" style="font-family:var(--font-num)">'+won(inc)+'</td></tr>'+
+            '<tr><th style="text-align:left">지방소득세 0.3% <span class="hint">· 회사 부담</span></th>'+
+              '<td class="num" style="font-family:var(--font-num)">'+won(loc)+'</td></tr>'+
+            '<tr><th style="text-align:left">회사가 신고할 원천세</th>'+
+              '<td class="num" style="font-family:var(--font-num)">'+won(inc+loc)+'</td></tr>'+
           '</tbody></table></div>'+
           (fixed
             ? '<div class="note n-info" style="margin-top:12px">회계가 신고 금액에 맞춰 세액을 직접 고친 달입니다 '+
@@ -4915,8 +4921,12 @@
             '<option value="">— 장부에 안 넣음 —</option>'+
             bl.map(function(b){ return '<option value="'+esc(b.id)+'"'+(S.payBank===b.id?' selected':'')+'>'+esc(b.name)+'</option>'; }).join('')+
             '</select></span>');
-          btns.push('<label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--muted)">'+
-            '<input type="checkbox" id="evPayWh"'+(S.payWh!==false?' checked':'')+'> 원천세 떼고 보냄</label>');
+          /* 마블 기준은 전액 지급이다 — 받는 사람에게서 3.3% 를 떼지 않고
+             회사가 따로 부담해 익월에 신고한다 (2026-12-04 김준철). 그래서
+             기본은 「안 뗌」이다. 예외로 떼고 보낸 건만 이 칸을 켠다. */
+          btns.push('<label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--muted)" '+
+            'title="마블 기준은 원천세를 떼지 않고 전액 보내는 것입니다. 회사가 3.3%를 따로 부담해 익월에 신고합니다.">'+
+            '<input type="checkbox" id="evPayWh"'+(S.payWh===true?' checked':'')+'> 이번만 원천세를 떼고 보냄</label>');
         }
         btns.push('<button class="btn primary" data-act="paid">지급 완료</button>');
       }
@@ -5074,12 +5084,28 @@
       '</section></div>';
   }
 
+  /* ─── 이체일을 어디서 읽는가 ───
+     칸에는 늘 오늘 날짜가 찍혀 나간다 (value=S.payOn||today()). 그런데
+     지금까지 지급 처리는 S.payOn 만 읽었고, S.payOn 은 사람이 달력을
+     건드려야만 채워졌다. 아무도 안 건드리면 화면에는 「2026. 12. 4.」가
+     멀쩡히 보이는데 안에서는 빈 값이라, 지급 완료를 누르면 「이체일을
+     넣어주세요」가 떴다. 달력에 들어갔다 나오면 그제서야 됐다.
+     화면에 보이는 그 날짜가 사람이 보고 누른 값이다. 그걸 읽는다. */
+  function payOnPick(){
+    var el=$('#evPayOn')||$('#payOn');
+    /* 칸이 떠 있으면 칸이 진짜다. 비어 있으면 정말 비운 것이니
+       그대로 넘겨서 아래 검사에 걸리게 둔다. */
+    if(el) return String(el.value||'').slice(0,10);
+    /* 확인 단계로 넘어가면 칸이 사라진다. 그때는 눌렀을 때 담아 둔 값. */
+    return String(S.payOn||'').slice(0,10);
+  }
+
   function payExpense(d){
     if(!S.db||!d)return;
     if(docStatus(d)!=='approved') return errbar('승인이 끝난 문서만 지급 처리할 수 있습니다');
     if(payState(d)==='paid')      return errbar('이미 지급 처리된 건입니다');
     if(!(myRole()==='accounting'||S.me.canEdit)) return errbar('회계 역할을 가진 사람만 지급 처리할 수 있습니다');
-    var on=String(S.payOn||'').slice(0,10);
+    var on=payOnPick();
     if(!/^\d{4}-\d{2}-\d{2}$/.test(on)) return errbar('이체일을 넣어주세요');
     var body=clone(d); delete body.id;
     /* 잡아뒀던 예정일은 지운다고 없애지 않는다. 「언제 주기로 했고 언제 줬나」를
@@ -6536,9 +6562,9 @@
       if(t.id==='eiAdd'){ dc.items=(dc.items||[]).concat([{name:'',qty:1,price:0,note:''}]); touch('doc',dc.id); render(); return; }
       if((el=t.closest('[data-eidel]'))){ dc.items.splice(+el.dataset.eidel,1); touch('doc',dc.id); render(); return; }
       if(t.id==='payGo'){
-        var pm=$('#payMemo'), po=$('#payOn');
+        var pm=$('#payMemo');
         S.payMemo=pm?pm.value:'';
-        S.payOn=(po&&po.value)||today();
+        S.payOn=payOnPick();
         if(!/^\d{4}-\d{2}-\d{2}$/.test(S.payOn)) return errbar('이체일을 넣어주세요');
         S.confirmPay=dc.id; render(); return;
       }
@@ -6992,12 +7018,13 @@
       return writeStatus(ev,'submit');
     }
     if(kind==='paid'){
-      var on=String(S.payOn||'').slice(0,10);
+      var on=payOnPick();
       if(!/^\d{4}-\d{2}-\d{2}$/.test(on)) return errbar('이체일을 넣어주세요');
-      var bank=S.payBank||'', wh=S.payWh!==false;
+      var bank=S.payBank||'', wh=S.payWh===true;
       var gross=compute(ev).payTotal;
-      /* 통장에서 실제로 나간 돈. 원천세를 떼고 보내셨으면 세후다.
-         원천세는 익월 10일에 따로 나가므로 그때 한 줄 더 적으시면 된다. */
+      /* 통장에서 실제로 나간 돈. 마블 기준(전액 지급)이면 세전 그대로고,
+         예외로 떼고 보낸 건만 세후다. 어느 쪽이든 원천세는 익월 10일에
+         회사 돈으로 따로 나간다 — 그날 장부에 한 줄 더 적으시면 된다. */
       /* 원천세는 사람마다 뗀다. 총액에 한 번 걸면 1원 단위에서
          지급명세서와 어긋난다 — 신고 서류와 통장 잔액이 안 맞는다. */
       var cc=compute(ev), txTot=0;
@@ -7013,8 +7040,9 @@
           S.payOn=''; S.payBank=''; logApproval(ev,'paid');
           slackSay('settled', {what:ev.name||'행사', sub:ymdKo(on)+' 이체 완료 · '+(ev.members||[]).length+'명',
             rows:[['사례비 총액', won(gross)],
-                  wh?['원천세', '−'+won(txTot)]:['',''],
-                  ['실제 지급', won(net)],
+                  wh?['원천세 공제', '−'+won(txTot)]
+                     :['원천세 (회사 부담)', won(txTot)+' · 익월 신고'],
+                  ['실제 이체', won(net)],
                   ['통장', bankName(bank)||'—']],
             link:appLink('settle',ev.id), cta:'정산표 보기'});
           if(!bank){ flash(on+' 지급으로 기록했습니다'); return render(); }
@@ -7025,7 +7053,8 @@
             party:(ev.members||[]).length+'명',
             memo:(ev.name||'행사')+' 사례비',
             way:'계좌이체',
-            note:wh?('세전 '+won(gross)+' · 원천세 '+won(txTot)+' 공제'):'원천세 공제 없음'
+            note:wh?('세전 '+won(gross)+' · 원천세 '+won(txTot)+' 공제')
+                   :('전액 지급 · 원천세 '+won(txTot)+'은 회사 부담')
           }).then(function(){
             flash(on+' 지급 · 장부에 '+won(net)+' 넣었습니다'); render();
           });
