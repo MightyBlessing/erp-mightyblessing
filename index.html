@@ -626,7 +626,7 @@
 
   var S={db:null,user:null,me:{id:null,name:'',avatarUrl:'',canEdit:false,isOwner:false},
     canWrite:null,events:{},approvals:{},docs:{},roles:{},profiles:{},
-    view:'dash',sel:null,docSel:null,docTab:'mine',acctTab:'pending',acctBy:'event',confirmPay:null,payMemo:'',payOn:'',payBank:'',payWh:true,logo:null,avatars:{},newPanel:null,loading:true,stale:false,fatal:null,confirmDel:null,confirmDocDel:null,demo:false,sb:null,seal:null,
+    view:'dash',sel:null,docSel:null,docTab:'mine',acctTab:'pending',acctBy:'event',confirmPay:null,payMemo:'',payOn:'',payBank:'',payWh:false,logo:null,avatars:{},newPanel:null,loading:true,stale:false,fatal:null,confirmDel:null,confirmDocDel:null,demo:false,sb:null,seal:null,
     notifs:{},profileRows:{},myProfile:null,notifReadAt:'',bellOpen:false,confirmFile:null,upBusy:false,profilesLoaded:false,
     rep:{y:new Date().getFullYear(),seg:'all'},repNet:false,loginMail:'',
     repTab:'pl',whYm:'',wh:{},whEdit:null,
@@ -1057,6 +1057,9 @@
   }
 
   /* ============ 정산 계산 ============ */
+  /* 원천세 — 소득세 3% + 지방소득세 0.3%. 계산보다 위에 둔다. */
+  var INC_RATE=0.03, LOC_RATE=0.003, WH_RATE=INC_RATE+LOC_RATE;
+
   function compute(ev){
     var net=ev.mode==='calc'?(num(ev.rev)-num(ev.opex)-num(ev.tax)):num(ev.net);
     var rate=num(ev.rate,150000),ratio=num(ev.ratio,50)/100,cap=num(ev.cap,300000),unit=num(ev.unit,10000)||1;
@@ -1064,12 +1067,21 @@
     var dayList=ms.map(memberDays);
     var workedCount=dayList.reduce(function(a,b){return a+b;},0);   /* 사람 수가 아니라 일수의 합 */
     var dayTotal=rate*workedCount, fundBase=Math.round(net*ratio);
+    /* ─── 예산은 103.3% 로 짠다 ───
+       「애초에 행사 예산에 인건비 세금으로 나갈 부분까지 카운트하여
+       103.3% 로 예산을 짭니다」 — 김준철, 2026-12-04.
+       마블은 원천세 3.3% 를 떼지 않고 전액 보내고 회사가 따로 신고한다.
+       그 3.3% 도 이 행사가 쓰는 돈이다. 예산 전부를 사람에게 나눠 주면
+       세금 낼 몫이 예산 밖으로 새고, 행사는 3.3% 만큼 조용히 적자가 난다.
+       그래서 나눠 줄 수 있는 몫은 예산을 1.033 으로 나눈 것이다. */
+    var whBudget=fundBase-Math.round(fundBase/(1+WH_RATE));  /* 원천세로 나갈 몫 */
+    var payBudget=fundBase-whBudget;                          /* 사람에게 나갈 몫 */
     /* 기본: 사례비 예산 안에 당일 일급이 포함된다. 'opex'로 둔 행사만 운영비에서 따로 나간다. */
     /* 당일 일급도 사례비 예산에서 나간다. 예전에는 「운영비 별도」로
        빼 둘 수 있었는데, 그러면 일급이 예산 밖으로 새면서 지급 후
        잔액이 남는 것처럼 보였다. 실제로는 적자인데 화면은 흑자였다.
        한 주머니에서 일급과 준비 사례비가 같이 나간다. */
-    var pool=fundBase-dayTotal; if(pool<0)pool=0;
+    var pool=payBudget-dayTotal; if(pool<0)pool=0;
     /* ─── 배분 ───
        「상한에서 비율대로」. 가장 높은 포인트가 상한(30만)을 받고
        나머지는 그 비율만큼 받는다. 11·7·3 이면 30만 / 19만 / 8만.
@@ -1107,7 +1119,19 @@
 
     var capped=alloc.map(function(v){ return v>cap; });
     var prepTotal=alloc.reduce(function(a,b){return a+b;},0);
+    /* 실제로 나간 사례비에 붙는 원천세. 예산 몫(whBudget)이 아니라
+       지급액 기준이다 — 신고도 장부도 이 숫자로 간다.
+       총액에 한 번 걸지 않고 사람마다 건다. 지급명세서가 사람마다
+       내림해서 계산하므로, 총액에 걸면 1원 단위에서 신고 서류와
+       어긋난다 — 회계가 두 숫자를 맞춰 보는 자리가 생긴다. */
+    var payTotal0=dayTotal+prepTotal, whTotal=0;
+    ms.forEach(function(m,i){
+      var a=dayList[i]*rate+num(alloc[i],0);
+      if(a<=0) return;
+      whTotal+=Math.floor(a*INC_RATE)+Math.floor(a*LOC_RATE);
+    });
     return {net:net,rate:rate,ratio:ratio,cap:cap,workedCount:workedCount,dayTotal:dayTotal,fundBase:fundBase,
+      whBudget:whBudget,payBudget:payBudget,whTotal:whTotal,costTotal:payTotal0+whTotal,
       pool:pool,days:dayList,fixed:ms.map(memberFix),
       alloc:alloc,capped:capped,anyCap:capped.some(Boolean),
       want:want,wantTotal:wantTotal,scale:scale,scaled:scaled,
@@ -1120,14 +1144,39 @@
     var out=[];Object.keys(S.approvals).forEach(function(k){var a=S.approvals[k];if(a&&a.eventId===id)out.push(a);});
     out.sort(function(a,b){return (a.at||'')<(b.at||'')?-1:1;});return out;
   }
+  /* ─── 팀원 확인은 세야 하는 줄이다 ───
+     예전에는 ヌ팀원 확인ネ이 결재 단계로 그려져 있으면서도 아무것도
+     막지 않았다. 한 명도 누르지 않은 정산이 대표 최종결재로 넘어가고,
+     받는 사람은 자기 금액을 본 적도 없는 채로 돈이 나갔다. 돈 얼마를
+     받는지는 받는 사람이 먼저 봐야 한다.
+
+     세는 사람은 ノ사례비 명단에 있고 ERP 계정이 연결된 사람ハ만이다.
+     명부에만 있고 계정이 없는 사람은 누를 방법이 없으니 막지 않고,
+     대신 몇 명인지를 화면에 적어 둔다. */
+  function evConfirmUids(ev){
+    var seen={},out=[];
+    ((ev&&ev.members)||[]).forEach(function(m){
+      var pr=S.people[livePid(m&&m.pid)];
+      var u=pr&&pr.uid;
+      if(u&&!seen[u]){ seen[u]=1; out.push(u); }
+    });
+    return out;
+  }
   function progress(ev){
     var list=apprOf(ev.id),acc=accountingUids(),ceo=ceoUids();
     var okAcc=acc.filter(function(u){return list.some(function(a){return a.kind==='accounting'&&a.uid===u;});});
     var okCeo=list.filter(function(a){return a.kind==='ceo';});
     var confirms=list.filter(function(a){return a.kind==='confirm';});
+    var need=evConfirmUids(ev),cu=confirms.map(function(a){return a.uid;});
+    var okConf=need.filter(function(u){return cu.indexOf(u)>=0;});
+    var missConf=need.filter(function(u){return cu.indexOf(u)<0;});
+    var noAcct=((ev&&ev.members)||[]).length-need.length;
+    var confirmDone=missConf.length===0;
     var accDone=acc.length>0&&okAcc.length===acc.length, ceoDone=okCeo.length>0;
     var derived=ev.status==='paid'?'paid':(ev.status==='submitted'&&accDone&&ceoDone)?'approved':(ev.status||'draft');
-    return {list:list,acc:acc,ceo:ceo,okAcc:okAcc,confirms:confirms,accDone:accDone,ceoDone:ceoDone,status:derived};
+    return {list:list,acc:acc,ceo:ceo,okAcc:okAcc,confirms:confirms,
+            need:need,okConf:okConf,missConf:missConf,noAcct:noAcct<0?0:noAcct,confirmDone:confirmDone,
+            accDone:accDone,ceoDone:ceoDone,status:derived};
   }
 
   /* ============ 전자결재 ============ */
@@ -1142,11 +1191,20 @@
   /* 정산은 회계가 '전원' 승인해야 넘어간다. 아직 안 한 사람들이 차례다. */
   function evTurn(ev){
     var p=progress(ev);
+    /* ─── 승인된 뒤에도 차례는 남아 있다 ───
+       예전에는 대표 결재가 끝나는 순간 정산이 ノ차례 없음ハ 이 됐다.
+       그런데 돈은 아직 안 나갔다. 알림도 독촉도 멈추고, 회계가
+       ERP 를 직접 켜보기 전까지 아무도 모르는 채로 며칠이 갔다.
+       지급 대기는 회계 차례다. */
+    if(p.status==='approved') return accountingUids();
     if(p.status!=='submitted') return null;
     if(!p.accDone){
       var w=p.acc.filter(function(u){return p.okAcc.indexOf(u)<0;});
       if(w.length) return w;
     }
+    /* 회계가 끝나면 다음은 대표가 아니라 아직 자기 금액을 보지 않은
+       팀원이다. ノ알림 다시 보내기ハ가 그 사람들에게 가야 맞다. */
+    if(!p.confirmDone) return p.missConf.slice();
     if(!p.ceoDone&&p.ceo.length) return p.ceo.slice(0,1);
     return null;
   }
@@ -1675,6 +1733,9 @@
     var ds=document.querySelectorAll('.doc');
     for(var i=0;i<ds.length;i++){
       var d=ds[i], p=d.parentElement; if(!p) continue;
+      /* 찍는 중인 종이는 이미 A4 폭으로 펴 놓은 것이다. 여기서
+         zoom 을 덮어쓰면 PDF 가 엉뚱한 크기로 나간다. */
+      if(d.closest&&d.closest('#printroot')) continue;
       d.style.zoom='1';
       /* 칸 안쪽 폭이다. 테두리 안쪽 여백까지 빼야 종이가 안 삐져나온다. */
       var cs=getComputedStyle(p);
@@ -2529,7 +2590,7 @@
     return '<section class="card">'+
       '<h2 style="cursor:pointer;display:flex;align-items:center;gap:8px;margin-bottom:'+(off?'0':'14px')+'" data-fold="'+esc(k)+'">'+
         '<span style="display:inline-block;width:12px;transition:transform .12s;transform:rotate('+(off?'0':'90')+'deg);color:var(--muted)">▸</span>'+
-        '<span>'+title+'</span>'+
+        '<span style="white-space:nowrap">'+title+'</span>'+
         (opt.badge?'<span style="font-weight:400;font-size:12.5px;color:var(--muted)">'+opt.badge+'</span>':'')+
         '<span style="flex:1"></span>'+
         (off&&opt.sum?'<span style="font-weight:400;font-size:12.5px;color:var(--muted)">'+opt.sum+'</span>':'')+
@@ -2652,6 +2713,15 @@
   var PDF_LIB=['https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js',
                'https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js'];
 
+  /* PDF 와 인쇄는 #printroot 라는 칸 하나를 같이 쓴다. PDF 는 장을
+     한 장씩 차례로 찍느라 몇 초가 걸리는데, 그 사이에 누가 인쇄를
+     누르거나 PDF 를 다시 누르면 그 칸이 통째로 비워진다. 찍던 장이
+     문서에서 사라지니 html2canvas 가 자기가 복사해 둔 사본에서
+     그 장을 못 찾고 죽는다 — "Unable to find element in cloned iframe".
+     가끔씩만 PDF 가 안 만들어지던 게 이것이다. 찍는 동안에는 그
+     칸을 아무도 못 건드리게 한다. */
+  var CAPTURING=false;
+
   function docFileName(d){
     var nm=[(d.no||'').replace(/[\\/:*?"<>|]/g,'-'), (d.subject||d.title||'문서')].filter(Boolean).join(' ');
     return nm.replace(/\s+/g,' ').trim();
@@ -2681,11 +2751,16 @@
   }
   function savePdf(d,btn){
     var root=document.getElementById('printroot'); if(!root)return;
+    if(CAPTURING){ flash('PDF를 만드는 중입니다. 잠시만 기다려 주세요.'); return; }
+    CAPTURING=true;
     var label=btn?btn.textContent:'';
     if(btn){ btn.disabled=true; btn.textContent='만드는 중…'; }
     var done=function(){
+      CAPTURING=false;
       root.className=''; root.innerHTML='';
-      if(btn){ btn.disabled=false; btn.textContent=label; }
+      /* 찍는 사이에 화면이 다시 그려졌으면 이 단추는 이미 버려진
+         것이다. 되살려 봤자 아무 데도 안 붙어 있다. */
+      if(btn&&btn.isConnected!==false){ btn.disabled=false; btn.textContent=label; }
     };
     root.innerHTML=previewHTML(d);
     root.className='cap';
@@ -2703,6 +2778,7 @@
         var shots=[];
         return pgs.reduce(function(chain,pg){
           return chain.then(function(){
+            if(!document.body.contains(pg)) throw new Error('만드는 도중 문서가 닫혔습니다');
             return window.html2canvas(pg,{scale:2, backgroundColor:'#ffffff', useCORS:true,
               logging:false, width:pg.offsetWidth, height:pg.offsetHeight,
               windowWidth:pg.offsetWidth, scrollX:0, scrollY:0});
@@ -2736,6 +2812,7 @@
      공문 한 장만 A4에 올린다. 제목을 바꿔 두면 저장될 파일 이름이 된다. */
   function printDoc(d){
     var root=document.getElementById('printroot'); if(!root)return;
+    if(CAPTURING){ flash('PDF를 만드는 중입니다. 끝나면 다시 눌러 주세요.'); return; }
     root.innerHTML=previewHTML(d);
     /* 화면 밖에 A4 폭으로 펼쳐 놓고 장을 나눈다. 안 보이는 채로는
        높이를 못 재서 한 장도 못 나눈다. */
@@ -4373,7 +4450,11 @@
     var inc=(adj.inc===undefined||adj.inc===null)?t.inc:num(adj.inc,0);
     var loc=(adj.loc===undefined||adj.loc===null)?t.loc:num(adj.loc,0);
     var fixed=(inc!==t.inc)||(loc!==t.loc);
-    var netPay=paidSum-inc-loc;
+    /* 마블 기준은 원천세를 떼지 않고 전액 보내는 것이다. 통장에 찍힌
+       금액이 곧 이체액이다. 여기서 또 3.3% 를 빼서 보여주면 「나는
+       덜 받았나」가 되는데, 실제로는 그 돈을 다 받았다. 회사가 따로
+       부담하는 세금을 본인 실수령에서 깎을 이유가 없다. */
+    var netPay=paidSum;
 
     var pr=(key.slice(0,2)==='p:')?(S.people[key.slice(2)]||{}):{};
     var adv=payAdv(key);
@@ -4419,7 +4500,7 @@
         /* 아직 한 푼도 안 나갔으면 '실수령 0원'은 거짓말로 읽힌다.
            못 받은 게 아니라 아직 때가 안 된 것이다. */
         (paidSum>0
-          ? tile('실수령', won(netPay), paidSum<tot?'이체된 '+won(paidSum)+'에서 세금 뗀 금액':'원천세 뗀 금액')
+          ? tile('실수령', won(netPay), paidSum<tot?('아직 '+won(tot-paidSum)+'은 이체 전'):'전액 지급 · 원천세는 회사 부담')
           : tile('실수령', '—', '아직 이체 전입니다'))+
       '</div>'+
       '<section class="card"><h2>'+esc(ym)+' 내역</h2>'+
@@ -4440,15 +4521,17 @@
       '</section>'+
       (paidSum>0
         ? '<section class="card"><h2>원천세</h2>'+
+          '<p class="hint" style="margin:-4px 0 12px">마블은 원천세를 떼지 않고 <b>전액</b> 보냅니다. '+
+            '아래 세액은 <b>회사가 따로 부담해</b> 익월에 신고하는 금액이고, 받으신 돈에서 빠진 게 아닙니다.</p>'+
           '<div class="scroll"><table><tbody>'+
-            '<tr><th style="text-align:left">지급액 (이체 완료분)</th>'+
-              '<td class="num" style="font-family:var(--font-num)">'+won(paidSum)+'</td></tr>'+
-            '<tr><th style="text-align:left">소득세 3%</th>'+
-              '<td class="num" style="font-family:var(--font-num)">−'+won(inc)+'</td></tr>'+
-            '<tr><th style="text-align:left">지방소득세 0.3%</th>'+
-              '<td class="num" style="font-family:var(--font-num)">−'+won(loc)+'</td></tr>'+
-            '<tr><th style="text-align:left">실수령</th>'+
-              '<td class="num" style="font-family:var(--font-num);font-weight:700">'+won(netPay)+'</td></tr>'+
+            '<tr><th style="text-align:left">받으신 금액 (이체 완료분)</th>'+
+              '<td class="num" style="font-family:var(--font-num);font-weight:700">'+won(paidSum)+'</td></tr>'+
+            '<tr><th style="text-align:left">소득세 3% <span class="hint">· 회사 부담</span></th>'+
+              '<td class="num" style="font-family:var(--font-num)">'+won(inc)+'</td></tr>'+
+            '<tr><th style="text-align:left">지방소득세 0.3% <span class="hint">· 회사 부담</span></th>'+
+              '<td class="num" style="font-family:var(--font-num)">'+won(loc)+'</td></tr>'+
+            '<tr><th style="text-align:left">회사가 신고할 원천세</th>'+
+              '<td class="num" style="font-family:var(--font-num)">'+won(inc+loc)+'</td></tr>'+
           '</tbody></table></div>'+
           (fixed
             ? '<div class="note n-info" style="margin-top:12px">회계가 신고 금액에 맞춰 세액을 직접 고친 달입니다 '+
@@ -4730,7 +4813,11 @@
       '한 일은 <b>직접 적습니다</b>. 그걸 보고 <b>준비 사례비도 직접 적습니다</b> — 자동으로 계산하지 않습니다.<br>'+
       '<b>당일 일급</b>도 사례비 예산에서 나갑니다. 참가일수를 고르면 더해집니다.<br>'+
       '합이 <b>재원을 넘으면</b> 모두 같은 비율로 줄여서 지급합니다 — 적은 금액 밑에 실제 금액이 <b>→</b> 로 나옵니다.</p>';
-    var chain=[['행사 잔여액 (세후)',won(c.net)],['× 사례비 배정 비율',(c.ratio*100).toFixed(0)+'%'],['사례비 예산',won(c.fundBase)]];
+    var chain=[['행사 잔여액 (세후)',won(c.net)],['× 사례비 배정 비율',(c.ratio*100).toFixed(0)+'%'],
+               ['사례비 예산 (원천세 포함)',won(c.fundBase)]];
+    /* 예산은 103.3% 로 잡는다. 3.3% 는 회사가 신고하러 나가는 몫이라
+       사람에게 나눠 줄 수 없다. 숨기면 매번 3.3% 씩 예산이 샌다. */
+    chain.push(['− 원천세 몫 3.3%','−'+won(c.whBudget)]);
     chain.push(['− 당일 일급 '+c.workedCount+'일','−'+won(c.dayTotal)]);
     chain.push(['준비 사례비 재원',won(c.pool)]);
     var delCtl='';
@@ -4763,7 +4850,11 @@
               '<p class="hint">당일 일급은 사례비 예산에서 나갑니다. 운영비에 중복으로 넣지 마세요.</p>'
             : fld('number','net','행사 잔여액 (세후)',ev.net,dis))+
         '</section>'+
-        '<section class="card"><h2>계산 설정</h2>'+
+        /* 「계산 과정이나 설정처럼 복잡한 내용은 필요할 때 따로 열어볼 수
+           있게」 — 양수빈, 2026-12-04 시안. 한 행사에 한 번 정하고 다시
+           안 보는 값들이 정산표보다 위에 앉아 있었다. 접어 두되 접힌
+           줄에 지금 기준값을 적어, 열지 않고도 확인은 된다. */
+        foldCard('evset','계산 설정',
           '<div class="row2">'+fld('number','rate','당일 일급 (1인)',ev.rate,dis)+fld('number','ratio','배정 비율 (%)',ev.ratio,dis)+'</div>'+
           '<div class="row2">'+fld('number','cap','준비 사례비 1인 상한',ev.cap,dis)+
             '<div class="field"><label for="unit">배분 단위 (내림)</label><select id="unit"'+dis+'>'+
@@ -4772,13 +4863,15 @@
           /* 「상한 초과분 이월/재배분」은 없앴다. 상한에서 비율로 내려오므로
              누가 상한을 넘어 남는 돈이라는 게 생기지 않는다. */
           '<p class="hint" style="margin:-4px 0 0">여기 값들은 <b>예산을 가늠하는 기준</b>입니다. '+
-            '준비 사례비는 정산표에서 사람마다 직접 적습니다.</p>'+
-        '</section>'+
+            '준비 사례비는 정산표에서 사람마다 직접 적습니다.</p>',
+          {open:false, sum:'일급 '+won(num(ev.rate,150000))+' · '+num(ev.ratio,50)+'%'})+
       '</div><div class="stack" style="min-width:0">'+
         rcvPanel(ev,!writable())+
-        '<section class="card"><h2>계산 과정</h2><div class="chain">'+
+        foldCard('evchain','계산 과정',
+          '<div class="chain">'+
           chain.map(function(r,i){return '<div'+(i===chain.length-1?' class="tot"':'')+'><span class="lab">'+r[0]+'</span><span>'+r[1]+'</span></div>';}).join('')+
-        '</div></section>'+
+          '</div>',
+          {open:false, sum:chain.length?(chain[chain.length-1][0]+' '+chain[chain.length-1][1]):''})+
         '<section class="card"><h2>정산표</h2><div class="scroll"><table>'+
           '<thead><tr><th>팀원</th><th>사전 준비 및 실제 기여</th><th>공연 당일 역할</th><th style="text-align:center">참가<br>일수</th>'+
           '<th>비고</th>'+
@@ -4789,12 +4882,18 @@
           ptLegend+
           '<div class="actions" style="margin-top:14px">'+(ro?'':'<button class="btn" id="addRow">+ 팀원 추가</button>')+
             '<button class="btn primary" id="copy">표 복사</button></div>'+
-          '<div class="base">'+[['정산 기준액',won(c.net)],['사례비 배정 비율',(c.ratio*100).toFixed(0)+'%'],['사례비 예산',won(c.fundBase)],
+          '<div class="base">'+[['정산 기준액',won(c.net)],['사례비 배정 비율',(c.ratio*100).toFixed(0)+'%'],
+            ['사례비 예산 (원천세 포함)',won(c.fundBase)],
+            ['지급 가능액 (예산 ÷ 1.033)',won(c.payBudget)],
             ['1인당 당일 일급',won(c.rate)],
             /* 일급 합계를 안 보여주면 「예산 − 준비 사례비」만 눈에 남아
                잔액이 남는 것처럼 보인다. 실제로는 일급이 먼저 나갔다. */
             ['당일 일급 지급 ('+c.workedCount+'일)',won(c.dayTotal)],
-            ['준비 사례비 지급',won(c.prepTotal)]]
+            ['준비 사례비 지급',won(c.prepTotal)],
+            /* 실제 지급액에 붙는 원천세. 회사가 따로 신고하지만
+               이 행사가 쓴 돈이다 — 행사 비용으로 같이 센다. */
+            ['원천세 3.3% (회사 신고)',won(c.whTotal)],
+            ['행사가 쓴 인건비 합계',won(c.costTotal)]]
             .map(function(r){return '<div><span class="lab">'+r[0]+'</span><span>'+r[1]+'</span></div>';}).join('')+
             '<div class="fin"><span>지급 후 잔액 (운영통장 이월)</span><span>'+won(c.leftover)+'</span></div></div>'+
           settleNote(c,ev)+'</section>'+
@@ -4826,8 +4925,10 @@
     var steps=[
       stp(p.status!=='draft','1','상신',p.status==='draft'?'작성이 끝나면 상신하세요.':'결재 진행 중'),
       stp(p.accDone,'2','회계 승인',p.acc.length?(p.okAcc.length+' / '+p.acc.length+'명 승인'):'회계 역할이 지정되지 않았습니다'),
-      stp(p.confirms.length>0,'3','팀원 확인',p.confirms.length+'명 확인함'),
-      stp(p.ceoDone,'4','대표 최종결재',p.ceoDone?'승인됨':(p.accDone?'대표 결재 대기':'회계 승인을 기다립니다')),
+      stp(p.confirmDone,'3','팀원 확인',
+        p.need.length?(p.okConf.length+' / '+p.need.length+'명 확인'+(p.noAcct?(' · 계정 없는 '+p.noAcct+'명은 제외'):''))
+                     :'계정이 연결된 팀원이 없어 건너뜁니다'),
+      stp(p.ceoDone,'4','대표 최종결재',p.ceoDone?'승인됨':(!p.accDone?'회계 승인을 기다립니다':(!p.confirmDone?'팀원 확인을 기다립니다':'대표 결재 대기'))),
       stp(p.status==='paid','5','지급 완료',p.status==='paid'?('이체일 '+(evPaidOn(ev)||'—')):'지급 대기')
     ].join('');
     var btns=[];
@@ -4840,11 +4941,16 @@
       }
       if(p.status==='submitted'){
         if(iAcc&&!did('accounting'))btns.push('<button class="btn primary" data-act="accounting">회계 승인</button>');
-        /* 대표 최종결재는 회계가 끝나야 열린다. 순서가 뜻이 있으려면
-           앞 단계를 건너뛸 수 없어야 한다. */
+        /* 대표 최종결재는 회계와 팀원 확인이 끝나야 열린다. 순서가
+           뜻이 있으려면 앞 단계를 소리 없이 건너뛸 수 없어야 한다.
+           그렇다고 아주 막아두면 한 사람이 휴가만 가도 정산이 멈춘다.
+           건너뛰는 단추는 남기되, 누가 확인 없이 넣었는지 기록에 적혀 남는다. */
         if(iCeo&&!did('ceo')){
-          if(p.accDone) btns.push('<button class="btn primary" data-act="ceo">대표 최종결재</button>');
-          else btns.push('<button class="btn" disabled title="회계 승인이 끝나야 열립니다">대표 최종결재</button>');
+          if(!p.accDone) btns.push('<button class="btn" disabled title="회계 승인이 끝나야 열립니다">대표 최종결재</button>');
+          else if(p.confirmDone) btns.push('<button class="btn primary" data-act="ceo">대표 최종결재</button>');
+          else btns.push('<button class="btn" data-act="ceoskip" title="'+
+            esc(p.missConf.map(nameOf).join(', '))+' 님이 아직 자기 금액을 확인하지 않았습니다">'+
+            '확인 없이 최종결재 · '+p.missConf.length+'명 미확인</button>');
         }
         if(!did('confirm'))btns.push('<button class="btn" data-act="confirm">확인했습니다</button>');
         if(iAcc||iCeo)btns.push('<button class="btn danger" data-act="reject">반려</button>');
@@ -4864,23 +4970,65 @@
             '<option value="">— 장부에 안 넣음 —</option>'+
             bl.map(function(b){ return '<option value="'+esc(b.id)+'"'+(S.payBank===b.id?' selected':'')+'>'+esc(b.name)+'</option>'; }).join('')+
             '</select></span>');
-          btns.push('<label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--muted)">'+
-            '<input type="checkbox" id="evPayWh"'+(S.payWh!==false?' checked':'')+'> 원천세 떼고 보냄</label>');
+          /* 마블 기준은 전액 지급이다 — 받는 사람에게서 3.3% 를 떼지 않고
+             회사가 따로 부담해 익월에 신고한다 (2026-12-04 김준철). 그래서
+             기본은 「안 뗌」이다. 예외로 떼고 보낸 건만 이 칸을 켠다. */
+          btns.push('<label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--muted)" '+
+            'title="마블 기준은 원천세를 떼지 않고 전액 보내는 것입니다. 회사가 3.3%를 따로 부담해 익월에 신고합니다.">'+
+            '<input type="checkbox" id="evPayWh"'+(S.payWh===true?' checked':'')+'> 이번만 원천세를 떼고 보냄</label>');
         }
         btns.push('<button class="btn primary" data-act="paid">지급 완료</button>');
       }
+      /* 승인만 되고 돈은 안 나간 정산도 불러세울 수 있어야 한다.
+         예전에는 승인되는 순간 독촉할 방법이 사라졌다. */
+      if(p.status==='approved'){
+        var tn2=evTurn(ev)||[];
+        if(tn2.length) btns.push('<button class="btn" data-act="remind" title="'+
+          esc(tn2.map(nameOf).join(', '))+' 님에게 지급 차례라고 슬랙 쪽지를 보냅니다">알림 다시 보내기</button>');
+      }
       if(p.status==='approved'&&!did('confirm'))btns.push('<button class="btn" data-act="confirm">확인했습니다</button>');
+    }
+    /* ─── 장부 누락 ───
+       지급 완료를 누를 때 통장을 안 고르면 postLed 를 아예 건너뛴다.
+       돈은 계좌에서 나갔는데 회계장부에는 그 줄이 없다. 조용히 어긋나는
+       거라 아무도 모르고, 월말에 잔액이 안 맞을 때야 드러난다.
+       그래서 지급이 끝났는데 장부 줄이 없는 정산은 여기 계속 남겨둔다.
+       넣기만 하고 되돌리기는 없다 — 잘못 넣으면 장부에서 직접 고친다. */
+    var ledWarn='';
+    if(p.status==='paid'&&!ledBySrc('ev:'+ev.id)){
+      var blx=bankList();
+      var inner;
+      if(!blx.length) inner='먼저 <b>설정 · 통장</b>에서 통장을 만들어 주세요.';
+      else if(!ledEditable()) inner='회계 담당자가 넣을 수 있습니다.';
+      else inner='<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px">'+
+        '<select id="evLedBank" style="width:170px;padding:6px 8px"><option value="">나간 통장 고르기</option>'+
+        blx.map(function(b){ return '<option value="'+esc(b.id)+'"'+(S.ledBank===b.id?' selected':'')+'>'+esc(b.name)+'</option>'; }).join('')+
+        '</select>'+
+        '<button class="btn primary" data-act="ledfix">장부에 넣기</button>'+
+        '<span style="font-size:12.5px;color:var(--muted)">'+esc(evPaidOn(ev)||'—')+' 출금 '+won(c.payTotal)+'</span></div>';
+      ledWarn='<div class="note n-warn" style="margin:14px 0 0">'+
+        '<b>이 정산은 회계장부에 안 들어갔습니다.</b><br>'+
+        '지급 완료할 때 나간 통장을 안 골라서 장부에 줄이 생기지 않았습니다. 돈은 나갔으니 지금이라도 넣어주세요.<br>'+
+        inner+'</div>';
     }
     var log=p.list.slice().reverse().map(function(a){
       var what={confirm:'확인',accounting:'회계 승인',ceo:'대표 승인',paid:'지급 완료',reject:'반려',submit:'상신'}[a.kind]||a.kind;
+      if(a.note) what+=' · <span style="color:var(--warn)">'+esc(a.note)+'</span>';
       return '<div style="display:flex;gap:8px;justify-content:space-between;padding:5px 0;border-bottom:1px solid var(--line);font-size:12.5px">'+
         '<span><b>'+esc(nameOf(a.uid))+'</b> · '+what+'</span><span style="color:var(--muted);white-space:nowrap">'+esc(shortTime(a.at))+'</span></div>';
     }).join('');
     return editLogCard(ev)+
       '<section class="card"><h2>결재</h2>'+
       (roleless?'<div class="note n-warn" style="margin:0 0 12px">회계·대표 역할이 아직 지정되지 않아 승인이 완료될 수 없습니다. 좌측 <b>역할</b>에서 지정하세요.</div>':'')+
+      (p.status==='submitted'&&p.accDone&&!p.confirmDone
+        ? '<div class="note n-warn" style="margin:0 0 12px"><b>'+esc(p.missConf.map(nameOf).join(', '))+
+          '</b> 님이 아직 자기 사례비를 확인하지 않았습니다. '+
+          '<b>알림 다시 보내기</b>로 불러주세요. 급하면 확인 없이 넣으셔도 되고, '+
+          '그때는 누가 빠졌는지 아래 기록에 남습니다.</div>'
+        : '')+
       '<div class="steps">'+steps+'</div>'+
       (btns.length?'<div class="actions" style="margin-top:14px">'+btns.join('')+'</div>':'')+
+      ledWarn+
       (log?'<h2 style="margin-top:18px">기록</h2>'+log:'')+'</section>';
   }
   function stp(done,n,t,m){
@@ -5009,12 +5157,28 @@
       '</section></div>';
   }
 
+  /* ─── 이체일을 어디서 읽는가 ───
+     칸에는 늘 오늘 날짜가 찍혀 나간다 (value=S.payOn||today()). 그런데
+     지금까지 지급 처리는 S.payOn 만 읽었고, S.payOn 은 사람이 달력을
+     건드려야만 채워졌다. 아무도 안 건드리면 화면에는 「2026. 12. 4.」가
+     멀쩡히 보이는데 안에서는 빈 값이라, 지급 완료를 누르면 「이체일을
+     넣어주세요」가 떴다. 달력에 들어갔다 나오면 그제서야 됐다.
+     화면에 보이는 그 날짜가 사람이 보고 누른 값이다. 그걸 읽는다. */
+  function payOnPick(){
+    var el=$('#evPayOn')||$('#payOn');
+    /* 칸이 떠 있으면 칸이 진짜다. 비어 있으면 정말 비운 것이니
+       그대로 넘겨서 아래 검사에 걸리게 둔다. */
+    if(el) return String(el.value||'').slice(0,10);
+    /* 확인 단계로 넘어가면 칸이 사라진다. 그때는 눌렀을 때 담아 둔 값. */
+    return String(S.payOn||'').slice(0,10);
+  }
+
   function payExpense(d){
     if(!S.db||!d)return;
     if(docStatus(d)!=='approved') return errbar('승인이 끝난 문서만 지급 처리할 수 있습니다');
     if(payState(d)==='paid')      return errbar('이미 지급 처리된 건입니다');
     if(!(myRole()==='accounting'||S.me.canEdit)) return errbar('회계 역할을 가진 사람만 지급 처리할 수 있습니다');
-    var on=String(S.payOn||'').slice(0,10);
+    var on=payOnPick();
     if(!/^\d{4}-\d{2}-\d{2}$/.test(on)) return errbar('이체일을 넣어주세요');
     var body=clone(d); delete body.id;
     /* 잡아뒀던 예정일은 지운다고 없애지 않는다. 「언제 주기로 했고 언제 줬나」를
@@ -5238,10 +5402,13 @@
       var direct=e.mode!=='calc';
       var rev=direct?null:num(e.rev);
       var cost=direct?null:(num(e.opex)+num(e.tax));
-      var fee=pr.status==='paid'?c.payTotal:0;
+      /* 「원천세를 행사 비용에 넣어서 손익을 본다」 — 김준철, 2026-12-04 (ㄱ).
+         회사가 3.3% 를 추가로 부담하므로 행사가 실제로 쓴 인건비는
+         지급액 + 원천세다. 지급액만 세면 행사마다 3.3% 가 비용에서 빠진다. */
+      var fee=pr.status==='paid'?c.costTotal:0;
       var own=(byEvent[e.id]||[]).reduce(function(a,d){return a+expTotal(d);},0);
       var sub=S.repNet?0:own;                    /* 운영비에 이미 들어갔다고 보면 빼지 않는다 */
-      return {e:e, direct:direct, rev:rev, cost:cost, net:c.net, fee:fee, feePending:pr.status!=='paid'?c.payTotal:0,
+      return {e:e, direct:direct, rev:rev, cost:cost, net:c.net, fee:fee, feePending:pr.status!=='paid'?c.costTotal:0,
               own:own, bal:c.net-fee-sub};
     });
     var loose=(byEvent['']||[]);
@@ -5272,7 +5439,6 @@
   var ADVWAY=['개인카드','현금','개인계좌'];
   function PAYWAYL(){ return cfgList('payway',PAYWAY_DEF); }
 
-  var INC_RATE=0.03, LOC_RATE=0.003;
   var TAX_DEFAULT='행사도우미';
   function taxOf(amt){
     /* 1원 단위까지 쓴다. 국세청이 신고 때 임의로 반올림하므로 아래에서 고칠 수 있다. */
@@ -5543,7 +5709,7 @@
       '<div class="tiles">'+
         tile('수입', D.income?won(D.income):'—', D.anyDirect?'일부 행사는 직접 입력':esc(r.label))+
         tile('운영비 · 세금', won(D.cost), '행사 운영비와 세금')+
-        tile('사례비 지급', won(D.fee), D.feePending?('미지급 '+won(D.feePending)):'지급 완료분')+
+        tile('사례비 지급', won(D.fee), D.feePending?('미지급 '+won(D.feePending)):'원천세 3.3% 포함')+
         tile('지출결의서', won(D.own+D.looseTotal), D.exps.length+'건 지급')+
         tile('손익', won(D.profit), D.profit<0?'적자':'남은 돈', D.profit<0)+
       '</div>'+
@@ -5551,7 +5717,8 @@
       '<section class="card"><h2>행사별 손익 — '+esc(r.label)+'</h2>'+
         (evRows
           ? '<div class="scroll"><table><thead><tr><th>행사</th><th class="num">수입</th><th class="num">운영비·세금</th>'+
-            '<th class="num">사례비</th><th class="num">지출결의서</th><th class="num">잔액</th></tr></thead><tbody>'+
+            '<th class="num">사례비<br><span style="font-weight:400;font-size:11px">원천세 포함</span></th>'+
+            '<th class="num">지출결의서</th><th class="num">잔액</th></tr></thead><tbody>'+
             evRows+
             '<tr><th>합계</th><th class="num">'+(D.income?won(D.income):'—')+'</th><th class="num">'+won(D.cost)+'</th>'+
             '<th class="num">'+won(D.fee)+'</th><th class="num">'+won(D.own)+'</th>'+
@@ -5588,7 +5755,7 @@
     L.push(row(['마이티블레싱 손익 보고서', D.r.label]));
     L.push(row(['기간', D.r.from, '~', D.r.to]));
     L.push('');
-    L.push(row(['행사','행사일','사례비 이체일','수입','운영비·세금','사례비','지출결의서','잔액']));
+    L.push(row(['행사','행사일','사례비 이체일','수입','운영비·세금','사례비 (원천세 포함)','지출결의서','잔액']));
     D.rows.forEach(function(x){
       L.push(row([x.e.name||'', x.e.date||'', x.fee?evPaidOn(x.e):'', x.direct?'':x.rev, x.direct?'':x.cost, x.fee, x.own, x.bal]));
     });
@@ -6471,9 +6638,9 @@
       if(t.id==='eiAdd'){ dc.items=(dc.items||[]).concat([{name:'',qty:1,price:0,note:''}]); touch('doc',dc.id); render(); return; }
       if((el=t.closest('[data-eidel]'))){ dc.items.splice(+el.dataset.eidel,1); touch('doc',dc.id); render(); return; }
       if(t.id==='payGo'){
-        var pm=$('#payMemo'), po=$('#payOn');
+        var pm=$('#payMemo');
         S.payMemo=pm?pm.value:'';
-        S.payOn=(po&&po.value)||today();
+        S.payOn=payOnPick();
         if(!/^\d{4}-\d{2}-\d{2}$/.test(S.payOn)) return errbar('이체일을 넣어주세요');
         S.confirmPay=dc.id; render(); return;
       }
@@ -6729,6 +6896,7 @@
     if(t.id==='repNet'){ S.repNet=t.checked; render(); return; }
     if(t.dataset&&t.dataset.roleFor)return setRole(t.dataset.roleFor,t.value);
     if(t.id==='evPayOn'){ S.payOn=t.value; return; }
+    if(t.id==='evLedBank'){ S.ledBank=t.value; return; }
     if(t.id==='unit'){var ev=S.sel&&S.events[S.sel]; if(ev){ev.unit=t.value;touch('ev',ev.id);pickRender('unit');}}
   });
 
@@ -6893,13 +7061,53 @@
     return Promise.all(jobs).then(function(r){ return r.filter(Boolean).length; })
       .catch(function(){ return 0; });
   }
+  /* 지급은 끝났는데 장부에 안 들어간 정산을 나중에 넣는다.
+     지난 건도 소급해서 넣을 수 있어야 한다 — 에버랜드 정산이 그랬다.
+     금액은 마블 기준대로 전액(payTotal)이다. 원천세는 떼지 않고
+     회사가 따로 부담해 익월에 신고하므로 이 줄에 섞지 않는다. */
+  function ledFix(ev){
+    if(!S.db) return;
+    if(ev.status!=='paid') return errbar('지급 완료된 정산만 넣을 수 있습니다');
+    if(ledBySrc('ev:'+ev.id)) return errbar('이미 장부에 들어가 있습니다');
+    if(!ledEditable()) return errbar('회계 담당자만 넣을 수 있습니다');
+    var sel=$('#evLedBank');
+    var bank=(sel?String(sel.value||''):'')||S.ledBank||'';
+    if(!bank) return errbar('나간 통장을 골라주세요');
+    var on=evPaidOn(ev)||String(ev.paidOn||'').slice(0,10)||today();
+    var cz=compute(ev);
+    return postLed('ev:'+ev.id,{
+      on:on, dir:'out', amt:cz.payTotal, bank:bank, ev:ev.id,
+      biz:'다. 예배운영', item:'사례비',
+      party:(ev.members||[]).length+'명',
+      memo:(ev.name||'행사')+' 사례비', way:'계좌이체',
+      note:'전액 지급 · 원천세 '+won(cz.whTotal)+'은 회사 부담 · 지급 후에 넣음'
+    }).then(function(){
+      S.ledBank='';
+      flash(on+' 출금 '+won(cz.payTotal)+' 장부에 넣었습니다');
+      render();
+    }).catch(function(e){ errbar('장부 넣기 실패 '+(e&&e.code||'')); });
+  }
+
   function settleAct(ev,kind){
+    if(kind==='ledfix') return ledFix(ev);
     if(!S.db||!S.me.id)return;
+    /* 확인 없이 넣는 경우도 결재는 같은 ノceoハ다. 다른 건 기록에 남는 한 줄뿐이다. */
+    var skipNote='';
+    if(kind==='ceoskip'){
+      var ps=progress(ev);
+      if(!ps.accDone) return errbar('회계 승인이 끝나야 최종결재할 수 있습니다');
+      if(ps.missConf.length) skipNote='팀원 확인 '+ps.missConf.length+'명 건너뜀 — '+ps.missConf.map(nameOf).join(', ');
+      kind='ceo';
+    }
     if(kind==='remind'){
       var tn=evTurn(ev)||[];
       if(!tn.length) return errbar('지금 결재 차례인 사람이 없습니다');
       var names=tn.map(nameOf).join(', ');
-      settleSay('ask',ev,tn,'결재가 기다리고 있습니다 · 올린 사람 '+(nameOf(ev.createdBy)||'—'),'결재하러 가기')
+      var paying=progress(ev).status==='approved';
+      settleSay('ask',ev,tn,
+        paying?'결재는 끝났고 지급만 남았습니다 · 올린 사람 '+(nameOf(ev.createdBy)||'—')
+               :'결재가 기다리고 있습니다 · 올린 사람 '+(nameOf(ev.createdBy)||'—'),
+        paying?'지급 처리하러 가기':'결재하러 가기')
         .then(function(n){
           if(n) flash(names+' 님에게 쪽지를 보냈습니다');
           else errbar('보내지 못했습니다 — 시스템 설정 → 슬랙 알림을 확인해 주세요');
@@ -6915,12 +7123,13 @@
       return writeStatus(ev,'submit');
     }
     if(kind==='paid'){
-      var on=String(S.payOn||'').slice(0,10);
+      var on=payOnPick();
       if(!/^\d{4}-\d{2}-\d{2}$/.test(on)) return errbar('이체일을 넣어주세요');
-      var bank=S.payBank||'', wh=S.payWh!==false;
+      var bank=S.payBank||'', wh=S.payWh===true;
       var gross=compute(ev).payTotal;
-      /* 통장에서 실제로 나간 돈. 원천세를 떼고 보내셨으면 세후다.
-         원천세는 익월 10일에 따로 나가므로 그때 한 줄 더 적으시면 된다. */
+      /* 통장에서 실제로 나간 돈. 마블 기준(전액 지급)이면 세전 그대로고,
+         예외로 떼고 보낸 건만 세후다. 어느 쪽이든 원천세는 익월 10일에
+         회사 돈으로 따로 나간다 — 그날 장부에 한 줄 더 적으시면 된다. */
       /* 원천세는 사람마다 뗀다. 총액에 한 번 걸면 1원 단위에서
          지급명세서와 어긋난다 — 신고 서류와 통장 잔액이 안 맞는다. */
       var cc=compute(ev), txTot=0;
@@ -6936,8 +7145,9 @@
           S.payOn=''; S.payBank=''; logApproval(ev,'paid');
           slackSay('settled', {what:ev.name||'행사', sub:ymdKo(on)+' 이체 완료 · '+(ev.members||[]).length+'명',
             rows:[['사례비 총액', won(gross)],
-                  wh?['원천세', '−'+won(txTot)]:['',''],
-                  ['실제 지급', won(net)],
+                  wh?['원천세 공제', '−'+won(txTot)]
+                     :['원천세 (회사 부담)', won(txTot)+' · 익월 신고'],
+                  ['실제 이체', won(net)],
                   ['통장', bankName(bank)||'—']],
             link:appLink('settle',ev.id), cta:'정산표 보기'});
           if(!bank){ flash(on+' 지급으로 기록했습니다'); return render(); }
@@ -6948,7 +7158,8 @@
             party:(ev.members||[]).length+'명',
             memo:(ev.name||'행사')+' 사례비',
             way:'계좌이체',
-            note:wh?('세전 '+won(gross)+' · 원천세 '+won(txTot)+' 공제'):'원천세 공제 없음'
+            note:wh?('세전 '+won(gross)+' · 원천세 '+won(txTot)+' 공제')
+                   :('전액 지급 · 원천세 '+won(txTot)+'은 회사 부담')
           }).then(function(){
             flash(on+' 지급 · 장부에 '+won(net)+' 넣었습니다'); render();
           });
@@ -6961,7 +7172,7 @@
       settleSay('no',ev,[ev.createdBy],(S.me.name||'')+' 님이 돌려보냈습니다','다시 고치러 가기');
       return writeStatus(ev,null);
     }
-    logApproval(ev,kind);
+    logApproval(ev,kind,skipNote);
     /* 다음 차례에게 알린다. 방금 누른 내 기록은 아직 안 돌아왔으니
        나를 손으로 보태서 센다. */
     try{
@@ -6973,11 +7184,28 @@
         var left=accountingUids().filter(function(u){return done.indexOf(u)<0;});
         if(left.length)
           settleSay('ask',ev,left,meN+' 님이 회계 승인했습니다 · '+left.length+'명 남았습니다','결재하러 가기');
-        else
-          settleSay('ask',ev,ceoUids(),'회계 승인이 끝났습니다 · 최종결재 차례입니다','최종결재하러 가기');
+        else{
+          /* 회계가 끝나면 돈을 받을 사람들에게 먼저 간다. 자기 금액을
+             보고 확인해야 대표 단추가 열린다. */
+          var pz=progress(ev);
+          if(pz.missConf.length)
+            settleSay('ask',ev,pz.missConf,'회계 승인이 끝났습니다 · 내 사례비를 확인해 주세요','내 금액 확인하기');
+          settleSay('ask',ev,ceoUids(),'회계 승인이 끝났습니다 · '+
+            (pz.missConf.length?('팀원 확인 '+pz.missConf.length+'명이 남았습니다'):'최종결재 차례입니다'),'결재하러 가기');
+        }
       }
-      else if(kind==='ceo')
-        settleSay('ok',ev,[ev.createdBy],meN+' 님이 최종결재했습니다 · 지급만 남았습니다','정산표 보기');
+      else if(kind==='ceo'){
+        /* ノ지급만 남았습니다ハ 를 기안자에게만 보내고 있었다. 기안자가
+           대표일 때가 많아서 자기가 자기한테 보내는 꼴이었고, 정작 돈을
+           보내는 회계는 한 통도 받지 못했다. 지급은 회계 일이니 회계에게
+           ノ차례ハ로 가고, 기안자에게는 ノ끝났습니다ハ 로 따로 간다. */
+        var accs=accountingUids();
+        if(accs.length)
+          settleSay('ask',ev,accs,meN+' 님이 최종결재했습니다 · 지급 차례입니다','지급 처리하러 가기');
+        var tell=[ev.createdBy].filter(function(u){ return u&&u!==S.me.id&&accs.indexOf(u)<0; });
+        if(tell.length)
+          settleSay('ok',ev,tell,meN+' 님이 최종결재했습니다 · 회계가 지급합니다','정산표 보기');
+      }
     }catch(e){}
   }
   function writeStatus(ev,kind){
@@ -6985,9 +7213,9 @@
       .then(function(){if(kind)logApproval(ev,kind);render();})
       .catch(function(e){errbar('처리 실패 '+(e&&e.code||''));});
   }
-  function logApproval(ev,kind){
+  function logApproval(ev,kind,note){
     S.db.doc('approvals/'+ev.id+'__'+kind+'__'+S.me.id)
-      .set({eventId:ev.id,uid:S.me.id,kind:kind,note:'',at:nowISO()})
+      .set({eventId:ev.id,uid:S.me.id,kind:kind,note:note||'',at:nowISO()})
       .catch(function(e){errbar('기록 실패 '+(e&&e.code||''));});
   }
   function setRole(uid,role){
@@ -7008,7 +7236,9 @@
     });
     L.push(['합계','참가 '+c.workedCount+'일','','','',c.dayTotal,c.prepTotal,c.payTotal].join('\t'),'',
       ['정산 기준액',c.net].join('\t'),['사례비 배정 비율',(c.ratio*100)+'%'].join('\t'),
-      ['사례비 예산',c.fundBase].join('\t'),['1인당 당일 일급',c.rate].join('\t'),['지급 후 잔액',c.leftover].join('\t'));
+      ['사례비 예산 (원천세 포함)',c.fundBase].join('\t'),['지급 가능액',c.payBudget].join('\t'),
+      ['1인당 당일 일급',c.rate].join('\t'),['원천세 3.3%',c.whTotal].join('\t'),
+      ['행사가 쓴 인건비 합계',c.costTotal].join('\t'),['지급 후 잔액',c.leftover].join('\t'));
     put(L.join('\n'),'표를 복사했습니다');
   }
   function put(text,ok){
@@ -7104,6 +7334,9 @@
     Object.keys(S.docs).forEach(function(k){var d=S.docs[k];
       if(d.drafter)ids[d.drafter]=1;
       (d.steps||[]).forEach(function(s){if(s.uid)ids[s.uid]=1;});});
+    /* 명부에서 계정이 연결된 사람도 넣는다. 정산 화면이 ノ아직 확인
+       안 한 사람ハ 을 이름으로 부르는데, 여기 빠지면 ノ알 수 없음ハ 으로 나온다. */
+    Object.keys(S.people).forEach(function(k){var pr=S.people[k];if(pr&&pr.uid)ids[pr.uid]=1;});
     var list=Object.keys(ids).filter(function(u){return !S.profiles[u];});
     if(!list.length)return;
     resolving=true;
@@ -7133,12 +7366,17 @@
         net:2000000,rev:0,opex:0,tax:0,rate:150000,ratio:50,cap:300000,unit:10000,
         wageSrc:'fund',capMode:'carry',status:'submitted',createdAt:nowISO(),updatedAt:nowISO(),
         members:[
-          {n:'팀원 1',p:'대본·큐시트 작성, 대기화면 제작',r:'공연 연출',w:true,pt:11},
-          {n:'팀원 2',p:'대관 신청·견적·계약 진행',r:'음향 세팅·운영',w:true,pt:11},
-          {n:'팀원 3',p:'홍보 영상 편집, 현장 소모품 구매',r:'관객 접수',w:true,pt:7},
+          {n:'팀원 1',pid:'p-d',p:'대본·큐시트 작성, 대기화면 제작',r:'공연 연출',w:true,pt:11},
+          {n:'팀원 2',pid:'p-e',p:'대관 신청·견적·계약 진행',r:'음향 세팅·운영',w:true,pt:11},
+          {n:'팀원 3',pid:'p-f',p:'홍보 영상 편집, 현장 소모품 구매',r:'관객 접수',w:true,pt:7},
           {n:'팀원 4',p:'환불 송금 처리',r:'관객 접수',w:true,pt:3},
           {n:'팀원 5',p:'초기 장소 조사',r:'불참',w:false,pt:0}
         ]} },
+      /* 명부—계정이 연결된 사람만 ノ확인했습니다ハ를 누를 수 있다.
+         팀원 4·5 는 일부러 연결하지 않았다 — 명부에만 있는 사람은
+         결재를 멈추지 않는다는 걸 데모에서도 보여준다. */
+      people:{ 'p-d':{name:'팀원 1',uid:'u-d'}, 'p-e':{name:'팀원 2',uid:'u-e'},
+               'p-f':{name:'팀원 3',uid:'demo-me'} },
       approvals:{},
       docs:{ 'sample-doc':{type:'official',title:'장소 대관 요청의 건 (예시)',no:'마블 제2024/2026-001호',date:today(),
         to:'○○교회 당회장',cc:'당회',subject:'○○행사(가제) 장소 대관 요청의 건',

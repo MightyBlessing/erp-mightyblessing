@@ -4979,6 +4979,29 @@
       }
       if(p.status==='approved'&&!did('confirm'))btns.push('<button class="btn" data-act="confirm">확인했습니다</button>');
     }
+    /* ─── 장부 누락 ───
+       지급 완료를 누를 때 통장을 안 고르면 postLed 를 아예 건너뛴다.
+       돈은 계좌에서 나갔는데 회계장부에는 그 줄이 없다. 조용히 어긋나는
+       거라 아무도 모르고, 월말에 잔액이 안 맞을 때야 드러난다.
+       그래서 지급이 끝났는데 장부 줄이 없는 정산은 여기 계속 남겨둔다.
+       넣기만 하고 되돌리기는 없다 — 잘못 넣으면 장부에서 직접 고친다. */
+    var ledWarn='';
+    if(p.status==='paid'&&!ledBySrc('ev:'+ev.id)){
+      var blx=bankList();
+      var inner;
+      if(!blx.length) inner='먼저 <b>설정 · 통장</b>에서 통장을 만들어 주세요.';
+      else if(!ledEditable()) inner='회계 담당자가 넣을 수 있습니다.';
+      else inner='<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px">'+
+        '<select id="evLedBank" style="width:170px;padding:6px 8px"><option value="">나간 통장 고르기</option>'+
+        blx.map(function(b){ return '<option value="'+esc(b.id)+'"'+(S.ledBank===b.id?' selected':'')+'>'+esc(b.name)+'</option>'; }).join('')+
+        '</select>'+
+        '<button class="btn primary" data-act="ledfix">장부에 넣기</button>'+
+        '<span style="font-size:12.5px;color:var(--muted)">'+esc(evPaidOn(ev)||'—')+' 출금 '+won(c.payTotal)+'</span></div>';
+      ledWarn='<div class="note n-warn" style="margin:14px 0 0">'+
+        '<b>이 정산은 회계장부에 안 들어갔습니다.</b><br>'+
+        '지급 완료할 때 나간 통장을 안 골라서 장부에 줄이 생기지 않았습니다. 돈은 나갔으니 지금이라도 넣어주세요.<br>'+
+        inner+'</div>';
+    }
     var log=p.list.slice().reverse().map(function(a){
       var what={confirm:'확인',accounting:'회계 승인',ceo:'대표 승인',paid:'지급 완료',reject:'반려',submit:'상신'}[a.kind]||a.kind;
       if(a.note) what+=' · <span style="color:var(--warn)">'+esc(a.note)+'</span>';
@@ -4996,6 +5019,7 @@
         : '')+
       '<div class="steps">'+steps+'</div>'+
       (btns.length?'<div class="actions" style="margin-top:14px">'+btns.join('')+'</div>':'')+
+      ledWarn+
       (log?'<h2 style="margin-top:18px">기록</h2>'+log:'')+'</section>';
   }
   function stp(done,n,t,m){
@@ -6863,6 +6887,7 @@
     if(t.id==='repNet'){ S.repNet=t.checked; render(); return; }
     if(t.dataset&&t.dataset.roleFor)return setRole(t.dataset.roleFor,t.value);
     if(t.id==='evPayOn'){ S.payOn=t.value; return; }
+    if(t.id==='evLedBank'){ S.ledBank=t.value; return; }
     if(t.id==='unit'){var ev=S.sel&&S.events[S.sel]; if(ev){ev.unit=t.value;touch('ev',ev.id);pickRender('unit');}}
   });
 
@@ -7027,7 +7052,35 @@
     return Promise.all(jobs).then(function(r){ return r.filter(Boolean).length; })
       .catch(function(){ return 0; });
   }
+  /* 지급은 끝났는데 장부에 안 들어간 정산을 나중에 넣는다.
+     지난 건도 소급해서 넣을 수 있어야 한다 — 에버랜드 정산이 그랬다.
+     금액은 마블 기준대로 전액(payTotal)이다. 원천세는 떼지 않고
+     회사가 따로 부담해 익월에 신고하므로 이 줄에 섞지 않는다. */
+  function ledFix(ev){
+    if(!S.db) return;
+    if(ev.status!=='paid') return errbar('지급 완료된 정산만 넣을 수 있습니다');
+    if(ledBySrc('ev:'+ev.id)) return errbar('이미 장부에 들어가 있습니다');
+    if(!ledEditable()) return errbar('회계 담당자만 넣을 수 있습니다');
+    var sel=$('#evLedBank');
+    var bank=(sel?String(sel.value||''):'')||S.ledBank||'';
+    if(!bank) return errbar('나간 통장을 골라주세요');
+    var on=evPaidOn(ev)||String(ev.paidOn||'').slice(0,10)||today();
+    var cz=compute(ev);
+    return postLed('ev:'+ev.id,{
+      on:on, dir:'out', amt:cz.payTotal, bank:bank, ev:ev.id,
+      biz:'다. 예배운영', item:'사례비',
+      party:(ev.members||[]).length+'명',
+      memo:(ev.name||'행사')+' 사례비', way:'계좌이체',
+      note:'전액 지급 · 원천세 '+won(cz.whTotal)+'은 회사 부담 · 지급 후에 넣음'
+    }).then(function(){
+      S.ledBank='';
+      flash(on+' 출금 '+won(cz.payTotal)+' 장부에 넣었습니다');
+      render();
+    }).catch(function(e){ errbar('장부 넣기 실패 '+(e&&e.code||'')); });
+  }
+
   function settleAct(ev,kind){
+    if(kind==='ledfix') return ledFix(ev);
     if(!S.db||!S.me.id)return;
     /* 확인 없이 넣는 경우도 결재는 같은 ノceoハ다. 다른 건 기록에 남는 한 줄뿐이다. */
     var skipNote='';
