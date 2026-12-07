@@ -11,8 +11,15 @@
     --line:#E9E8EF; --accent:#7A00FF; --accent-soft:#F3EAFF; --accent-ink:#5E00C4;
     --warn:#9A5B00; --warn-soft:#FFF3E0; --bad:#D1403A; --bad-soft:#FFECEA;
     --info:#2A5BD7; --info-soft:#EDF2FF; --seal:#C0392B;
-    --zero:#A8A5B4; --rail:#12121A; --rail-ink:#A6A3B4; --rail-on:#FFFFFF;
-    --rail-hover:#1E1D2A; --rail-active:#2A2838;
+    /* ─── 좌측 메뉴는 흰 바탕이다 ───
+       「흰색 배경에 버튼과 입력 항목을 정리해서 어디를 눌러야 할지 한눈에」
+       — 양수빈, 2026-12-04 시안. 검은 띠가 화면 왼쪽을 세로로 가르고 있으면
+       눈이 거기 먼저 걸리는데, 정작 메뉴는 하루에 몇 번 안 누른다.
+       지금 보는 자리는 로고 보라로 칠해서 띠 없이도 찾을 수 있게 둔다. */
+    --zero:#A8A5B4; --rail:#FFFFFF; --rail-ink:#5A5868; --rail-on:#5E00C4;
+    --rail-hover:#F6F2FF; --rail-active:#F0E6FF;
+    /* 토스트는 메뉴 색을 쓰고 있었다. 메뉴가 희어지면 흰 글씨가 사라진다. */
+    --toast:#12121A;
     --shadow:0 1px 2px rgba(18,18,26,.05), 0 10px 28px rgba(18,18,26,.055);
     --shadow-sm:0 1px 2px rgba(18,18,26,.05), 0 4px 12px rgba(18,18,26,.045);
     --r-card:14px; --r-ctl:10px;
@@ -27,6 +34,7 @@
       --info:#89ADFF; --info-soft:#141A2B; --seal:#E0796E;
       --zero:#6E6B7C; --rail:#08080C; --rail-ink:#93909F; --rail-on:#FFFFFF;
       --rail-hover:#17161F; --rail-active:#242232;
+      --toast:#2A2838;
       --shadow:0 1px 2px rgba(0,0,0,.4), 0 10px 28px rgba(0,0,0,.35);
       --shadow-sm:0 1px 2px rgba(0,0,0,.4), 0 4px 12px rgba(0,0,0,.3);
       color-scheme:dark;
@@ -39,6 +47,7 @@
     --info:#89ADFF; --info-soft:#141A2B; --seal:#E0796E;
     --zero:#6E6B7C; --rail:#08080C; --rail-ink:#93909F; --rail-on:#FFFFFF;
     --rail-hover:#17161F; --rail-active:#242232;
+    --toast:#2A2838;
     --shadow:0 1px 2px rgba(0,0,0,.4), 0 10px 28px rgba(0,0,0,.35);
     --shadow-sm:0 1px 2px rgba(0,0,0,.4), 0 4px 12px rgba(0,0,0,.3);
     color-scheme:dark;
@@ -57,7 +66,7 @@
   .rail{background:var(--rail); color:var(--rail-ink); position:sticky; top:0; align-self:start;
     height:100vh; display:flex; flex-direction:column; border-right:1px solid var(--line);
     padding-top:env(safe-area-inset-top,0px); padding-left:env(safe-area-inset-left,0px)}
-  .rail .logo{padding:18px 18px 14px; color:#fff; font-weight:700; font-size:15px; letter-spacing:-.01em}
+  .rail .logo{padding:18px 18px 14px; color:var(--ink); font-weight:700; font-size:15px; letter-spacing:-.01em}
   .rail .logo small{display:block; font-weight:400; font-size:11px; color:var(--rail-ink);
     letter-spacing:.01em; margin-top:3px; white-space:nowrap}
   .rail nav{display:flex; flex-direction:column; gap:2px; padding:4px 10px; overflow-y:auto}
@@ -65,14 +74,14 @@
     font-family:inherit; font-size:13.5px; font-weight:500; letter-spacing:-.01em;
     text-align:left; padding:9px 11px; border-radius:9px; cursor:pointer; width:100%;
     transition:background .12s ease, color .12s ease}
-  .rail button:hover{background:var(--rail-hover); color:#fff}
+  .rail button:hover{background:var(--rail-hover); color:var(--rail-on)}
   .rail button[aria-current=true]{background:var(--rail-active); color:var(--rail-on); font-weight:700}
   .rail .ic{width:17px; height:17px; flex:0 0 auto; opacity:.8; display:grid; place-items:center}
   .rail .ic svg{width:17px; height:17px; display:block}
   .rail button:hover .ic,.rail button[aria-current=true] .ic{opacity:1}
   .rail .badge{margin-left:auto; background:var(--bad); color:#fff; font-size:10.5px; font-weight:700;
     border-radius:999px; padding:1px 6px; font-family:var(--font-num)}
-  .rail .foot{margin-top:auto; padding:14px 18px; border-top:1px solid var(--rail-hover); font-size:11.5px; color:#6B6878}
+  .rail .foot{margin-top:auto; padding:14px 18px; border-top:1px solid var(--line); font-size:11.5px; color:var(--faint)}
   @media (max-width:900px){
     .rail{height:auto; position:sticky; top:0; z-index:20}
     .rail .logo{padding:12px 16px 8px}
@@ -185,6 +194,19 @@
   .stack{display:flex; flex-direction:column; gap:16px}
   .cols{display:grid; grid-template-columns:minmax(0,330px) minmax(0,1fr); gap:16px; align-items:start}
   @media (max-width:980px){ .cols{grid-template-columns:minmax(0,1fr)} }
+  /* ─── 정산 화면은 결재선을 오른쪽에 세운다 ───
+     「행사 기본 정보와 팀원별 정산표를 한 화면에서 봅니다」,
+     「오른쪽에서 승인자와 참조 대상을 확인」 — 양수빈, 2026-12-04 시안.
+     결재 카드가 맨 아래에 있으면 누구 차례인지 보려고 매번 끝까지
+     내려야 한다. 정작 가장 자주 확인하는 게 그것이다.
+     좁은 화면에서는 한 단으로 떨어뜨려 정산표 아래로 보낸다. */
+  .evcols{display:grid; grid-template-columns:minmax(0,1fr) minmax(0,310px);
+    gap:16px; align-items:start}
+  .evside{position:sticky; top:16px; max-height:calc(100vh - 32px); overflow-y:auto}
+  @media (max-width:1100px){
+    .evcols{grid-template-columns:minmax(0,1fr)}
+    .evside{position:static; max-height:none; overflow:visible}
+  }
   /* 타일이 다섯 장으로 늘면서 금액이 두 줄로 꺾였다. 좁으면 줄을 바꿔 내려가게 둔다. */
   .tiles{display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:12px}
   .tile{background:var(--card); border:1px solid var(--line); border-radius:var(--r-card);
@@ -393,10 +415,16 @@
   .sealbox{display:flex; align-items:center; gap:14px; flex-wrap:wrap}
   .sealbox img{width:74px; height:74px; object-fit:contain; border:1px solid var(--line); border-radius:6px; background:#fff; padding:4px}
   .sealbox img.wide{width:190px; height:56px}
-  /* 레일이 어두워서 로고의 검은 글자가 묻힌다. 흰 판을 깔면 그 판이 눈에
-     띄어 지저분하다. 로고를 통째로 흰색으로 빼서 얹는다. */
+  /* 밝은 레일에서는 로고를 원래 색(보라 M + 검은 글자) 그대로 쓴다.
+     어두운 레일에서만 검은 글자가 묻히므로 그때만 통째로 희게 뺀다.
+     예전에는 레일이 늘 어두워서 무조건 빼고 있었는데, 레일이 희어지면
+     흰 로고가 흰 바탕에 얹혀 통째로 사라진다. */
   .rail .logo img{display:block; width:128px; height:auto; margin-bottom:5px;
-    filter:brightness(0) invert(1); opacity:.95}
+    filter:none; opacity:1}
+  @media (prefers-color-scheme: dark){
+    :root:not([data-theme="light"]) .rail .logo img{filter:brightness(0) invert(1); opacity:.95}
+  }
+  :root[data-theme="dark"] .rail .logo img{filter:brightness(0) invert(1); opacity:.95}
   .rail .logo{cursor:pointer; -webkit-user-select:none; user-select:none}
   .rail .logo:hover img{opacity:1}
   .rail .logo:focus-visible{outline:2px solid var(--accent); outline-offset:3px; border-radius:6px}
@@ -676,7 +704,7 @@
 
   function flash(msg){
     var n=document.createElement('div');n.textContent=msg;
-    n.style.cssText='position:fixed;left:50%;transform:translateX(-50%);bottom:calc(20px + env(safe-area-inset-bottom,0px));background:var(--rail);color:#fff;padding:9px 16px;border-radius:8px;font-size:13px;z-index:50';
+    n.style.cssText='position:fixed;left:50%;transform:translateX(-50%);bottom:calc(20px + env(safe-area-inset-bottom,0px));background:var(--toast);color:#fff;padding:9px 16px;border-radius:8px;font-size:13px;z-index:50';
     document.body.appendChild(n);setTimeout(function(){n.remove();},2600);
   }
   function writable(){return S.canWrite!==false;}
@@ -4818,11 +4846,18 @@
         : '<button class="btn danger sm" id="delEvent">행사 삭제</button>';
     }
     app.innerHTML=
+      /* 시안처럼 행사 이름을 맨 위에 크게 둔다. 지금까지는 행사명이
+         입력칸 안에만 있어서, 화면을 내리면 어느 행사를 보고 있는지가
+         사라졌다. 정산표를 보는 동안이 제일 헷갈리는 자리다. */
+      '<div style="margin:0 0 10px">'+
+        '<div style="font-size:12px;color:var(--muted);letter-spacing:.01em">행사 정산</div>'+
+        '<div style="margin:1px 0 0;font-size:21px;font-weight:700;letter-spacing:-.02em">'+
+          esc(ev.name||'(이름 없음)')+'</div></div>'+
       '<div class="actions" style="margin-bottom:14px"><button class="btn sm" id="back">← 목록</button>'+
         '<span class="pill p-'+p.status+'" style="align-self:center">'+SET_STATUS[p.status]+'</span>'+
         '<span style="flex:1"></span>'+delCtl+'</div>'+
       (ro&&p.status==='paid'?'<div class="note n-info" style="margin:0 0 14px">지급 완료된 정산이라 수정할 수 없습니다.</div>':'')+
-      '<div class="cols"><div class="stack">'+
+      '<div class="evcols"><div class="stack" style="min-width:0">'+
         '<section class="card"><h2>행사</h2>'+
           fld('text','evName','행사명',ev.name,dis)+
           '<div class="row2">'+fld('text','evDate','일자',ev.date,dis)+fld('text','evPlace','장소',ev.place,dis)+'</div>'+
@@ -4841,6 +4876,7 @@
               '<p class="hint">당일 일급은 사례비 예산에서 나갑니다. 운영비에 중복으로 넣지 마세요.</p>'
             : fld('number','net','행사 잔여액 (세후)',ev.net,dis))+
         '</section>'+
+        rcvPanel(ev,!writable())+
         /* 「계산 과정이나 설정처럼 복잡한 내용은 필요할 때 따로 열어볼 수
            있게」 — 양수빈, 2026-12-04 시안. 한 행사에 한 번 정하고 다시
            안 보는 값들이 정산표보다 위에 앉아 있었다. 접어 두되 접힌
@@ -4856,8 +4892,6 @@
           '<p class="hint" style="margin:-4px 0 0">여기 값들은 <b>예산을 가늠하는 기준</b>입니다. '+
             '준비 사례비는 정산표에서 사람마다 직접 적습니다.</p>',
           {open:false, sum:'일급 '+won(num(ev.rate,150000))+' · '+num(ev.ratio,50)+'%'})+
-      '</div><div class="stack" style="min-width:0">'+
-        rcvPanel(ev,!writable())+
         foldCard('evchain','계산 과정',
           '<div class="chain">'+
           chain.map(function(r,i){return '<div'+(i===chain.length-1?' class="tot"':'')+'><span class="lab">'+r[0]+'</span><span>'+r[1]+'</span></div>';}).join('')+
@@ -4888,8 +4922,9 @@
             .map(function(r){return '<div><span class="lab">'+r[0]+'</span><span>'+r[1]+'</span></div>';}).join('')+
             '<div class="fin"><span>지급 후 잔액 (운영통장 이월)</span><span>'+won(c.leftover)+'</span></div></div>'+
           settleNote(c,ev)+'</section>'+
+      '</div><aside class="stack evside">'+
         settleApproval(ev,p)+
-      '</div></div>';
+      '</aside></div>';
   }
   function sg(id,label,on,ro){return '<button type="button" id="'+id+'" aria-pressed="'+(on?'true':'false')+'"'+(ro?' disabled':'')+'>'+label+'</button>';}
   function settleNote(c,ev){
