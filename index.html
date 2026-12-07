@@ -88,6 +88,26 @@
   .rail .ic{width:17px; height:17px; flex:0 0 auto; opacity:.8; display:grid; place-items:center}
   .rail .ic svg{width:17px; height:17px; display:block}
   .rail button:hover .ic,.rail button[aria-current=true] .ic{opacity:1}
+  .navgrp{padding:14px 12px 5px; font-size:11px; font-weight:700; letter-spacing:.02em;
+    color:var(--faint)}
+  .navsub{display:flex; flex-direction:column; gap:1px; margin:1px 0 4px 0}
+  .navsub button{padding:6px 10px 6px 30px; font-size:12.5px; font-weight:500;
+    border-radius:8px; color:var(--rail-ink)}
+  .navsub button[aria-current=true]{background:var(--rail-active); color:var(--rail-on); font-weight:700}
+  .navsub .subn{margin-left:auto; font-size:11px; color:var(--faint); font-weight:600}
+  .navsub button[aria-current=true] .subn{color:var(--rail-on)}
+  /* 양식 고르는 카드. 아이콘은 연보라 네모 안에 글자 하나. */
+  .forms{display:grid; grid-template-columns:repeat(auto-fill,minmax(236px,1fr)); gap:12px}
+  .form-card{display:block; width:100%; text-align:left; background:var(--card);
+    border:1px solid var(--line); border-radius:var(--r-card); padding:16px 17px 17px;
+    cursor:pointer; font-family:inherit; color:var(--ink); box-shadow:var(--shadow-sm)}
+  .form-card:hover:not(:disabled){border-color:var(--accent); box-shadow:var(--shadow)}
+  .form-card:disabled{opacity:.5; cursor:not-allowed}
+  .form-card .fi{width:30px; height:30px; border-radius:9px; background:var(--accent-soft);
+    color:var(--accent-ink); display:grid; place-items:center; font-size:14px; font-weight:700;
+    margin-bottom:12px}
+  .form-card .ft{font-weight:700; font-size:14px; letter-spacing:-.01em}
+  .form-card .fd{margin-top:4px; font-size:12.5px; color:var(--muted); line-height:1.5}
   .rail .badge{margin-left:auto; background:var(--bad); color:#fff; font-size:10.5px; font-weight:700;
     border-radius:999px; padding:1px 6px; font-family:var(--font-num)}
   .rail .foot{margin-top:auto; padding:14px 18px; border-top:1px solid var(--line); font-size:11.5px; color:var(--faint)}
@@ -530,9 +550,35 @@
      이 이름을 가리킨다. 바꾸면 쓰던 사람이 엉뚱한 데로 떨어진다.
      보이는 이름만 바꾼다 — 정산은 행사의 마지막 단계일 뿐인데,
      행사를 만들고 인력을 넣는 일까지 「정산」 밑에 있으니 말이 안 맞았다. */
-  var NAV=[{k:'dash',t:'대시보드'},{k:'docs',t:'전자결재'},{k:'acct',t:'회계·재무'},
+  /* ─── 왼쪽 메뉴 ───
+     「전자결재」 한 줄 뒤에 문서 목록 여섯 갈래가 숨어 있었다. 들어가서
+     탭을 한 번 더 눌러야 보이니, 결재할 게 몇 건인지 알려면 두 번을
+     눌러야 했다. 시안대로 펼쳐 둔다 — 보고 있는 자리에서만 펼친다.
+     (양수빈, 2026-12-04 시안)
+     grp 는 그 위에 얹는 묶음 이름이다. 누르는 자리가 아니다. */
+  var NAV=[{k:'dash',t:'대시보드',grp:'내 업무'},
+           {k:'docs',t:'전자결재',sub:[
+             {k:'new',t:'문서 작성'},{k:'mine',t:'내 문서'},{k:'todo',t:'결재할 문서'},
+             {k:'progress',t:'진행 중'},{k:'approved',t:'승인 완료'},
+             {k:'rejected',t:'반려'},{k:'all',t:'전체'}]},
+           {k:'acct',t:'회계·재무'},
            {k:'settle',t:'행사'},{k:'report',t:'보고서'},
            {k:'roles',t:'사용자·권한'},{k:'conf',t:'시스템 설정'}];
+
+  /* ─── 문서 양식 ───
+     「양식을 고르면 작성 화면이 열립니다」 — 시안 2쪽. 지금은 화면 위에
+     「+ 공문」 「+ 지출결의서」… 단추가 한 줄로 늘어서 있어 무엇을 고르는
+     자리인지 읽히지 않는다. 카드로 깔고 한 줄 설명을 붙인다.
+     go 는 눌렀을 때 할 일 — 이미 있는 단추들과 같은 길로 보낸다. */
+  var FORMS=[
+    {k:'settle',g:'행사',t:'행사 정산',d:'행사별로 팀원 사례비를 정산할 때',i:'◆'},
+    {k:'official',g:'일반',t:'공문',d:'외부 기관에 공식 문서를 보낼 때',i:'≡'},
+    {k:'expense',g:'회계',t:'지출결의서',d:'사용한 비용과 영수증을 제출할 때',i:'₩'},
+    {k:'purchase',g:'구매',t:'구매품의서',d:'구매 전 목적과 예산을 승인받을 때',i:'✓'},
+    {k:'goods',g:'구매',t:'물품구매 신청서',d:'필요한 물품과 수량을 신청할 때',i:'+'},
+    {k:'trip',g:'일반',t:'출장신청서',d:'출장 일정과 예상 경비를 제출할 때',i:'↗'},
+    {k:'general',g:'일반',t:'일반 품의서',d:'그 외 업무 진행에 승인이 필요할 때',i:'◇'}
+  ];
   var DOC_KIND={official:'공문',expense:'지출결의서',
     purchase:'구매품의서', goods:'물품구매 신청서',
     trip:'출장신청서', general:'일반 품의서',
@@ -1792,9 +1838,22 @@
     var todo=docList('todo').length;
     var n=$('#nav'); if(!n)return;
     n.innerHTML=NAV.map(function(x){
-      return '<button type="button" data-nav="'+x.k+'" aria-current="'+(S.view===x.k?'true':'false')+'">'+
+      var out='';
+      if(x.grp) out+='<div class="navgrp">'+esc(x.grp)+'</div>';
+      out+='<button type="button" data-nav="'+x.k+'" aria-current="'+(S.view===x.k?'true':'false')+'">'+
         '<span class="ic">'+(ICON[x.k]||'')+'</span>'+x.t+
         (x.k==='docs'&&todo?'<span class="badge">'+todo+'</span>':'')+'</button>';
+      /* 하위는 그 자리에 들어가 있을 때만 펼친다. 늘 펼쳐두면 메뉴가
+         길어져서 아래쪽 「시스템 설정」이 화면 밖으로 밀린다. */
+      if(x.sub&&S.view===x.k){
+        out+='<div class="navsub">'+x.sub.map(function(y){
+          var n2=y.k==='new'?0:docList(y.k).length;
+          return '<button type="button" data-dtab="'+y.k+'" '+
+            'aria-current="'+(S.docTab===y.k?'true':'false')+'">'+esc(y.t)+
+            (n2?'<span class="subn">'+n2+'</span>':'')+'</button>';
+        }).join('')+'</div>';
+      }
+      return out;
     }).join('');
     var lg=$('.rail .logo');
     if(lg){
@@ -2049,8 +2108,30 @@
     return '<div class="tile'+(hot?' hot':'')+'"><div class="k">'+k+'</div><div class="v">'+v+'</div><div class="s">'+esc(s||'')+'</div></div>';
   }
 
+  /* ---- 문서 작성 — 양식 고르기 ---- */
+  /* 「양식을 고르면 작성 화면이 열립니다」 — 양수빈 시안 2쪽.
+     누르면 기존 단추들과 똑같은 길로 보낸다. 새 길을 내지 않는다. */
+  function renderFormPicker(){
+    var g=S.formGrp||'전체';
+    var groups=['전체','행사','회계','구매','일반'];
+    var L=FORMS.filter(function(f){ return g==='전체'||f.g===g; });
+    var w=writable();
+    app.innerHTML=
+      '<div class="tabs" style="margin:0 0 14px">'+groups.map(function(x){
+        return '<button type="button" data-fgrp="'+esc(x)+'" aria-pressed="'+(g===x?'true':'false')+'">'+esc(x)+'</button>';
+      }).join('')+'</div>'+
+      '<div class="forms">'+L.map(function(f){
+        return '<button class="form-card" data-form="'+esc(f.k)+'"'+(w?'':' disabled')+'>'+
+          '<div class="fi">'+esc(f.i)+'</div>'+
+          '<div class="ft">'+esc(f.t)+'</div>'+
+          '<div class="fd">'+esc(f.d)+'</div></button>';
+      }).join('')+'</div>'+
+      (w?'':'<p class="hint" style="margin-top:14px">읽기 권한만 있어 문서를 만들 수 없습니다.</p>');
+  }
+
   /* ---- 전자결재 목록 ---- */
   function renderDocList(){
+    if(S.docTab==='new') return renderFormPicker();
     var tabs=[['mine','내 문서'],['todo','결재할 문서'],['progress','진행 중'],['approved','승인 완료'],['rejected','반려'],['all','전체']];
     var list=docList(S.docTab);
     app.innerHTML=
@@ -5032,8 +5113,12 @@
     var ledWarn='';
     if(p.status==='paid'&&!ledBySrc('ev:'+ev.id)){
       var blx=bankList();
-      var inner;
-      if(!blx.length) inner='먼저 <b>설정 · 통장</b>에서 통장을 만들어 주세요.';
+      /* 통장이 하나도 없으면 아무도 아무것도 할 수 없다. 손 쓸 수 없는
+         경고를 빨갛게 띄워 두면 매번 눈에 걸리기만 하고, 그러면 곧
+         안 읽게 된다 — 「사흘 넘게 멈춰 있습니다」가 그래서 죽었다.
+         장부를 아직 안 쓰는 동안은 조용한 안내로만 남긴다. */
+      var inner='';
+      if(!blx.length) inner='';
       else if(!ledEditable()) inner='회계 담당자가 넣을 수 있습니다.';
       else inner='<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px">'+
         '<select id="evLedBank" style="width:170px;padding:6px 8px"><option value="">나간 통장 고르기</option>'+
@@ -5041,10 +5126,13 @@
         '</select>'+
         '<button class="btn primary" data-act="ledfix">장부에 넣기</button>'+
         '<span style="font-size:12.5px;color:var(--muted)">'+esc(evPaidOn(ev)||'—')+' 출금 '+won(c.payTotal)+'</span></div>';
-      ledWarn='<div class="note n-warn" style="margin:14px 0 0">'+
-        '<b>이 정산은 회계장부에 안 들어갔습니다.</b><br>'+
-        '지급 완료할 때 나간 통장을 안 골라서 장부에 줄이 생기지 않았습니다. 돈은 나갔으니 지금이라도 넣어주세요.<br>'+
-        inner+'</div>';
+      ledWarn=blx.length
+        ? '<div class="note n-warn" style="margin:14px 0 0">'+
+            '<b>이 정산은 회계장부에 안 들어갔습니다.</b><br>'+
+            '지급 완료할 때 나간 통장을 안 골라서 장부에 줄이 생기지 않았습니다. 돈은 나갔으니 지금이라도 넣어주세요.<br>'+
+            inner+'</div>'
+        : '<div class="note n-info" style="margin:14px 0 0;font-size:12.5px">'+
+            '회계장부에는 아직 안 들어갔습니다. 통장을 등록하면 이 화면에서 바로 넣을 수 있습니다.</div>';
     }
     var log=p.list.slice().reverse().map(function(a){
       var what={confirm:'확인',accounting:'회계 승인',ceo:'대표 승인',paid:'지급 완료',reject:'반려',submit:'상신'}[a.kind]||a.kind;
@@ -6384,7 +6472,20 @@
       else { S.view='settle'; S.sel=g.slice(3); }
       remember(); render(); goTop(); return;
     }
-    if((el=t.closest('[data-dtab]'))){ S.docTab=el.dataset.dtab; remember(); render(); goTop(); return; }
+    if((el=t.closest('[data-dtab]'))){
+      /* 왼쪽 메뉴에서도 같은 단추를 쓴다. 다른 화면에 있다가 눌렀으면
+         전자결재로 옮겨 놓고 그 갈래를 편다. */
+      S.view='docs'; S.docTab=el.dataset.dtab; S.sel=null; S.docSel=null;
+      remember(); renderNav(); render(); goTop(); return;
+    }
+    if((el=t.closest('[data-fgrp]'))){ S.formGrp=el.dataset.fgrp; render(); return; }
+    if((el=t.closest('[data-form]'))){
+      var fk=el.dataset.form;
+      if(fk==='settle'){ S.view='settle'; S.sel=null; remember(); renderNav(); render(); goTop(); return; }
+      S.docTab='mine'; remember(); renderNav();
+      if(fk==='official'){ S.newPanel={scope:'out',form:'rent'}; render(); goTop(); return; }
+      return newDoc(fk);
+    }
     if((el=t.closest('[data-atab]'))){ S.acctTab=el.dataset.atab; remember(); render(); goTop(); return; }
     if((el=t.closest('[data-aby]'))){  S.acctBy=el.dataset.aby;  render(); goTop(); return; }
     if((el=t.closest('[data-amain]'))){
