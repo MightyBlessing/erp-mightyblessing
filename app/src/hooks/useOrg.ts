@@ -52,3 +52,12 @@ export function nameOfWith(members: Record<string, Member>, uid: string): string
   if (!m) return ''
   return m.name || (m.email ? m.email.split('@')[0] : '')
 }
+
+/* ─── 로고와 직인 ───
+   둘 다 config 에 그림 자체(dataUrl)로 들어 있다. 공문에 찍히는
+   것이라 저장소에 올리지 않고 DB 에만 둔다 — 저장소는 공개다. */
+export function useBrand(): { logo: string | null; seal: string | null } {
+  const logo = useDoc<{ dataUrl?: string }>('config', 'logo')
+  const seal = useDoc<{ dataUrl?: string }>('config', 'seal')
+  return { logo: logo?.dataUrl || null, seal: seal?.dataUrl || null }
+}

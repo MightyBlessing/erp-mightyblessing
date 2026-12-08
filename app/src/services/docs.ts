@@ -81,14 +81,31 @@ function ensureChannel() {
         if (!col || !id) return
         // 아직 안 읽어온 collection 이면 지금 반영해봐야 반쪽이다. 그냥 둔다.
         if (!loaded.has(col)) return
-        const m = cache.get(col) ?? new Map<string, Row>()
-        if (p.eventType === 'DELETE') m.delete(id)
-        else m.set(id, { ...((p.new as { data: object }).data as object), id } as Row)
-        cache.set(col, m)
+        withRow(
+          col,
+          id,
+          p.eventType === 'DELETE'
+            ? null
+            : ({ ...((p.new as { data: object }).data as object), id } as Row),
+        )
         fire(col)
       },
     )
     .subscribe()
+}
+
+/* ── 고칠 때는 Map 을 통째로 새로 만든다 ──
+   예전에는 들고 있던 Map 을 제자리에서 고쳤다. 그러면 getSnapshot 의
+   byId 가 고치기 전과 똑같은 물건이라, 리액트가 「바뀐 게 없다」고
+   보고 화면을 다시 안 그린다. 저장은 됐는데 화면만 그대로였다 —
+   결재선에 사람을 넣어도 아무 일도 안 일어나는 것처럼 보인다.
+   돈이 걸린 화면에서 이건 「눌렀는데 안 된 줄 알고 또 누르게」 만든다. */
+function withRow(col: Collection, id: string, row: Row | null): Map<string, Row> {
+  const m = new Map(cache.get(col) ?? [])
+  if (row) m.set(id, row)
+  else m.delete(id)
+  cache.set(col, m)
+  return m
 }
 
 export interface ColState<T> {
@@ -154,17 +171,13 @@ export async function put<T extends object>(
   data: T,
 ): Promise<void> {
   if (isDemo) {
-    const m = cache.get(col) ?? new Map<string, Row>()
-    m.set(id, { ...(data as object), id } as Row)
-    cache.set(col, m)
+    withRow(col, id, { ...(data as object), id } as Row)
     fire(col)
     return
   }
   if (!sb) throw new Error('슈파베이스 설정이 없습니다')
-  const m = cache.get(col) ?? new Map<string, Row>()
-  const before = m.get(id)
-  m.set(id, { ...(data as object), id } as Row)
-  cache.set(col, m)
+  const before = cache.get(col)?.get(id) ?? null
+  withRow(col, id, { ...(data as object), id } as Row)
   fire(col)
   const { error } = await sb.from('docs').upsert({
     collection: col,
@@ -173,8 +186,7 @@ export async function put<T extends object>(
     updated_at: new Date().toISOString(),
   })
   if (error) {
-    if (before) m.set(id, before)
-    else m.delete(id)
+    withRow(col, id, before)
     fire(col)
     throw error
   }
@@ -193,20 +205,17 @@ export async function patch<T extends object>(
 
 export async function remove(col: Collection, id: string): Promise<void> {
   if (isDemo) {
-    const m = cache.get(col) ?? new Map<string, Row>()
-    m.delete(id)
-    cache.set(col, m)
+    withRow(col, id, null)
     fire(col)
     return
   }
   if (!sb) throw new Error('슈파베이스 설정이 없습니다')
-  const m = cache.get(col) ?? new Map<string, Row>()
-  const before = m.get(id)
-  m.delete(id)
+  const before = cache.get(col)?.get(id) ?? null
+  withRow(col, id, null)
   fire(col)
   const { error } = await sb.from('docs').delete().eq('collection', col).eq('id', id)
   if (error) {
-    if (before) m.set(id, before)
+    withRow(col, id, before)
     fire(col)
     throw error
   }

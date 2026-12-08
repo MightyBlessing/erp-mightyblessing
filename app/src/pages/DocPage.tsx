@@ -2,7 +2,16 @@ import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useAuth } from '../services/auth'
 import { useCollection, useDoc } from '../hooks/useCollection'
-import { useMembers, nameOfWith } from '../hooks/useOrg'
+import { useMembers, useBrand, useRoles, nameOfWith } from '../hooks/useOrg'
+import {
+  addCoop,
+  addStep,
+  coopPick,
+  moveStep,
+  pickable,
+  removeStep,
+  stepRoleLabel,
+} from '../features/docs/line'
 import { put, patch } from '../services/docs'
 import { paths } from '../routes/paths'
 import {
@@ -15,7 +24,11 @@ import {
   type Doc,
   type Step,
 } from '../features/docs/doc'
+import { savePdf, printDoc } from '../features/docs/pdf'
+import type { PreviewCtx } from '../features/docs/preview'
+import { DocPaper } from '../components/DocPaper'
 import { won } from '../features/format'
+import type { MbEvent } from '../types/db'
 
 export function DocPage({ edit = false }: { edit?: boolean }) {
   const { id } = useParams<{ id: string }>()
@@ -23,14 +36,20 @@ export function DocPage({ edit = false }: { edit?: boolean }) {
   const { session, me } = useAuth()
   const uid = session?.user.id ?? ''
   const members = useMembers()
+  const roles = useRoles()
+  const brand = useBrand()
   const d = useDoc<Doc>('docs', id)
-  const { rows: all } = useCollection<Doc>('docs')
-  void all
+  const { rows: events } = useCollection<MbEvent>('events')
 
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
   const [memo, setMemo] = useState('')
   const [draft, setDraft] = useState<Partial<Doc> | null>(null)
+  /* PDF 만드는 중에는 단추를 잠근다. 두 번 누르면 찍던 종이가
+     사라져서 만들다 만다. */
+  const [pdfBusy, setPdfBusy] = useState(false)
+  const [msg, setMsg] = useState<{ kind: 'ok' | 'bad'; text: string } | null>(null)
+  const [lnQ, setLnQ] = useState('')
 
   if (!d) {
     return (
@@ -53,6 +72,15 @@ export function DocPage({ edit = false }: { edit?: boolean }) {
   const myTurn = isMyTurn(d, uid)
   const name = (u: string) => nameOfWith(members, u) || '이름 없음'
   const cur = draft ?? d
+
+  /* 미리보기·PDF·인쇄가 셋 다 이 하나를 쓴다. 로고·직인·이름이
+     화면과 종이에서 달라지면 안 된다. */
+  const ctx: PreviewCtx = {
+    logo: brand.logo,
+    seal: brand.seal,
+    nameOf: (u) => nameOfWith(members, u) || '알 수 없음',
+    eventName: (evId) => events.find((e) => e.id === evId)?.name ?? '',
+  }
 
   async function run(fn: () => Promise<void>) {
     setBusy(true)
@@ -78,6 +106,18 @@ export function DocPage({ edit = false }: { edit?: boolean }) {
     })
     setMemo('')
   }
+
+  /** 결재선을 고친다. 작성중일 때만 부른다. */
+  function setSteps(steps: Step[]) {
+    void patch<Doc>('docs', d!.id, { steps, updatedAt: new Date().toISOString() })
+  }
+
+  const steps = d.steps ?? []
+  const coop = coopPick(d, roles)
+  /* 결재선은 작성중일 때만 짠다. 결재가 돌기 시작한 뒤에 사람을
+     넣거나 빼면, 이미 승인한 사람이 못 본 자리가 생긴다. */
+  const lineEditable = st === 'draft' && canEdit
+  const canPick = lineEditable ? pickable(steps, members, lnQ).slice(0, 8) : []
 
   return (
     <div className="evcols">
@@ -185,21 +225,29 @@ export function DocPage({ edit = false }: { edit?: boolean }) {
             </>
           )}
         </section>
+
+        {/* 종이 그대로의 미리보기. 여기 보이는 것이 곧 PDF 와 인쇄물이다 —
+            같은 코드로 그리고 같은 규칙으로 장을 나눈다. */}
+        <section className="card">
+          <h2>미리보기</h2>
+          <DocPaper doc={cur as Doc} ctx={ctx} />
+          <p className="hint" style={{ marginTop: 10 }}>
+            A4 한 장 크기 그대로입니다. 옅은 가로선이 장이 넘어가는
+            자리입니다.
+          </p>
+        </section>
       </div>
 
       <aside className="stack evside">
         <section className="card">
           <h2>결재선</h2>
-          {!(d.steps ?? []).length ? (
+          {!steps.length ? (
             <div className="note n-info" style={{ fontSize: 12.5 }}>
               결재선이 아직 없습니다. 결재선을 넣어야 올릴 수 있습니다.
-              <br />
-              결재선을 짜는 화면은 아직 안 넘어왔습니다 — 그동안은 기존
-              ERP에서 해주세요.
             </div>
           ) : (
             <div className="steps">
-              {(d.steps ?? []).map((s, i) => (
+              {steps.map((s, i) => (
                 <div
                   key={i}
                   className={`step${
@@ -207,7 +255,7 @@ export function DocPage({ edit = false }: { edit?: boolean }) {
                       ? ' done'
                       : s.state === 'rejected'
                         ? ' bad'
-                        : i === currentStep(d)
+                        : i === currentStep(d) && st !== 'draft'
                           ? ' now'
                           : ''
                   }`}
@@ -215,26 +263,128 @@ export function DocPage({ edit = false }: { edit?: boolean }) {
                   <span className="dot">
                     {s.state === 'approved' ? '✓' : s.state === 'rejected' ? '✕' : i + 1}
                   </span>
-                  <div style={{ minWidth: 0 }}>
+                  <div style={{ minWidth: 0, flex: 1 }}>
                     <div className="t">
-                      {name(s.uid)}
-                      {s.role ? ` · ${s.role}` : ''}
+                      {name(s.uid)} · {stepRoleLabel(s, i)}
                     </div>
                     <div className="m">
                       {s.state === 'approved'
                         ? `승인 · ${String(s.at ?? '').slice(0, 10)}`
                         : s.state === 'rejected'
                           ? `반려 · ${String(s.at ?? '').slice(0, 10)}`
-                          : i === currentStep(d)
+                          : /* 아직 안 올린 문서는 아무도 차례가 아니다.
+                               「지금 차례」라고 적으면 기다리는 사람이
+                               생긴다 — 결재는 시작도 안 했는데. */
+                            i === currentStep(d) && st !== 'draft'
                             ? '지금 차례'
                             : '대기'}
                       {s.memo ? ` — ${s.memo}` : ''}
                     </div>
                   </div>
+                  {lineEditable ? (
+                    <span style={{ whiteSpace: 'nowrap' }}>
+                      <button
+                        className="btn sm"
+                        aria-label="위로"
+                        disabled={i === 0}
+                        onClick={() => setSteps(moveStep(steps, i, -1))}
+                      >
+                        ↑
+                      </button>{' '}
+                      <button
+                        className="btn sm"
+                        aria-label="아래로"
+                        disabled={i === steps.length - 1}
+                        onClick={() => setSteps(moveStep(steps, i, 1))}
+                      >
+                        ↓
+                      </button>{' '}
+                      <button
+                        className="btn sm"
+                        aria-label="결재자 빼기"
+                        onClick={() => setSteps(removeStep(steps, i))}
+                      >
+                        ×
+                      </button>
+                    </span>
+                  ) : null}
                 </div>
               ))}
             </div>
           )}
+
+          {lineEditable ? (
+            <>
+              <div className="field" style={{ marginTop: 12 }}>
+                <label htmlFor="lnQ">결재자 추가</label>
+                <input
+                  id="lnQ"
+                  value={lnQ}
+                  onChange={(e) => setLnQ(e.target.value)}
+                  placeholder="이름이나 메일로 찾기"
+                  autoComplete="off"
+                />
+              </div>
+              {!canPick.length ? (
+                <p className="hint">더 넣을 사람이 없습니다.</p>
+              ) : (
+                <div className="acts">
+                  {canPick.map((u) => (
+                    <button
+                      key={u}
+                      className="btn sm"
+                      onClick={() => {
+                        setSteps(addStep(steps, u))
+                        setLnQ('')
+                      }}
+                    >
+                      + {nameOfWith(members, u) || u}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {coop.length ? (
+                <>
+                  <div className="actions" style={{ marginTop: 8 }}>
+                    <button
+                      className="btn sm"
+                      onClick={() => setSteps(addCoop(steps, coop[0]))}
+                    >
+                      + 회계 협조
+                    </button>
+                  </div>
+                  <p className="hint" style={{ margin: '6px 0 0' }}>
+                    돈이 나가는 문서는 회계가 한 번 보는 게 안전합니다. 통장에
+                    돈이 있는지, 계정과목이 맞는지를 봅니다.
+                  </p>
+                </>
+              ) : null}
+
+              <p className="hint" style={{ marginTop: 8 }}>
+                위에서부터 순서대로 결재합니다.
+              </p>
+
+              {steps.length ? (
+                <div className="actions" style={{ marginTop: 10 }}>
+                  <button
+                    className="btn primary"
+                    disabled={busy}
+                    onClick={() =>
+                      void run(async () => {
+                        await patch<Doc>('docs', d!.id, {
+                          status: 'submitted',
+                          updatedAt: new Date().toISOString(),
+                        })
+                      })
+                    }
+                  >
+                    결재 올리기
+                  </button>
+                </div>
+              ) : null}
+            </>
+          ) : null}
 
           {myTurn ? (
             <div style={{ marginTop: 12 }}>
@@ -282,17 +432,39 @@ export function DocPage({ edit = false }: { edit?: boolean }) {
 
         <section className="card">
           <h2>인쇄 · 직인</h2>
-          <div className="note n-info" style={{ fontSize: 12.5 }}>
-            공문 미리보기와 PDF 저장은 아직 안 넘어왔습니다. 그동안은 기존
-            ERP에서 뽑아주세요. 자료는 같은 곳을 봅니다.
+          <div className="acts">
+            <button
+              className="btn primary"
+              disabled={pdfBusy}
+              onClick={() =>
+                void savePdf(d!, ctx, (kind, text) => setMsg({ kind, text }), setPdfBusy)
+              }
+            >
+              {pdfBusy ? '만드는 중…' : 'PDF 저장'}
+            </button>
+            <button
+              className="btn"
+              disabled={pdfBusy}
+              onClick={() => printDoc(d!, ctx, (kind, text) => setMsg({ kind, text }))}
+            >
+              인쇄
+            </button>
           </div>
-          <a
-            className="btn"
-            style={{ marginTop: 10 }}
-            href={`https://erp-mightyblessing.vercel.app/#docs/${d.id}`}
-          >
-            기존 ERP에서 열기
-          </a>
+          {msg ? (
+            <div
+              className={msg.kind === 'bad' ? 'note n-bad' : 'note n-info'}
+              style={{ marginTop: 10, fontSize: 12.5 }}
+            >
+              {msg.text}
+            </div>
+          ) : null}
+          <p className="hint" style={{ marginTop: 10 }}>
+            {st === 'approved'
+              ? brand.seal
+                ? '승인이 끝난 문서라 직인이 찍힙니다.'
+                : '직인이 아직 등록되지 않았습니다. 설정에서 올려주세요.'
+              : '직인은 승인이 끝난 뒤에 찍힙니다. 그 전에는 자리만 보입니다.'}
+          </p>
         </section>
       </aside>
     </div>

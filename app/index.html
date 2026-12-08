@@ -7,6 +7,10 @@
   </head>
   <body>
     <div id="root"></div>
+    <!-- 공문을 PDF 로 찍거나 인쇄할 때만 쓰는 칸. 평소에는 숨어 있다.
+         리액트 바깥에 두는 이유: 인쇄 코드가 innerHTML 을 통째로
+         갈아끼우는데, 리액트가 관리하는 자리면 서로 지워 버린다. -->
+    <div id="printroot"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
