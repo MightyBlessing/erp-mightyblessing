@@ -1,7 +1,11 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useAuth } from '../services/auth'
 import { useRoles, useMembers, nameOfWith } from '../hooks/useOrg'
+import { useCollection } from '../hooks/useCollection'
+import { useMyProfile } from '../hooks/useNotif'
 import { put } from '../services/docs'
+import { fitSquare, readImage } from '../features/img'
+import type { Profile } from '../features/notif'
 import type { Role } from '../features/settle/progress'
 
 const ROLE_LABEL: Record<string, string> = {
@@ -14,6 +18,7 @@ export function RolesPage() {
   const { me } = useAuth()
   const roles = useRoles()
   const members = useMembers()
+  const { byId: profiles } = useCollection<Profile & { id: string }>('profiles')
   const [err, setErr] = useState('')
 
   const isAdmin = me?.role === 'admin'
@@ -65,6 +70,8 @@ export function RolesPage() {
         {err ? <div className="note n-bad" style={{ marginTop: 10 }}>{err}</div> : null}
       </section>
 
+      <MyPhoto />
+
       <section className="card">
         <h2>사람</h2>
         {!list.length ? (
@@ -76,6 +83,9 @@ export function RolesPage() {
           <div className="people">
             {list.map((m) => (
               <div className="person" key={m.uid}>
+                {profiles.get(m.uid)?.avatar ? (
+                  <img src={profiles.get(m.uid)!.avatar} alt="" />
+                ) : null}
                 <span className="nm">
                   {nameOfWith(members, m.uid) || '이름 없음'}
                   <div style={{ fontSize: 12, color: 'var(--muted)' }}>{m.email}</div>
@@ -97,5 +107,103 @@ export function RolesPage() {
         )}
       </section>
     </div>
+  )
+}
+
+/* ─── 내 프로필 사진 ───
+   결재선과 정산표에 이름만 줄줄이 있으면 누가 누군지 안 읽힌다.
+   사진은 profiles/<uid> 에 그림 자체로 들어간다 — 저장소가 공개라
+   파일로 올리지 않는다. 180px 정사각으로 줄여서 넣는다. */
+function MyPhoto() {
+  const { profile, loaded, save } = useMyProfile()
+  const file = useRef<HTMLInputElement>(null)
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState<{ ok: boolean; t: string } | null>(null)
+
+  async function pick(f: File | undefined) {
+    if (!f) return
+    setBusy(true)
+    setMsg(null)
+    try {
+      const img = await readImage(f, 8)
+      await save({ avatar: fitSquare(img, 180) })
+      setMsg({ ok: true, t: '프로필 사진을 바꿨습니다' })
+    } catch (e) {
+      setMsg({ ok: false, t: '사진을 저장하지 못했습니다 — ' + (e instanceof Error ? e.message : String(e)) })
+    } finally {
+      setBusy(false)
+      if (file.current) file.current.value = ''
+    }
+  }
+
+  return (
+    <section className="card">
+      <h2>내 프로필 사진</h2>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+        {profile.avatar ? (
+          <img
+            src={profile.avatar}
+            alt="내 프로필 사진"
+            style={{ width: 64, height: 64, borderRadius: '50%', display: 'block' }}
+          />
+        ) : (
+          <div
+            style={{
+              width: 64,
+              height: 64,
+              borderRadius: '50%',
+              background: 'var(--paper)',
+              border: '1px solid var(--line)',
+              display: 'grid',
+              placeItems: 'center',
+              color: 'var(--faint)',
+              fontSize: 11.5,
+            }}
+          >
+            없음
+          </div>
+        )}
+        <div className="actions" style={{ margin: 0 }}>
+          <button
+            className="btn"
+            disabled={busy || !loaded}
+            onClick={() => file.current?.click()}
+          >
+            {busy ? '넣는 중…' : '사진 고르기'}
+          </button>
+          {profile.avatar ? (
+            <button
+              className="btn"
+              disabled={busy || !loaded}
+              onClick={() => {
+                setBusy(true)
+                void save({ avatar: '' })
+                  .then(() => setMsg({ ok: true, t: '프로필 사진을 지웠습니다' }))
+                  .catch(() => setMsg({ ok: false, t: '지우지 못했습니다' }))
+                  .finally(() => setBusy(false))
+              }}
+            >
+              지우기
+            </button>
+          ) : null}
+        </div>
+      </div>
+      <input
+        ref={file}
+        type="file"
+        accept="image/*"
+        hidden
+        onChange={(e) => void pick(e.target.files?.[0])}
+      />
+      {msg ? (
+        <div className={msg.ok ? 'note n-info' : 'note n-bad'} style={{ marginTop: 10, fontSize: 12.5 }}>
+          {msg.t}
+        </div>
+      ) : null}
+      <p className="hint" style={{ marginTop: 10 }}>
+        결재선과 사람 목록에 같이 보입니다. 가로세로 180픽셀로 줄여서
+        넣습니다.
+      </p>
+    </section>
   )
 }

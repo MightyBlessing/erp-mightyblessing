@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useAuth } from '../services/auth'
 import { useCollection, useDoc } from '../hooks/useCollection'
 import { useMembers, useBrand, useRoles, nameOfWith } from '../hooks/useOrg'
+import { useNotify } from '../hooks/useNotif'
 import {
   addCoop,
   addStep,
@@ -14,7 +15,18 @@ import {
 } from '../features/docs/line'
 import { put, patch } from '../services/docs'
 import { paths } from '../routes/paths'
-import { docSay, type DocMove } from '../features/slack/doc'
+import { docSay, docLabel, type DocMove } from '../features/slack/doc'
+import { docNotifs } from '../features/docs/notify'
+import { dueSay, paidSay } from '../features/slack/pay'
+import {
+  PAY_LABEL,
+  paidOn,
+  payLate,
+  payOf,
+  payState,
+  schedOn,
+} from '../features/acct/pay'
+import { payExpense, setSched } from '../features/acct/payActions'
 import { here, slackSay } from '../features/slack/send'
 import type { SlackConf } from '../features/slack/conf'
 import {
@@ -32,8 +44,9 @@ import { missingFields } from '../features/docs/validate'
 import { savePdf, printDoc } from '../features/docs/pdf'
 import type { PreviewCtx } from '../features/docs/preview'
 import { DocPaper } from '../components/DocPaper'
-import { won } from '../features/format'
-import type { MbEvent } from '../types/db'
+import { expTotal } from '../features/docs/preview'
+import { won, today } from '../features/format'
+import type { Bank, LedgerRow, MbEvent } from '../types/db'
 
 export function DocPage({ edit = false }: { edit?: boolean }) {
   const { id } = useParams<{ id: string }>()
@@ -44,8 +57,11 @@ export function DocPage({ edit = false }: { edit?: boolean }) {
   const roles = useRoles()
   const brand = useBrand()
   const slack = useDoc<SlackConf>('config', 'slack') ?? {}
+  const notify = useNotify()
   const d = useDoc<Doc>('docs', id)
   const { rows: events } = useCollection<MbEvent>('events')
+  const { rows: banks } = useCollection<Bank>('banks')
+  const { byId: ledgerById } = useCollection<LedgerRow>('ledger')
 
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
@@ -56,6 +72,16 @@ export function DocPage({ edit = false }: { edit?: boolean }) {
   const [pdfBusy, setPdfBusy] = useState(false)
   const [msg, setMsg] = useState<{ kind: 'ok' | 'bad'; text: string } | null>(null)
   const [lnQ, setLnQ] = useState('')
+  /* 지급 처리. 이체일을 안 고르면 오늘이다 — 사람이 달력을 건드려야만
+     값이 잡히던 옛 버그를 되살리지 않으려고 처음부터 채워 둔다. */
+  const [sched, setSchedOn] = useState(today())
+  const [payOn, setPayOn] = useState(today())
+  const [payMemo, setPayMemo] = useState('')
+  const [payBank, setPayBank] = useState('')
+  const [confirmPay, setConfirmPay] = useState(false)
+  /* 지급 결과는 지급 카드 안에 남는다. 인쇄 쪽 알림칸을 같이 쓰면
+     「장부에 넣었습니다」가 PDF 메시지 자리에 뜬다. */
+  const [payMsg, setPayMsg] = useState('')
 
   if (!d) {
     return (
@@ -132,6 +158,41 @@ export function DocPage({ edit = false }: { edit?: boolean }) {
     if (send) nav(paths.doc(d!.id))
   }
 
+  /** 지급 완료. 장부에 못 넣었어도 지급은 기록된 것이다 —
+   *  두 가지를 한 메시지로 뭉개면 돈이 나갔는지 아닌지가 흐려진다. */
+  async function doPay() {
+    const keep = payOf(d!).schedOn ?? ''
+    const out = await payExpense(d!, {
+      on: payOn,
+      memo: payMemo,
+      bank: payBank,
+      uid,
+      ledger: ledgerById as Map<string, LedgerRow>,
+      evName: d!.eventId ? (events.find((e) => e.id === d!.eventId)?.name ?? '') : '',
+    })
+    setConfirmPay(false)
+    setPayMsg(
+      out.ledger
+        ? '지급 완료 · 장부에 넣었습니다'
+        : '지급 완료로 기록했습니다. 통장을 안 골라서 장부에는 줄이 생기지 않았습니다 — 돈은 나갔으니 장부에서 직접 넣어주세요.',
+    )
+    void slackSay(
+      slack,
+      'paid',
+      paidSay(
+        d!,
+        { on: payOn, by: me?.name || '', bank: bankName(payBank), keepSched: keep },
+        slack,
+        here(),
+      ),
+    )
+    notify(
+      [String(d!.drafter ?? '')],
+      '「' + docLabel(d!) + '」 ' + won(expTotal(d!)) + ' 지급이 끝났습니다',
+      d!.id,
+    )
+  }
+
   /** 결재선의 내 자리에 도장을 찍는다. 앞사람 승인은 건드리지 않는다. */
   async function stamp(state: Step['state']) {
     const i = currentStep(d!)
@@ -164,12 +225,30 @@ export function DocPage({ edit = false }: { edit?: boolean }) {
       slack,
     )
     if (out) void slackSay(slack, out.kind, out.say)
+
+    /* 슬랙을 안 쓰는 사람도, 채널을 나간 사람도 있다.
+       「나한테 온 것」은 앱 안에도 남아 있어야 한다. */
+    const accUids = Object.keys(roles).filter((u) => roles[u] === 'accounting')
+    for (const n of docNotifs(after, move, {
+      me: me?.name || '누군가',
+      allUids: Object.keys(members),
+      accountingUids: accUids,
+    })) {
+      notify(n.to, n.text, after.id)
+    }
   }
 
   /** 결재선을 고친다. 작성중일 때만 부른다. */
   function setSteps(steps: Step[]) {
     void patch<Doc>('docs', d!.id, { steps, updatedAt: new Date().toISOString() })
   }
+
+  /* 지급 처리는 「실제로 통장을 열어 송금한 사람」이 누른다.
+     승인과 달리 회계 역할과 관리자만이다. */
+  const isAcc = roles[uid] === 'accounting' || me?.role === 'admin'
+  const ps = payState(d)
+  const canPay = st === 'approved' && ps !== 'paid' && isAcc
+  const bankName = (b: string) => banks.find((x) => x.id === b)?.name ?? ''
 
   const steps = d.steps ?? []
   const coop = coopPick(d, roles)
@@ -192,6 +271,20 @@ export function DocPage({ edit = false }: { edit?: boolean }) {
             {d.no || '번호 없음'}
             {d.date ? ` · ${d.date}` : ''} · {DOC_STATUS_LABEL[st]}
             {d.drafter ? ` · 기안 ${name(d.drafter)}` : ''}
+            {/* 승인이 끝난 지출결의서는 「그래서 돈은 나갔나」가
+                상태보다 더 궁금하다. 머리에 같이 붙인다. */}
+            {st === 'approved' && d.type === 'expense' ? (
+              <span
+                className={
+                  'pill p-' +
+                  (ps === 'paid' ? 'approved' : payLate(d) ? 'rejected' : 'pending')
+                }
+                style={{ marginLeft: 8 }}
+              >
+                {PAY_LABEL[ps]}
+                {ps === 'sched' ? ' ' + schedOn(d) : ''}
+              </span>
+            ) : null}
           </div>
         </section>
 
@@ -452,6 +545,171 @@ export function DocPage({ edit = false }: { edit?: boolean }) {
             </div>
           ) : null}
         </section>
+
+        {/* 돈이 나가는 문서에만 붙인다. 공문에 「지급」 칸이 있으면
+            무엇을 기다리는 문서인지 흐려진다. */}
+        {d.type === 'expense' ? (
+        <section className="card">
+          <h2>지급</h2>
+          {st !== 'approved' ? (
+            <div className="empty" style={{ padding: '20px 8px' }}>
+              결재가 끝나면 지급 처리를 할 수 있습니다.
+            </div>
+          ) : ps === 'paid' ? (
+            <div className="note n-info" style={{ margin: 0 }}>
+              <b>지급 완료</b> · 이체일 {paidOn(d) || '—'} · 처리{' '}
+              {name(String(payOf(d).by ?? ''))}
+              {payOf(d).memo ? (
+                <>
+                  <br />
+                  {payOf(d).memo}
+                </>
+              ) : null}
+              {payMsg ? (
+                <>
+                  <br />
+                  {payMsg}
+                </>
+              ) : null}
+            </div>
+          ) : !canPay ? (
+            <div className="note n-info" style={{ margin: 0 }}>
+              승인되었습니다. 지급 처리는 <b>회계 역할</b>을 가진 사람이 합니다.
+            </div>
+          ) : (
+            <>
+              {schedOn(d) ? (
+                <div
+                  className={payLate(d) ? 'note n-bad' : 'note n-info'}
+                  style={{ margin: '0 0 12px' }}
+                >
+                  <b>지급 예정일 {schedOn(d)}</b>
+                  {payLate(d)
+                    ? ' — 예정일이 지났습니다. 송금했으면 아래에 기록해 주세요.'
+                    : ''}{' '}
+                  <button
+                    className="btn sm"
+                    style={{ marginLeft: 8 }}
+                    disabled={busy}
+                    onClick={() => void run(() => setSched(d!, '', uid))}
+                  >
+                    예정 지우기
+                  </button>
+                </div>
+              ) : (
+                <>
+                  <div className="row2" style={{ marginBottom: 12 }}>
+                    <div className="field">
+                      <label htmlFor="schedOn">지급 예정일</label>
+                      <input
+                        id="schedOn"
+                        type="date"
+                        value={sched}
+                        onChange={(e) => setSchedOn(e.target.value)}
+                      />
+                    </div>
+                    <div className="field">
+                      <label>&nbsp;</label>
+                      <div className="actions" style={{ margin: 0 }}>
+                        <button
+                          className="btn sm"
+                          disabled={busy}
+                          onClick={() =>
+                            void run(async () => {
+                              await setSched(d!, sched, uid)
+                              void slackSay(
+                                slack,
+                                'due',
+                                dueSay(d!, sched, slack, here()),
+                              )
+                            })
+                          }
+                        >
+                          예정 잡기
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                  <p className="hint" style={{ margin: '-6px 0 12px' }}>
+                    언제 주기로 했는지 먼저 잡아두면 대시보드와 슬랙에서 챙길 수
+                    있습니다. 바로 송금하셨으면 건너뛰고 아래에 적으세요.
+                  </p>
+                </>
+              )}
+
+              <div className="note n-warn" style={{ margin: '0 0 12px' }}>
+                승인되었습니다. <b>실제로 송금한 뒤에</b> 아래를 눌러주세요. 한 번
+                기록하면 되돌릴 수 없습니다.
+              </div>
+              <div className="row2">
+                <div className="field">
+                  <label htmlFor="payOn">이체일</label>
+                  <input
+                    id="payOn"
+                    type="date"
+                    value={payOn}
+                    onChange={(e) => setPayOn(e.target.value)}
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor="payMemo">지급 메모 (선택)</label>
+                  <input
+                    id="payMemo"
+                    value={payMemo}
+                    placeholder="예: 국민은행 이체"
+                    onChange={(e) => setPayMemo(e.target.value)}
+                  />
+                </div>
+              </div>
+              {banks.length ? (
+                <div className="field">
+                  <label htmlFor="payBank">나간 통장</label>
+                  <select
+                    id="payBank"
+                    value={payBank}
+                    onChange={(e) => setPayBank(e.target.value)}
+                  >
+                    <option value="">— 장부에 안 넣음 —</option>
+                    {banks.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              ) : null}
+              <p className="hint" style={{ margin: '-4px 0 12px' }}>
+                통장에 찍힌 날짜입니다. 원천세·지급명세서를 이 날짜로 끊습니다.
+              </p>
+              <div className="actions">
+                {confirmPay ? (
+                  <>
+                    <span
+                      style={{ color: 'var(--bad)', fontSize: 12.5, alignSelf: 'center' }}
+                    >
+                      {payOn} 에 {won(expTotal(d))} 지급한 것으로 기록합니다
+                    </span>
+                    <button
+                      className="btn danger sm"
+                      disabled={busy}
+                      onClick={() => void run(doPay)}
+                    >
+                      확인
+                    </button>
+                    <button className="btn sm" onClick={() => setConfirmPay(false)}>
+                      취소
+                    </button>
+                  </>
+                ) : (
+                  <button className="btn primary" onClick={() => setConfirmPay(true)}>
+                    지급 완료 처리
+                  </button>
+                )}
+              </div>
+            </>
+          )}
+        </section>
+        ) : null}
 
         <section className="card">
           <h2>인쇄 · 직인</h2>

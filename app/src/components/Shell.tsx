@@ -1,5 +1,6 @@
 import { NavLink, Outlet, useLocation } from 'react-router-dom'
 import { Icon } from './Icon'
+import { Bell } from './Bell'
 import { useAuth } from '../services/auth'
 import { paths, docTabs, type DocTab } from '../routes/paths'
 import { useCollection } from '../hooks/useCollection'
@@ -108,6 +109,7 @@ export function Shell() {
       <div className="main">
         <div className="bar">
           <h1 id="ptitle">{TITLE[section] ?? '업무관리시스템'}</h1>
+          <Bell />
           <span className="who">
             {me?.name || me?.email || ''}
             <button
