@@ -1,0 +1,186 @@
+import { sb } from './supabase'
+import type { Collection } from '../types/db'
+
+/* docs 테이블 하나에 모든 자료가 들어간다 — collection / id / data(jsonb).
+   기존 erp.html 과 똑같은 계약이라 두 버전이 같은 DB를 함께 봐도 괜찮다.
+
+   한 collection 을 처음 보는 사람이 생기면 통째로 한 번 읽어 와서
+   메모리에 들고 있고, 그 뒤로는 realtime 으로 들어오는 변경만 반영한다.
+   화면마다 따로 읽지 않으니 탭을 옮겨 다녀도 다시 부르지 않는다. */
+
+type Row = Record<string, unknown> & { id: string }
+type Listener = () => void
+
+const cache = new Map<Collection, Map<string, Row>>()
+const listeners = new Map<Collection, Set<Listener>>()
+const loading = new Set<Collection>()
+const loaded = new Set<Collection>()
+const errors = new Map<Collection, string>()
+
+function fire(col: Collection) {
+  listeners.get(col)?.forEach((fn) => {
+    try {
+      fn()
+    } catch {
+      /* 구독자 하나가 터져도 나머지는 계속 받아야 한다 */
+    }
+  })
+}
+
+function loadCol(col: Collection) {
+  if (!sb || loading.has(col) || loaded.has(col)) return
+  loading.add(col)
+  void sb
+    .from('docs')
+    .select('id,data')
+    .eq('collection', col)
+    .then(({ data, error }) => {
+      loading.delete(col)
+      if (error) {
+        errors.set(col, error.message)
+        fire(col)
+        return
+      }
+      errors.delete(col)
+      const m = new Map<string, Row>()
+      for (const row of data ?? []) {
+        m.set(row.id as string, { ...(row.data as object), id: row.id } as Row)
+      }
+      cache.set(col, m)
+      loaded.add(col)
+      fire(col)
+    })
+}
+
+/* 변경 알림은 테이블 전체로 한 번만 받고, 들어온 줄의 collection 을 보고
+   해당 구독자들만 깨운다. 화면 수만큼 채널을 열면 연결이 금방 바닥난다. */
+let channelUp = false
+function ensureChannel() {
+  if (channelUp || !sb) return
+  channelUp = true
+  sb.channel('mb-docs')
+    .on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: 'docs' },
+      (p) => {
+        const row = (p.new ?? p.old) as { collection?: Collection; id?: string } | null
+        const col = row?.collection
+        const id = row?.id
+        if (!col || !id) return
+        // 아직 안 읽어온 collection 이면 지금 반영해봐야 반쪽이다. 그냥 둔다.
+        if (!loaded.has(col)) return
+        const m = cache.get(col) ?? new Map<string, Row>()
+        if (p.eventType === 'DELETE') m.delete(id)
+        else m.set(id, { ...((p.new as { data: object }).data as object), id } as Row)
+        cache.set(col, m)
+        fire(col)
+      },
+    )
+    .subscribe()
+}
+
+export interface ColState<T> {
+  rows: T[]
+  byId: Map<string, T>
+  loading: boolean
+  error: string | null
+}
+
+/** useSyncExternalStore 가 쓸 수 있도록 같은 collection 은 같은 객체를 돌려준다. */
+const snapshots = new Map<Collection, ColState<never>>()
+
+export function getSnapshot<T>(col: Collection): ColState<T> {
+  const m = (cache.get(col) ?? new Map()) as Map<string, T>
+  const prev = snapshots.get(col) as ColState<T> | undefined
+  const isLoading = !loaded.has(col)
+  const error = errors.get(col) ?? null
+  if (
+    prev &&
+    prev.byId === m &&
+    prev.loading === isLoading &&
+    prev.error === error
+  ) {
+    return prev
+  }
+  const next: ColState<T> = {
+    rows: [...m.values()],
+    byId: m,
+    loading: isLoading,
+    error,
+  }
+  snapshots.set(col, next as ColState<never>)
+  return next
+}
+
+export function subscribe(col: Collection, fn: Listener): () => void {
+  ensureChannel()
+  let set = listeners.get(col)
+  if (!set) {
+    set = new Set()
+    listeners.set(col, set)
+  }
+  set.add(fn)
+  loadCol(col)
+  return () => {
+    set!.delete(fn)
+  }
+}
+
+/* ── 쓰기 ──
+   화면이 바로 바뀌도록 메모리를 먼저 고치고 DB 로 보낸다.
+   실패하면 되돌리고 던진다. 돈이 걸린 화면이라
+   "저장된 척" 남아 있는 게 제일 위험하다. */
+
+export async function put<T extends object>(
+  col: Collection,
+  id: string,
+  data: T,
+): Promise<void> {
+  if (!sb) throw new Error('슈파베이스 설정이 없습니다')
+  const m = cache.get(col) ?? new Map<string, Row>()
+  const before = m.get(id)
+  m.set(id, { ...(data as object), id } as Row)
+  cache.set(col, m)
+  fire(col)
+  const { error } = await sb.from('docs').upsert({
+    collection: col,
+    id,
+    data,
+    updated_at: new Date().toISOString(),
+  })
+  if (error) {
+    if (before) m.set(id, before)
+    else m.delete(id)
+    fire(col)
+    throw error
+  }
+}
+
+export async function patch<T extends object>(
+  col: Collection,
+  id: string,
+  part: Partial<T>,
+): Promise<void> {
+  const cur = (cache.get(col)?.get(id) ?? {}) as T
+  const { id: _drop, ...rest } = { ...cur, ...part } as T & { id?: string }
+  void _drop
+  await put(col, id, rest as T)
+}
+
+export async function remove(col: Collection, id: string): Promise<void> {
+  if (!sb) throw new Error('슈파베이스 설정이 없습니다')
+  const m = cache.get(col) ?? new Map<string, Row>()
+  const before = m.get(id)
+  m.delete(id)
+  fire(col)
+  const { error } = await sb.from('docs').delete().eq('collection', col).eq('id', id)
+  if (error) {
+    if (before) m.set(id, before)
+    fire(col)
+    throw error
+  }
+}
+
+export function newId(prefix = 'd'): string {
+  return prefix + Date.now().toString(36) + Math.floor(Math.random() * 1296).toString(36)
+}

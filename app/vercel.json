@@ -1,0 +1,4 @@
+{
+  "$comment": "주소마다 화면이 따로 있으니, 서버는 어떤 주소로 들어와도 index.html 을 주고 나머지는 브라우저에서 고른다. 이게 없으면 /settle/evt_123 을 새 탭에서 열 때 404 가 난다.",
+  "rewrites": [{ "source": "/((?!assets/).*)", "destination": "/index.html" }]
+}
