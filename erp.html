@@ -1,6 +1,16 @@
 <title>마이티블레싱 업무관리시스템</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/pretendard@1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.css">
+<script>
+/* 테마는 화면이 그려지기 전에 정해야 한다. 그래서 아래 <style> 보다 먼저 둔다.
+   본 스크립트까지 기다렸다가 바꾸면, 어둡게 써 온 사람에게 밝은 화면이 한 번
+   번쩍했다가 어두워진다. 저장된 값이 없으면 아무것도 안 건다 — 그때는
+   CSS 의 prefers-color-scheme 가 OS 설정을 따라간다. */
+try{
+  var mbT=localStorage.getItem('mb-erp-theme');
+  if(mbT==='dark'||mbT==='light') document.documentElement.setAttribute('data-theme',mbT);
+}catch(e){}
+</script>
 <style>
   /* Layout: fixed left rail + content column; rail becomes a scrolling top bar on phones */
   /* 색과 글꼴은 크쇼·포도나무·라이브텍스트와 같은 언어를 쓴다.
@@ -509,6 +519,7 @@
   </aside>
   <div class="main">
     <div class="bar"><h1 id="ptitle">업무관리시스템</h1>
+      <button type="button" class="bell" id="themeBtn" aria-label="화면 테마"></button>
       <span class="bellwrap"><button type="button" class="bell" id="bellBtn" aria-label="알림" aria-expanded="false" hidden></button></span>
       <span class="who" id="who"></span></div>
     <div class="page" id="app"><div class="card"><div class="empty"><strong>불러오는 중</strong>잠시만 기다려 주세요.</div></div></div>
@@ -527,6 +538,14 @@
     return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" '+
       'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+d+'</svg>';
   }
+  /* 테마 단추에 쓰는 그림. 지금 켜져 있는 것을 보여준다 — 누르면 뭐가
+     될지가 아니라. 셋을 도니까 ノ다음ハ 을 그리면 더 헷갈린다. */
+  var THEME_ICON={
+    system:ic('<rect x="2.5" y="4" width="19" height="13" rx="2.5"/><path d="M8.5 20.5h7M12 17.5v3"/>'),
+    light: ic('<circle cx="12" cy="12" r="4"/><path d="M12 2.8v2.4M12 18.8v2.4M21.2 12h-2.4M5.2 12H2.8'+
+              'M18.5 5.5l-1.7 1.7M7.2 16.8l-1.7 1.7M18.5 18.5l-1.7-1.7M7.2 7.2L5.5 5.5"/>'),
+    dark:  ic('<path d="M20.5 14.3A8.5 8.5 0 1 1 9.7 3.5a6.8 6.8 0 0 0 10.8 10.8z"/>')
+  };
   var ICON={
     conf:  ic('<circle cx="12" cy="12" r="3.2"/><path d="M12 2.6v2.2M12 19.2v2.2M21.4 12h-2.2M4.8 12H2.6'+
               'M18.6 5.4l-1.6 1.6M7 17l-1.6 1.6M18.6 18.6L17 17M7 7L5.4 5.4"/>'),
@@ -1925,9 +1944,49 @@
       report:'손익 보고서',roles:'사용자·권한',conf:'시스템 설정'}[S.view]||'업무관리시스템';
     renderBell();
     renderWho();
+    renderTheme();
     renderPeopleList();
     renderPartyList();
   }
+  /* ─── 화면 테마 ───
+     밝은 쪽·어두운 쪽 색은 처음부터 둘 다 있었는데 OS 설정만 따라가고
+     사람이 고를 자리가 없었다. 빔프로젝터에 띄우느라 밝아야 하는 자리도
+     있고, 밤에 혼자 보는 자리도 있다.
+     시스템 → 밝게 → 어둡게 로 돌고, 고른 것은 이 브라우저에 남는다.
+     「시스템」은 저장값을 지우는 것이다 — 아무것도 안 걸어 두면 CSS 의
+     prefers-color-scheme 가 알아서 따라간다. */
+  var THEMES=['system','light','dark'];
+  var THEME_LABEL={system:'시스템 설정을 따름',light:'밝게',dark:'어둡게'};
+  function themeNow(){
+    try{ var v=localStorage.getItem('mb-erp-theme');
+         return THEMES.indexOf(v)>=0?v:'system'; }catch(e){ return 'system'; }
+  }
+  function applyTheme(v){
+    var r=document.documentElement;
+    if(v==='system') r.removeAttribute('data-theme'); else r.setAttribute('data-theme',v);
+    try{ if(v==='system') localStorage.removeItem('mb-erp-theme');
+         else localStorage.setItem('mb-erp-theme',v); }catch(e){}
+    renderTheme();
+  }
+  /* 단추에는 ノ지금 켜져 있는 것ハ 을 그린다. 셋을 도는 단추라
+     ノ누르면 될 것ハ 을 그리면 무엇을 보고 있는지 알 수 없다. */
+  function renderTheme(){
+    var b=$('#themeBtn'); if(!b)return;
+    var v=themeNow(), lab='화면 테마 · '+THEME_LABEL[v];
+    if(b.getAttribute('data-k')===v) return;
+    b.setAttribute('data-k',v);
+    b.innerHTML=THEME_ICON[v];
+    b.title=lab+' (눌러서 바꾸기)';
+    b.setAttribute('aria-label',lab);
+  }
+  function cycleTheme(){
+    var next=THEMES[(THEMES.indexOf(themeNow())+1)%THEMES.length];
+    applyTheme(next);
+    flash('화면 테마 · '+THEME_LABEL[next]);
+  }
+  /* 로그인 화면은 위 render 묶음을 타지 않는다. 한 번은 직접 그려 둬야
+     들어오기 전에도 단추에 그림이 있다. */
+  renderTheme();
   /* 정산표 이름칸이 쓰는 목록. 화면마다 다시 만들지 않고 한 장만 둔다. */
   function renderPeopleList(){
     var dl=document.getElementById('plist'); if(!dl)return;
@@ -6523,6 +6582,9 @@
   document.addEventListener('click',function(e){
    try{
     var t=e.target,el; if(!t||!t.closest)return;
+    /* 로그인 화면에서도 눌려야 한다. 어두운 데서 로그인하는 사람에게
+       흰 화면을 띄워 놓고 들어와야 바꿀 수 있다고 할 수는 없다. */
+    if(t.closest('#themeBtn')){ cycleTheme(); return; }
     if(t.closest('#bellBtn')){
       S.bellOpen=!S.bellOpen;
       if(S.bellOpen) setTimeout(markNotifsRead,1200);   /* 열어두고 읽을 시간을 준다 */
