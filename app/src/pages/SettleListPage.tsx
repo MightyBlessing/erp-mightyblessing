@@ -1,5 +1,8 @@
-import { Link, useSearchParams } from 'react-router-dom'
+import { useState } from 'react'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import { useAuth } from '../services/auth'
 import { useCollection } from '../hooks/useCollection'
+import { createEvent } from '../features/settle/event'
 import { paths } from '../routes/paths'
 import { compute } from '../features/settle/compute'
 import { won } from '../features/format'
@@ -17,6 +20,9 @@ const STATUS_LABEL: Record<string, string> = {
 
 export function SettleListPage() {
   const { rows, loading, error } = useCollection<MbEvent>('events')
+  const nav = useNavigate()
+  const { session } = useAuth()
+  const [busy, setBusy] = useState(false)
 
   /* 검색어와 걸러내기를 주소에 둔다. 그래야 "결재 대기만 보이는 화면"을
      그대로 복사해서 보낼 수 있다. (현영님 요청 중 "필터 및 검색 조건의 URL 반영") */
@@ -58,6 +64,18 @@ export function SettleListPage() {
               </option>
             ))}
           </select>
+          <button
+            className="btn primary"
+            disabled={busy}
+            onClick={() => {
+              setBusy(true)
+              void createEvent(session?.user.id ?? '')
+                .then((id) => nav(paths.settle(id)))
+                .finally(() => setBusy(false))
+            }}
+          >
+            행사 만들기
+          </button>
         </div>
       </section>
 
@@ -65,7 +83,9 @@ export function SettleListPage() {
         {!list.length ? (
           <div className="empty">
             <strong>행사가 없습니다</strong>
-            {q || status ? '조건에 맞는 행사가 없습니다.' : '행사를 만들면 여기 쌓입니다.'}
+            {q || status
+              ? '조건에 맞는 행사가 없습니다.'
+              : '「행사 만들기」를 누르면 정산표가 열립니다.'}
           </div>
         ) : (
           <table>

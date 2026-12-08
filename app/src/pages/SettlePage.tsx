@@ -1,10 +1,28 @@
-import { Link, useParams } from 'react-router-dom'
-import { useDoc } from '../hooks/useCollection'
+/* ─── 행사 정산 ───
+   「행사 기본 정보와 팀원별 정산표를 한 화면에서 봅니다」,
+   「오른쪽에서 승인자와 참조 대상을 확인」 — 양수빈, 2026-12-04 시안.
+
+   고치는 건 전부 여기 있다. 돈이 걸린 화면이라 두 가지를 지킨다:
+   지급이 끝난 정산은 못 고치고, 예산을 넘은 채로는 못 올린다. */
+
+import { useState } from 'react'
+import { Link, useNavigate, useParams } from 'react-router-dom'
+import { useAuth } from '../services/auth'
+import { useCollection, useDoc } from '../hooks/useCollection'
+import { usePeople, useRoles, useMembers } from '../hooks/useOrg'
+import { usePendingEdit } from '../hooks/usePendingEdit'
+import { patch } from '../services/docs'
 import { paths } from '../routes/paths'
-import { compute } from '../features/settle/compute'
+import { compute, memberDays } from '../features/settle/compute'
+import { progress, type ApprovalRec } from '../features/settle/progress'
+import { confirmUidsOf } from '../features/settle/confirm'
 import { ApprovalPanel } from '../features/settle/ApprovalPanel'
-import { won } from '../features/format'
-import type { MbEvent } from '../types/db'
+import { addRcv, delRcv } from '../features/settle/rcv'
+import { canDeleteEvent, deleteEvent } from '../features/settle/event'
+import { rcvList, rcvTotal, revPlanned, rcvDue } from '../features/acct/evpl'
+import { FoldCard } from '../components/FoldCard'
+import { won, today } from '../features/format'
+import type { Bank, EventMember, LedgerRow, MbEvent } from '../types/db'
 
 const STATUS_LABEL: Record<string, string> = {
   draft: '작성중',
@@ -12,13 +30,46 @@ const STATUS_LABEL: Record<string, string> = {
   acct: '회계 승인 대기',
   team: '팀원 확인 대기',
   ceo: '대표 결재 대기',
+  approved: '지급 대기',
   paid: '지급완료',
   rejected: '반려',
 }
 
+const UNITS: [number, string][] = [
+  [10000, '10,000원'],
+  [1000, '1,000원'],
+  [1, '1원'],
+]
+
 export function SettlePage() {
   const { id } = useParams<{ id: string }>()
+  const nav = useNavigate()
+  const { session } = useAuth()
+  const uid = session?.user.id ?? ''
   const ev = useDoc<MbEvent>('events', id)
+  const { rows: banks } = useCollection<Bank>('banks')
+  const { byId: ledger } = useCollection<LedgerRow>('ledger')
+  const people = usePeople()
+  const roles = useRoles()
+  const members = useMembers()
+  const { rows: apprRows } = useCollection<ApprovalRec & { id: string }>('approvals')
+
+  const [err, setErr] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [rcvOpen, setRcvOpen] = useState(false)
+  const [rcvDel, setRcvDel] = useState<string | null>(null)
+  const [draft, setDraft] = useState({ on: today(), amt: '', bank: '', memo: '' })
+  const [askDel, setAskDel] = useState(false)
+
+  /* 치는 동안은 손에 들고 있다가 700ms 뒤에 한 번만 보낸다.
+     글자마다 보내면 왕복이 수십 번이고, 엇갈려 도착하면 옛 글자가
+     새 글자를 덮어쓴다. */
+  const { pending, edit, flush } = usePendingEdit<MbEvent>((part) => {
+    void patch<MbEvent>('events', id!, {
+      ...part,
+      updatedAt: new Date().toISOString(),
+    })
+  })
 
   if (!ev) {
     return (
@@ -36,111 +87,840 @@ export function SettlePage() {
     )
   }
 
-  const c = compute(ev)
-  const ms = ev.members ?? []
+  /* 아직 안 보낸 것까지 얹어서 본다. 안 그러면 방금 친 글자가
+     700ms 동안 사라졌다가 다시 나타난다. */
+  const cur: MbEvent = { ...ev, ...pending }
+
+  const c = compute(cur)
+  /* 결재 패널과 똑같이 센다. 두 군데서 따로 세면 한쪽은 「지급완료」인데
+     다른 쪽은 아직 고칠 수 있는 상태가 된다. */
+  const p = progress(cur, {
+    roles,
+    approvals: apprRows.filter((a) => a.eventId === ev.id),
+    confirmUids: confirmUidsOf(cur, people, members),
+  })
+  /* 지급이 끝난 정산은 못 고친다. 이미 돈이 나갔고 신고도 그 숫자로
+     들어갔다 — 여기서 바뀌면 장부와 신고가 어긋난다. */
+  const ro = p.status === 'paid'
+  const ms = cur.members ?? []
+
+  function setMember(i: number, part: Partial<EventMember>) {
+    const next = [...ms]
+    next[i] = { ...next[i], ...part }
+    edit({ members: next })
+  }
+
+  async function run(fn: () => Promise<void>) {
+    setBusy(true)
+    setErr('')
+    try {
+      await fn()
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const plan = revPlanned(cur)
+  const got = rcvTotal(cur)
+  const due = rcvDue(cur)
+  const L = rcvList(cur)
+  const bankName = (bid?: string) => banks.find((b) => b.id === bid)?.name ?? ''
+
+  /* 「계산 과정」 — 재원이 어떻게 나왔는지 한 줄씩. */
+  const chain: [string, string][] = [
+    ['행사 잔여액 (세후)', won(c.net)],
+    ['× 사례비 배정 비율', `${Math.round(c.ratio * 100)}%`],
+    ['사례비 예산 (원천세 포함)', won(c.fundBase)],
+    /* 예산은 103.3% 로 잡는다. 3.3% 는 회사가 신고하러 나가는 몫이라
+       사람에게 나눠 줄 수 없다. 숨기면 매번 3.3% 씩 예산이 샌다. */
+    ['− 원천세 몫 3.3%', '−' + won(c.whBudget)],
+    [`− 당일 일급 ${c.workedCount}일`, '−' + won(c.dayTotal)],
+    ['준비 사례비 재원', won(c.pool)],
+  ]
 
   return (
-    <div className="evcols">
-      <div className="stack" style={{ minWidth: 0 }}>
-        <section className="card">
-          <div style={{ fontSize: 12.5, color: 'var(--muted)' }}>행사 정산</div>
-          <div style={{ fontSize: 21, fontWeight: 700, margin: '2px 0 10px' }}>
-            {ev.name || '(이름 없음)'}
-          </div>
-          <div style={{ color: 'var(--muted)', fontSize: 13 }}>
-            {ev.on || '날짜 없음'}
-            {ev.place ? ` · ${ev.place}` : ''} · {STATUS_LABEL[ev.status] ?? ev.status}
-          </div>
-        </section>
-
-        <section className="card">
-          <h2>정산표</h2>
-          <table>
-            <thead>
-              <tr>
-                <th>이름</th>
-                <th>일수</th>
-                <th style={{ textAlign: 'right' }}>책정</th>
-                <th style={{ textAlign: 'right' }}>지급액</th>
-              </tr>
-            </thead>
-            <tbody>
-              {ms.map((m, i) => (
-                <tr key={i}>
-                  <td>{m.n || '—'}</td>
-                  <td>{c.days[i]}일</td>
-                  <td style={{ textAlign: 'right' }}>
-                    {c.fixed[i] === null ? '—' : won(c.fixed[i]!)}
-                  </td>
-                  <td style={{ textAlign: 'right' }}>
-                    {won(c.days[i] * c.rate + c.alloc[i])}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-
-          {c.scaled ? (
-            <div className="note n-warn" style={{ marginTop: 12 }}>
-              <b>책정한 합이 예산을 넘어서 다 같이 줄였습니다.</b>
-              <br />
-              누구 하나를 깎은 게 아니라 전부 같은 비율로 줄었습니다.
-            </div>
-          ) : null}
-        </section>
-
-        <section className="card">
-          <h2>계산</h2>
-          <table>
-            <tbody>
-              <tr>
-                <td>순익</td>
-                <td style={{ textAlign: 'right' }}>{won(c.net)}</td>
-              </tr>
-              <tr>
-                <td>사례비 예산 ({Math.round(c.ratio * 100)}%)</td>
-                <td style={{ textAlign: 'right' }}>{won(c.fundBase)}</td>
-              </tr>
-              <tr>
-                <td>지급 가능액 (예산 ÷ 1.033)</td>
-                <td style={{ textAlign: 'right' }}>{won(c.payBudget)}</td>
-              </tr>
-              <tr>
-                <td>당일 일급 ({c.workedCount}일)</td>
-                <td style={{ textAlign: 'right' }}>{won(c.dayTotal)}</td>
-              </tr>
-              <tr>
-                <td>준비 사례비</td>
-                <td style={{ textAlign: 'right' }}>{won(c.prepTotal)}</td>
-              </tr>
-              <tr>
-                <td>
-                  <b>실지급 합계</b>
-                </td>
-                <td style={{ textAlign: 'right' }}>
-                  <b>{won(c.payTotal)}</b>
-                </td>
-              </tr>
-              <tr>
-                <td>원천세 (회사 부담)</td>
-                <td style={{ textAlign: 'right' }}>{won(c.whTotal)}</td>
-              </tr>
-              <tr>
-                <td>남는 예산</td>
-                <td style={{ textAlign: 'right' }}>{won(c.leftover)}</td>
-              </tr>
-            </tbody>
-          </table>
-          <div className="note n-info" style={{ marginTop: 12, fontSize: 12.5 }}>
-            마블은 원천세 3.3%를 떼지 않고 전액 보내고, 회사가 다음 달에 따로
-            신고합니다. 그래서 예산을 103.3%로 잡습니다.
-          </div>
-        </section>
+    <div>
+      {/* 시안처럼 행사 이름을 맨 위에 크게 둔다. 지금까지는 입력칸 안에만
+          있어서, 화면을 내리면 어느 행사를 보고 있는지가 사라졌다. */}
+      <div style={{ margin: '0 0 10px' }}>
+        <div style={{ fontSize: 12, color: 'var(--muted)' }}>행사 정산</div>
+        <div style={{ margin: '1px 0 0', fontSize: 21, fontWeight: 700 }}>
+          {cur.name || '(이름 없음)'}
+        </div>
+      </div>
+      <div className="actions" style={{ marginBottom: 14 }}>
+        <Link className="btn sm" to={paths.settles()}>
+          ← 목록
+        </Link>
+        <span className={`pill p-${p.status}`} style={{ alignSelf: 'center' }}>
+          {STATUS_LABEL[p.status] ?? p.status}
+        </span>
+        <span style={{ flex: 1 }} />
+        {/* 작성중인 행사만, 그것도 장부에 오간 돈이 없을 때만 지울 수 있다.
+            행사만 지우면 그 돈이 어디에 쓴 것인지 알 수 없게 된다. */}
+        {p.status === 'draft' ? (
+          askDel ? (
+            <>
+              <span
+                style={{ color: 'var(--bad)', fontSize: 12.5, alignSelf: 'center' }}
+              >
+                되돌릴 수 없습니다
+              </span>
+              <button
+                className="btn danger sm"
+                disabled={busy}
+                onClick={() =>
+                  void run(async () => {
+                    await deleteEvent(
+                      ev!,
+                      ledger.values(),
+                      apprRows.filter((a) => a.eventId === ev!.id).map((a) => a.id),
+                    )
+                    nav(paths.settles())
+                  }).finally(() => setAskDel(false))
+                }
+              >
+                삭제
+              </button>
+              <button className="btn sm" onClick={() => setAskDel(false)}>
+                취소
+              </button>
+            </>
+          ) : (
+            <button
+              className="btn danger sm"
+              title={canDeleteEvent(ev, ledger.values()) ?? undefined}
+              onClick={() => {
+                const bad = canDeleteEvent(ev!, ledger.values())
+                if (bad) {
+                  setErr(bad)
+                  return
+                }
+                setAskDel(true)
+              }}
+            >
+              행사 삭제
+            </button>
+          )
+        ) : null}
       </div>
 
-      <aside className="stack evside">
-        <ApprovalPanel ev={ev} />
-      </aside>
+      {ro ? (
+        <div className="note n-info" style={{ margin: '0 0 14px' }}>
+          지급 완료된 정산이라 수정할 수 없습니다.
+        </div>
+      ) : null}
+      {err ? (
+        <div className="note n-bad" style={{ margin: '0 0 14px' }}>
+          {err}
+        </div>
+      ) : null}
+
+      <div className="evcols">
+        <div className="stack" style={{ minWidth: 0 }}>
+          <section className="card">
+            <h2>행사</h2>
+            <div className="field">
+              <label htmlFor="evName">행사명</label>
+              <input
+                id="evName"
+                value={cur.name ?? ''}
+                disabled={ro}
+                onChange={(e) => edit({ name: e.target.value })}
+              />
+            </div>
+            <div className="row2">
+              <div className="field">
+                <label htmlFor="evOn">일자</label>
+                <input
+                  id="evOn"
+                  type="date"
+                  value={cur.on ?? ''}
+                  disabled={ro}
+                  onChange={(e) => edit({ on: e.target.value })}
+                />
+              </div>
+              <div className="field">
+                <label htmlFor="evPlace">장소</label>
+                <input
+                  id="evPlace"
+                  value={cur.place ?? ''}
+                  disabled={ro}
+                  onChange={(e) => edit({ place: e.target.value })}
+                />
+              </div>
+            </div>
+            <div className="field">
+              <label htmlFor="evSlack">슬랙 채널</label>
+              <input
+                id="evSlack"
+                value={cur.slackCh ?? ''}
+                disabled={ro}
+                placeholder="#campus-worship"
+                onChange={(e) => edit({ slackCh: e.target.value })}
+              />
+              {!ro ? (
+                <p className="hint" style={{ margin: '4px 0 0' }}>
+                  이 채널에서 <b>/지출</b> 을 치면 이 행사로 달립니다. 비워 두면
+                  행사 없이 들어옵니다.
+                </p>
+              ) : null}
+            </div>
+
+            <div className="field">
+              <label>잔여액 산출</label>
+              <div className="seg">
+                <button
+                  type="button"
+                  aria-pressed={cur.mode !== 'calc' ? 'true' : 'false'}
+                  disabled={ro}
+                  onClick={() => edit({ mode: 'direct' })}
+                >
+                  직접 입력
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={cur.mode === 'calc' ? 'true' : 'false'}
+                  disabled={ro}
+                  onClick={() => edit({ mode: 'calc' })}
+                >
+                  수입 − 운영비 − 세금
+                </button>
+              </div>
+            </div>
+
+            {cur.mode === 'calc' ? (
+              <>
+                <div className="row3">
+                  <div className="field">
+                    <label htmlFor="evRev">행사 수입</label>
+                    <input
+                      id="evRev"
+                      type="number"
+                      inputMode="numeric"
+                      value={cur.rev ?? ''}
+                      disabled={ro}
+                      onChange={(e) => edit({ rev: Number(e.target.value) })}
+                    />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="evOpex">운영비 (당일 일급 포함)</label>
+                    <input
+                      id="evOpex"
+                      type="number"
+                      inputMode="numeric"
+                      value={cur.opex ?? ''}
+                      disabled={ro}
+                      onChange={(e) => edit({ opex: Number(e.target.value) })}
+                    />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="evTax">세금</label>
+                    <input
+                      id="evTax"
+                      type="number"
+                      inputMode="numeric"
+                      value={cur.tax ?? ''}
+                      disabled={ro}
+                      onChange={(e) => edit({ tax: Number(e.target.value) })}
+                    />
+                  </div>
+                </div>
+                <p className="hint">
+                  당일 일급은 사례비 예산에서 나갑니다. 운영비에 중복으로 넣지
+                  마세요.
+                </p>
+              </>
+            ) : (
+              <div className="field">
+                <label htmlFor="evNet">행사 잔여액 (세후)</label>
+                <input
+                  id="evNet"
+                  type="number"
+                  inputMode="numeric"
+                  value={cur.net ?? ''}
+                  disabled={ro}
+                  onChange={(e) => edit({ net: Number(e.target.value) })}
+                />
+              </div>
+            )}
+          </section>
+
+          {/* ── 받은 수입 ── */}
+          <section className="card">
+            <h2 style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <span style={{ flex: 1 }}>받은 수입</span>
+              {!ro && !rcvOpen ? (
+                <button className="btn primary sm" onClick={() => setRcvOpen(true)}>
+                  수입 받음
+                </button>
+              ) : null}
+            </h2>
+
+            {L.length ? (
+              <div className="scroll">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>받은 날</th>
+                      <th>내역</th>
+                      <th className="num">금액</th>
+                      {ro ? null : <th />}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {L.map((r) => (
+                      <tr key={r.id}>
+                        <td style={{ whiteSpace: 'nowrap' }}>{r.on}</td>
+                        <td>
+                          {r.memo || '수입'}
+                          <div
+                            style={{
+                              fontSize: 12,
+                              color: r.bank ? 'var(--muted)' : 'var(--zero)',
+                            }}
+                          >
+                            {r.bank ? bankName(r.bank) : '장부에 안 넣음'}
+                          </div>
+                        </td>
+                        <td className="num">{won(r.amt)}</td>
+                        {ro ? null : (
+                          <td style={{ width: 110, whiteSpace: 'nowrap' }}>
+                            {rcvDel === r.id ? (
+                              <>
+                                <button
+                                  className="btn danger sm"
+                                  disabled={busy}
+                                  onClick={() =>
+                                    void run(async () => {
+                                      flush()
+                                      await delRcv(ev!, r.id, ledger)
+                                      setRcvDel(null)
+                                    })
+                                  }
+                                >
+                                  지움
+                                </button>{' '}
+                                <button className="btn sm" onClick={() => setRcvDel(null)}>
+                                  취소
+                                </button>
+                              </>
+                            ) : (
+                              <button
+                                className="del"
+                                aria-label="삭제"
+                                onClick={() => setRcvDel(r.id)}
+                              >
+                                ×
+                              </button>
+                            )}
+                          </td>
+                        )}
+                      </tr>
+                    ))}
+                    <tr>
+                      <th>합계</th>
+                      <th />
+                      <th className="num">{won(got)}</th>
+                      {ro ? null : <th />}
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <div className="empty" style={{ padding: '18px 8px' }}>
+                아직 들어온 돈이 없습니다.
+              </div>
+            )}
+
+            {plan ? (
+              <div
+                className={`note ${due > 0 ? 'n-warn' : due < 0 ? 'n-info' : 'n-ok'}`}
+                style={{ margin: '12px 0 0' }}
+              >
+                {due > 0 ? (
+                  <>
+                    <b>미수금 {won(due)}</b> — 받기로 한 {won(plan)} 중 {won(got)}{' '}
+                    들어왔습니다.
+                  </>
+                ) : due < 0 ? (
+                  <>
+                    받기로 한 {won(plan)}보다 {won(-due)} 더 들어왔습니다. 수입
+                    금액을 확인해 주세요.
+                  </>
+                ) : (
+                  <>받기로 한 {won(plan)}이 모두 들어왔습니다.</>
+                )}
+              </div>
+            ) : (
+              <p className="hint" style={{ marginTop: 10 }}>
+                「수입 − 운영비 − 세금」으로 바꾸시면 미수금도 같이 보여드립니다.
+              </p>
+            )}
+
+            {!ro && rcvOpen ? (
+              <div
+                style={{
+                  borderTop: '1px solid var(--line)',
+                  marginTop: 12,
+                  paddingTop: 12,
+                }}
+              >
+                <div className="row3">
+                  <div className="field">
+                    <label htmlFor="rcvOn">받은 날</label>
+                    <input
+                      id="rcvOn"
+                      type="date"
+                      value={draft.on}
+                      onChange={(e) => setDraft({ ...draft, on: e.target.value })}
+                    />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="rcvAmt">금액</label>
+                    <input
+                      id="rcvAmt"
+                      type="number"
+                      inputMode="numeric"
+                      value={draft.amt}
+                      placeholder={due > 0 ? `남은 ${won(due)}` : undefined}
+                      onChange={(e) => setDraft({ ...draft, amt: e.target.value })}
+                    />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="rcvBank">들어온 통장</label>
+                    <select
+                      id="rcvBank"
+                      value={draft.bank}
+                      onChange={(e) => setDraft({ ...draft, bank: e.target.value })}
+                    >
+                      <option value="">
+                        {banks.length ? '— 장부에 안 넣음 —' : '통장 없음'}
+                      </option>
+                      {banks.map((b) => (
+                        <option key={b.id} value={b.id}>
+                          {b.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+                <div className="field">
+                  <label htmlFor="rcvMemo">메모</label>
+                  <input
+                    id="rcvMemo"
+                    value={draft.memo}
+                    placeholder="예: 계약금 · 잔금"
+                    onChange={(e) => setDraft({ ...draft, memo: e.target.value })}
+                  />
+                </div>
+                <div className="actions">
+                  <button
+                    className="btn primary sm"
+                    disabled={busy}
+                    onClick={() =>
+                      void run(async () => {
+                        flush()
+                        await addRcv(
+                          ev!,
+                          {
+                            on: draft.on,
+                            amt: Number(draft.amt),
+                            bank: draft.bank,
+                            memo: draft.memo,
+                          },
+                          uid,
+                          ledger,
+                        )
+                        setRcvOpen(false)
+                        setDraft({ on: today(), amt: '', bank: '', memo: '' })
+                      })
+                    }
+                  >
+                    넣기
+                  </button>
+                  <button className="btn sm" onClick={() => setRcvOpen(false)}>
+                    취소
+                  </button>
+                </div>
+              </div>
+            ) : null}
+          </section>
+
+          {/* ── 수빈님 시안: 한 번 정하고 다시 안 보는 값은 접어 둔다 ── */}
+          <FoldCard
+            title="계산 설정"
+            sum={`일급 ${won(c.rate)} · ${Math.round(c.ratio * 100)}%`}
+          >
+            <div className="row2">
+              <div className="field">
+                <label htmlFor="evRate">당일 일급 (1인)</label>
+                <input
+                  id="evRate"
+                  type="number"
+                  inputMode="numeric"
+                  value={cur.rate ?? ''}
+                  disabled={ro}
+                  onChange={(e) => edit({ rate: Number(e.target.value) })}
+                />
+              </div>
+              <div className="field">
+                <label htmlFor="evRatio">배정 비율 (%)</label>
+                <input
+                  id="evRatio"
+                  type="number"
+                  inputMode="numeric"
+                  value={cur.ratio ?? ''}
+                  disabled={ro}
+                  onChange={(e) => edit({ ratio: Number(e.target.value) })}
+                />
+              </div>
+            </div>
+            <div className="row2">
+              <div className="field">
+                <label htmlFor="evCap">준비 사례비 1인 상한</label>
+                <input
+                  id="evCap"
+                  type="number"
+                  inputMode="numeric"
+                  value={cur.cap ?? ''}
+                  disabled={ro}
+                  onChange={(e) => edit({ cap: Number(e.target.value) })}
+                />
+              </div>
+              <div className="field">
+                <label htmlFor="evUnit">배분 단위 (내림)</label>
+                <select
+                  id="evUnit"
+                  value={String(cur.unit ?? 10000)}
+                  disabled={ro}
+                  onChange={(e) => edit({ unit: Number(e.target.value) })}
+                >
+                  {UNITS.map(([v, t]) => (
+                    <option key={v} value={v}>
+                      {t}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+            <p className="hint" style={{ margin: '-4px 0 0' }}>
+              여기 값들은 <b>예산을 가늠하는 기준</b>입니다. 준비 사례비는
+              정산표에서 사람마다 직접 적습니다.
+            </p>
+          </FoldCard>
+
+          <FoldCard
+            title="계산 과정"
+            sum={`${chain[chain.length - 1][0]} ${chain[chain.length - 1][1]}`}
+          >
+            <div className="chain">
+              {chain.map(([lab, v], i) => (
+                <div key={lab} className={i === chain.length - 1 ? 'tot' : undefined}>
+                  <span className="lab">{lab}</span>
+                  <span>{v}</span>
+                </div>
+              ))}
+            </div>
+          </FoldCard>
+
+          {/* ── 정산표 ── */}
+          <section className="card">
+            <h2>정산표</h2>
+            <div className="scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th>팀원</th>
+                    <th>사전 준비 및 실제 기여</th>
+                    <th>공연 당일 역할</th>
+                    <th style={{ textAlign: 'center' }}>
+                      참가
+                      <br />
+                      일수
+                    </th>
+                    <th>비고</th>
+                    <th className="num">당일 일급</th>
+                    <th className="num">준비 사례비</th>
+                    <th className="num">지급액</th>
+                    {ro ? null : <th />}
+                  </tr>
+                </thead>
+                <tbody>
+                  {ms.map((m, i) => {
+                    const day = memberDays(m) * c.rate
+                    const prep = c.alloc[i]
+                    const pay = day + prep
+                    return (
+                      <tr key={i} className={pay === 0 ? 'off' : undefined}>
+                        <td>
+                          <input
+                            list="plist"
+                            value={m.n ?? ''}
+                            disabled={ro}
+                            autoComplete="off"
+                            placeholder="이름 고르기"
+                            title={
+                              m.pid
+                                ? `명부: ${people[m.pid]?.name ?? ''}`
+                                : '명부에 없는 이름입니다'
+                            }
+                            style={{
+                              width: 96,
+                              padding: '4px 6px',
+                              ...(m.pid ? {} : { borderColor: 'var(--warn)' }),
+                            }}
+                            onChange={(e) => {
+                              /* 이름을 명부에서 고르면 pid 를 같이 단다.
+                                 「김민수」와 「김민수 」가 다른 사람이 되면
+                                 한 사람에게 나간 돈을 합쳐 신고할 수 없다. */
+                              const v = e.target.value
+                              const hit = Object.entries(people).find(
+                                ([, pp]) => pp.name === v.trim(),
+                              )
+                              setMember(i, { n: v, pid: hit ? hit[0] : undefined })
+                            }}
+                          />
+                        </td>
+                        <td>
+                          <textarea
+                            rows={2}
+                            value={m.p ?? ''}
+                            disabled={ro}
+                            placeholder="한 일을 적어주세요"
+                            style={{
+                              width: '100%',
+                              minWidth: 170,
+                              padding: '5px 7px',
+                              fontSize: 12.5,
+                            }}
+                            onChange={(e) => setMember(i, { p: e.target.value })}
+                          />
+                        </td>
+                        <td>
+                          <textarea
+                            rows={2}
+                            value={m.r ?? ''}
+                            disabled={ro}
+                            placeholder="한 일을 적어주세요"
+                            style={{
+                              width: '100%',
+                              minWidth: 170,
+                              padding: '5px 7px',
+                              fontSize: 12.5,
+                            }}
+                            onChange={(e) => setMember(i, { r: e.target.value })}
+                          />
+                        </td>
+                        <td style={{ textAlign: 'center' }}>
+                          <select
+                            className="dsel"
+                            value={memberDays(m)}
+                            disabled={ro}
+                            onChange={(e) => setMember(i, { days: Number(e.target.value) })}
+                          >
+                            {[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => (
+                              <option key={n} value={n}>
+                                {n}
+                              </option>
+                            ))}
+                          </select>
+                        </td>
+                        <td>
+                          <input
+                            value={m.memo ?? ''}
+                            disabled={ro}
+                            placeholder="적을 게 있으면"
+                            style={{ minWidth: 120, padding: '4px 6px', fontSize: 12.5 }}
+                            onChange={(e) => setMember(i, { memo: e.target.value })}
+                          />
+                        </td>
+                        <td className="num">{day ? day.toLocaleString('ko-KR') : '—'}</td>
+                        <td className={c.capped[i] ? 'num capped' : 'num'}>
+                          {ro ? (
+                            prep ? (
+                              prep.toLocaleString('ko-KR')
+                            ) : (
+                              '—'
+                            )
+                          ) : (
+                            <>
+                              <input
+                                className="fixin"
+                                type="number"
+                                min={0}
+                                step={10000}
+                                value={c.fixed[i] === null ? '' : String(c.fixed[i])}
+                                placeholder="0"
+                                onChange={(e) =>
+                                  setMember(i, {
+                                    fix:
+                                      e.target.value === ''
+                                        ? undefined
+                                        : Number(e.target.value),
+                                  })
+                                }
+                              />
+                              {/* 예산에 맞춰 줄었으면 실제로 나갈 금액을 밑에 적는다.
+                                  적은 숫자만 보이면 그 금액이 나가는 줄 안다. */}
+                              {c.scaled && c.want[i] ? (
+                                <div
+                                  className="cuttag"
+                                  title="예산에 맞춰 모두 같은 비율로 줄였습니다"
+                                >
+                                  → {c.alloc[i].toLocaleString('ko-KR')}
+                                </div>
+                              ) : null}
+                            </>
+                          )}
+                        </td>
+                        <td className="num pay">{pay.toLocaleString('ko-KR')}</td>
+                        {ro ? null : (
+                          <td>
+                            <button
+                              className="del"
+                              aria-label="삭제"
+                              onClick={() =>
+                                edit({ members: ms.filter((_, k) => k !== i) })
+                              }
+                            >
+                              ×
+                            </button>
+                          </td>
+                        )}
+                      </tr>
+                    )
+                  })}
+                </tbody>
+                <tfoot>
+                  <tr>
+                    <td colSpan={5}>합계 · 참가 {c.workedCount}일</td>
+                    <td className="num">{c.dayTotal.toLocaleString('ko-KR')}</td>
+                    <td className="num">{c.prepTotal.toLocaleString('ko-KR')}</td>
+                    <td className="num">{c.payTotal.toLocaleString('ko-KR')}</td>
+                    {ro ? null : <td />}
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+            <datalist id="plist">
+              {Object.values(people).map((pp) => (
+                <option key={pp.name} value={pp.name} />
+              ))}
+            </datalist>
+
+            <p className="hint" style={{ margin: '10px 0 0' }}>
+              한 일은 <b>직접 적습니다</b>. 그걸 보고 <b>준비 사례비도 직접 적습니다</b>{' '}
+              — 자동으로 계산하지 않습니다.
+              <br />
+              <b>당일 일급</b>도 사례비 예산에서 나갑니다. 참가일수를 고르면
+              더해집니다.
+              <br />
+              합이 <b>재원을 넘으면</b> 모두 같은 비율로 줄여서 지급합니다 — 적은
+              금액 밑에 실제 금액이 <b>→</b> 로 나옵니다.
+            </p>
+
+            {ro ? null : (
+              <div className="actions" style={{ marginTop: 14 }}>
+                <button
+                  className="btn"
+                  onClick={() => edit({ members: [...ms, { n: '', days: 0 }] })}
+                >
+                  + 팀원 추가
+                </button>
+              </div>
+            )}
+
+            <div className="base">
+              {(
+                [
+                  ['정산 기준액', won(c.net)],
+                  ['사례비 배정 비율', `${Math.round(c.ratio * 100)}%`],
+                  ['사례비 예산 (원천세 포함)', won(c.fundBase)],
+                  ['지급 가능액 (예산 ÷ 1.033)', won(c.payBudget)],
+                  ['1인당 당일 일급', won(c.rate)],
+                  /* 일급 합계를 안 보여주면 「예산 − 준비 사례비」만 눈에
+                     남아 잔액이 남는 것처럼 보인다. 실제로는 일급이 먼저 나갔다. */
+                  [`당일 일급 지급 (${c.workedCount}일)`, won(c.dayTotal)],
+                  ['준비 사례비 지급', won(c.prepTotal)],
+                  /* 회사가 따로 신고하지만 이 행사가 쓴 돈이다. */
+                  ['원천세 3.3% (회사 신고)', won(c.whTotal)],
+                  ['행사가 쓴 인건비 합계', won(c.costTotal)],
+                ] as [string, string][]
+              ).map(([lab, v]) => (
+                <div key={lab}>
+                  <span className="lab">{lab}</span>
+                  <span>{v}</span>
+                </div>
+              ))}
+              <div className="fin">
+                <span>지급 후 잔액 (운영통장 이월)</span>
+                <span>{won(c.leftover)}</span>
+              </div>
+            </div>
+
+            <SettleNote c={c} />
+          </section>
+        </div>
+
+        <aside className="stack evside">
+          <ApprovalPanel ev={ev} />
+        </aside>
+      </div>
     </div>
   )
+}
+
+/** 지금 이 정산이 어떤 상태인지 한마디. 예산을 넘었으면 못 올린다. */
+function SettleNote({ c }: { c: ReturnType<typeof compute> }) {
+  if (c.scaled) {
+    return (
+      <div className="note n-warn">
+        <b>
+          예산에 맞춰 모두 {(100 - c.scale * 100).toFixed(1).replace(/\.0$/, '')}%씩
+          줄였습니다.
+        </b>{' '}
+        적으신 합이 {won(c.wantTotal)}인데 재원은 {won(c.pool)}이라{' '}
+        {won(c.wantTotal - c.pool)}이 넘습니다. 누구 하나를 깎지 않고{' '}
+        <b>같은 비율로</b> 줄였고, 실제로 나갈 금액은 적으신 금액 밑에 <b>→</b> 로
+        적어 뒀습니다. 그대로 두셔도 되고, 금액을 줄이거나 계산 설정의{' '}
+        <b>배정 비율</b>을 고치셔도 됩니다.
+      </div>
+    )
+  }
+  if (c.over) {
+    return (
+      <div className="note n-warn">
+        <b>예산을 {won(c.prepTotal - c.pool)} 넘었습니다 — 상신할 수 없습니다.</b>{' '}
+        적으신 사례비 합이 {won(c.prepTotal)}인데 재원은 {won(c.pool)}입니다.
+        사례비를 줄이거나 계산 설정의 <b>배정 비율</b>을 고쳐주세요.
+      </div>
+    )
+  }
+  if (c.anyCap) {
+    return (
+      <div className="note n-info">
+        1인 상한 {won(c.cap)}을 넘긴 사람이 있습니다. 상한은 기준일 뿐이라 막지
+        않습니다.
+      </div>
+    )
+  }
+  if (c.net <= 0) {
+    return (
+      <div className="note n-warn">
+        잔여액이 0 이하라 사례비 예산이 잡히지 않습니다. 지급 여부를 따로 정해야
+        합니다.
+      </div>
+    )
+  }
+  if (c.pool === 0 && c.net > 0) {
+    return (
+      <div className="note n-warn">
+        준비 사례비 재원이 0원입니다. 당일 일급이 사례비 예산을 다 썼습니다.
+      </div>
+    )
+  }
+  return null
 }

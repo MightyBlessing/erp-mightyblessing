@@ -1,25 +1,15 @@
 {
-  "$comment": [
-    "주소(/)는 새 앱(app/)이 가져간다. 기존 ERP 는 /old/ 에 그대로 같이 올린다 —",
-    "새 앱에서 안 되는 게 나와도 공문을 뽑을 데가 있어야 한다.",
-    "",
-    "버셀 대시보드는 안 건드린다. 프로젝트의 루트 폴더는 저장소 루트 그대로 두고",
-    "여기서 app/ 을 지어 app/dist 를 내보낸다. 설정을 손으로 맞춰 두면",
-    "다음에 누가 다시 배포할 때 그 손길이 어디에도 안 적혀 있어서 못 따라 한다."
-  ],
   "installCommand": "npm --prefix app ci",
   "buildCommand": "npm --prefix app run build && sh build.sh && mkdir -p app/dist/old && cp index.html config.js logo.png app/dist/old/",
   "outputDirectory": "app/dist",
   "rewrites": [
     {
-      "$comment": "주소마다 화면이 따로 있으니 어떤 주소로 들어와도 index.html 을 주고 나머지는 브라우저에서 고른다. 이게 없으면 /settle/evt_123 을 새 탭에서 열 때 404 가 난다. assets/ 와 old/ 는 진짜 파일이라 비켜 간다.",
       "source": "/((?!assets/|old/|logo.png|favicon.svg|icons.svg).*)",
       "destination": "/index.html"
     }
   ],
   "redirects": [
     {
-      "$comment": "/old 로 들어오면 폴더를 못 찾는다. 빗금을 붙여 준다.",
       "source": "/old",
       "destination": "/old/",
       "permanent": false

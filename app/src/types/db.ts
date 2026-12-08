@@ -52,6 +52,18 @@ export interface EventMember {
   memo?: string;
 }
 
+/** 행사에 실제로 들어온 돈 한 줄. 통장(bank)을 고르면 장부에도 같이 들어간다. */
+export interface Rcv {
+  id: string;
+  on: Ymd;
+  amt: Won;
+  /** banks collection 의 id. 비면 장부에 안 넣는다. */
+  bank?: string;
+  memo?: string;
+  by?: string;
+  at?: string;
+}
+
 export interface MbEvent {
   id: string;
   name: string;
@@ -59,6 +71,37 @@ export interface MbEvent {
   place?: string;
   status: EventStatus;
   members: EventMember[];
+
+  /* ── 잔여액을 어떻게 잡는가 ──
+     'calc' 면 수입 − 운영비 − 세금으로 센다. 그 밖이면 net 을 그대로 쓴다.
+     어느 쪽이든 compute() 가 net 하나로 모아서 나머지를 계산한다. */
+  /* 'calc' 만 뜻이 있다. 그 밖의 값(없음·'direct'·옛 자료에 든 무엇이든)은
+     전부 「직접 입력」으로 본다 — 옛 행사에 뭐가 들어 있을지 모르는데
+     좁게 적어 두면 그 행사가 화면에서 열리지 않는다. */
+  mode?: string;
+  /** 행사 수입 (mode==='calc') */
+  rev?: Won;
+  /** 운영비. 당일 일급은 여기 넣지 않는다 — 사례비 예산에서 나간다. */
+  opex?: Won;
+  tax?: Won;
+  /** 잔여액을 직접 적는 경우 */
+  net?: Won;
+
+  /* ── 계산 설정 ── 한 행사에 한 번 정하고 다시 안 보는 값들 */
+  /** 당일 일급 (1인) */
+  rate?: Won;
+  /** 사례비 배정 비율 (%) */
+  ratio?: number;
+  /** 준비 사례비 1인 상한 */
+  cap?: Won;
+  /** 배분 단위 (내림) */
+  unit?: number;
+
+  /** 실제로 들어온 돈. 받기로 한 돈(rev)과 다르면 미수금이다. */
+  rcvs?: Rcv[];
+  /** 이 채널에서 /지출 을 치면 이 행사로 달린다 */
+  slackCh?: string;
+  updatedAt?: string;
   /** 지급 완료 처리한 날 */
   paidOn?: string;
   /** 지급에 쓴 통장 id */

@@ -4,7 +4,7 @@
    예산을 잘못 잡는다. */
 
 import { num } from '../settle/compute'
-import type { MbEvent, Won } from '../../types/db'
+import type { Rcv, MbEvent, Won } from '../../types/db'
 import type { LedRowFull } from './ledger'
 
 export interface EvMoney {
@@ -40,16 +40,14 @@ export function eventLedger(evId: string, ledger: Iterable<LedRowFull>): EvMoney
   return { inn, out, fee, other: out - fee, bal: inn - out, rows, n: rows.length }
 }
 
-export interface Rcv {
-  id: string
-  on: string
-  amt: Won
-  bank?: string
-  memo?: string
-}
+export type { Rcv }
 
+/** 받은 날짜 순으로. 적은 순서가 아니라 들어온 순서로 봐야
+ *  「계약금 → 잔금」이 말이 된다. */
 export function rcvList(ev: MbEvent & { rcvs?: Rcv[] }): Rcv[] {
-  return ev.rcvs ?? []
+  return [...(ev.rcvs ?? [])].sort((a, b) =>
+    String(a.on ?? '').localeCompare(String(b.on ?? '')),
+  )
 }
 
 export function rcvTotal(ev: MbEvent & { rcvs?: Rcv[] }): Won {

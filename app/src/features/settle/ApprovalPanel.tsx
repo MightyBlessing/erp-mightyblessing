@@ -3,30 +3,11 @@ import { useAuth } from '../../services/auth'
 import { useCollection } from '../../hooks/useCollection'
 import { useRoles, useMembers, usePeople, nameOfWith } from '../../hooks/useOrg'
 import { progress, type ApprovalRec } from './progress'
+import { confirmUidsOf } from './confirm'
 import { logApproval, markPaid, fixLedger, ledIdBySrc, whTotalOf } from './actions'
 import { compute } from './compute'
 import { won, today } from '../format'
-import type { MbEvent, LedgerRow, Bank, Member, Person } from '../../types/db'
-
-/** 정산표에 이름이 올라 있고 ERP 계정이 연결된 사람들.
- *  명부에만 있고 계정이 없는 사람은 누를 방법이 없으니 안 센다. */
-function confirmUidsOf(
-  ev: MbEvent,
-  people: Record<string, Person & { uid?: string }>,
-  members: Record<string, Member>,
-): string[] {
-  const seen = new Set<string>()
-  const out: string[] = []
-  for (const m of ev.members ?? []) {
-    const pr = m.pid ? people[m.pid] : undefined
-    const u = pr?.uid && members[pr.uid] ? pr.uid : ''
-    if (u && !seen.has(u)) {
-      seen.add(u)
-      out.push(u)
-    }
-  }
-  return out
-}
+import type { MbEvent, LedgerRow, Bank } from '../../types/db'
 
 export function ApprovalPanel({ ev }: { ev: MbEvent }) {
   const { session, me } = useAuth()
