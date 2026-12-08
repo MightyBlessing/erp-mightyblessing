@@ -14,6 +14,7 @@ export const docTabs = [
 export type DocTab = (typeof docTabs)[number]
 
 export const acctTabs = [
+  'pay',
   'spend',
   'book',
   'evpl',
@@ -61,8 +62,16 @@ export const paths = {
   settle: (id: string) => `/settle/${id}`,
 
   acct: (
-    tab: AcctTab = 'spend',
-    q?: { month?: string; bank?: string; biz?: string; q?: string; ev?: string },
+    tab: AcctTab = 'pay',
+    q?: {
+      month?: string
+      bank?: string
+      biz?: string
+      q?: string
+      ev?: string
+      pay?: string
+      by?: string
+    },
   ) => `/acct/${tab}${qs(q)}`,
 
   report: (tab: ReportTab = 'pl', q?: { month?: string; year?: string }) =>

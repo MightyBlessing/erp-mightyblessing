@@ -187,6 +187,29 @@ export const demoData: Partial<Record<Collection, Record<string, object>>> = {
     },
   },
 
+  /* 종을 눌렀을 때 빈 칸만 보이면 알림이 되는지 알 수가 없다.
+     둘 중 하나는 안 읽은 것으로 둔다. */
+  notifs: {
+    n1: {
+      to: ['demo-ceo'],
+      text: '결재 차례입니다 — 「11월 사무용품 지출결의」',
+      doc: 'd1',
+      by: 'demo-acc1',
+      at: '2026-12-08T05:00:00.000Z',
+    },
+    n2: {
+      to: '*',
+      text: '이팀원 님이 「12월 공연 무대 대여」를 기안했습니다',
+      doc: 'd4',
+      by: 'demo-t1',
+      at: '2026-11-28T01:00:00.000Z',
+    },
+  },
+
+  profiles: {
+    'demo-ceo': { notifReadAt: '2026-12-01T00:00:00.000Z' },
+  },
+
   docs: {
     d1: {
       type: 'expense',
@@ -262,6 +285,53 @@ export const demoData: Partial<Record<Collection, Record<string, object>>> = {
       drafter: 'demo-ceo',
       steps: [],
       updatedAt: '2026-12-08T09:00:00.000Z',
+    },
+    /* 지급 화면을 보려면 「승인은 끝났는데 아직 안 나간 돈」과
+       「나간 돈」이 둘 다 있어야 한다. */
+    d4: {
+      type: 'expense',
+      title: '12월 공연 무대 대여',
+      no: '마블 지출 2024/2026-003호',
+      date: '2026-11-28',
+      dueDate: '2026-12-05',
+      account: '장비·대여',
+      method: 'bank',
+      payee: '○○무대',
+      eventId: 'ev_ever',
+      items: [{ name: '무대 설치', qty: 1, price: 1_200_000, note: '' }],
+      pay: { schedOn: '2026-12-05' },
+      drafter: 'demo-t1',
+      steps: [
+        { uid: 'demo-t1', role: '기안', state: 'approved', at: '2026-11-28T01:00:00.000Z' },
+        { uid: 'demo-acc1', role: 'coop', state: 'approved', at: '2026-11-28T05:00:00.000Z' },
+        { uid: 'demo-ceo', role: '승인', state: 'approved', at: '2026-11-29T01:00:00.000Z' },
+      ],
+      updatedAt: '2026-11-29T01:00:00.000Z',
+    },
+    d5: {
+      type: 'expense',
+      title: '11월 인쇄물 제작',
+      no: '마블 지출 2024/2026-001호',
+      date: '2026-11-10',
+      account: '인쇄·홍보',
+      method: 'bank',
+      payee: '○○인쇄',
+      items: [{ name: '포스터 200장', qty: 1, price: 340_000, note: '' }],
+      pay: {
+        state: 'paid',
+        on: '2026-11-15',
+        at: '2026-11-15T06:00:00.000Z',
+        by: 'demo-acc1',
+        memo: '국민은행 이체',
+        amount: 340_000,
+      },
+      drafter: 'demo-t1',
+      steps: [
+        { uid: 'demo-t1', role: '기안', state: 'approved', at: '2026-11-10T01:00:00.000Z' },
+        { uid: 'demo-acc1', role: 'coop', state: 'approved', at: '2026-11-11T01:00:00.000Z' },
+        { uid: 'demo-ceo', role: '승인', state: 'approved', at: '2026-11-12T01:00:00.000Z' },
+      ],
+      updatedAt: '2026-11-15T06:00:00.000Z',
     },
   },
 }

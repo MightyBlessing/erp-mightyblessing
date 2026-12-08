@@ -3,6 +3,7 @@ import { useAuth } from '../services/auth'
 import { useRoles } from '../hooks/useOrg'
 import { useCollection } from '../hooks/useCollection'
 import { acctTabs, paths, type AcctTab } from '../routes/paths'
+import { PayTab } from '../features/acct/PayTab'
 import { SpendTab } from '../features/acct/SpendTab'
 import { BookTab } from '../features/acct/BookTab'
 import { EvPlTab } from '../features/acct/EvPlTab'
@@ -14,6 +15,7 @@ import type { Adv } from '../features/acct/adv'
 import type { Bank } from '../types/db'
 
 const LABEL: Record<AcctTab, string> = {
+  pay: '지급',
   spend: '지출 현황',
   book: '장부',
   evpl: '행사별',
@@ -56,6 +58,7 @@ export function AcctPage() {
         ))}
       </div>
 
+      {t === 'pay' ? <PayTab /> : null}
       {t === 'spend' ? <SpendTab /> : null}
       {t === 'book' ? <BookTab canEdit={canEdit} /> : null}
       {t === 'evpl' ? <EvPlTab /> : null}
