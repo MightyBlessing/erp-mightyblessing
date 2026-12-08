@@ -1261,11 +1261,17 @@
     var okConf=need.filter(function(u){return cu.indexOf(u)>=0;});
     var missConf=need.filter(function(u){return cu.indexOf(u)<0;});
     var noAcct=((ev&&ev.members)||[]).length-need.length;
-    var confirmDone=missConf.length===0;
+    /* 과반이면 넘어간다 (2026-12-08). 전원을 기다리게 했더니 한 사람이
+       답을 안 해도 정산 전체가 멈췄다. 다만 ノ열어주는 것ハ 과 ノ없던 일로
+       하는 것ハ 은 다르다 — 확인 안 한 사람은 과반을 넘겼든 아니든
+       이름이 결재 기록에 남는다 (settleAct). */
+    var confirmNeed=need.length?Math.floor(need.length/2)+1:0;
+    var confirmDone=okConf.length>=confirmNeed;
     var accDone=acc.length>0&&okAcc.length===acc.length, ceoDone=okCeo.length>0;
     var derived=ev.status==='paid'?'paid':(ev.status==='submitted'&&accDone&&ceoDone)?'approved':(ev.status||'draft');
     return {list:list,acc:acc,ceo:ceo,okAcc:okAcc,confirms:confirms,
-            need:need,okConf:okConf,missConf:missConf,noAcct:noAcct<0?0:noAcct,confirmDone:confirmDone,
+            need:need,okConf:okConf,missConf:missConf,noAcct:noAcct<0?0:noAcct,
+            confirmNeed:confirmNeed,confirmDone:confirmDone,
             accDone:accDone,ceoDone:ceoDone,status:derived};
   }
 
@@ -5070,9 +5076,12 @@
       stp(p.status!=='draft','1','상신',p.status==='draft'?'작성이 끝나면 상신하세요.':'결재 진행 중'),
       stp(p.accDone,'2','회계 승인',p.acc.length?(p.okAcc.length+' / '+p.acc.length+'명 승인'):'회계 역할이 지정되지 않았습니다'),
       stp(p.confirmDone,'3','팀원 확인',
-        p.need.length?(p.okConf.length+' / '+p.need.length+'명 확인'+(p.noAcct?(' · 계정 없는 '+p.noAcct+'명은 제외'):''))
+        p.need.length?(p.okConf.length+' / '+p.need.length+'명 확인 · '+
+            (p.confirmDone?(p.missConf.length?('과반 넘음 · '+p.missConf.length+'명 미확인'):'전원 확인')
+                          :('과반 '+p.confirmNeed+'명 필요'))+
+            (p.noAcct?(' · 계정 없는 '+p.noAcct+'명은 제외'):''))
                      :'계정이 연결된 팀원이 없어 건너뜁니다'),
-      stp(p.ceoDone,'4','대표 최종결재',p.ceoDone?'승인됨':(!p.accDone?'회계 승인을 기다립니다':(!p.confirmDone?'팀원 확인을 기다립니다':'대표 결재 대기'))),
+      stp(p.ceoDone,'4','대표 최종결재',p.ceoDone?'승인됨':(!p.accDone?'회계 승인을 기다립니다':(!p.confirmDone?('팀원 확인 과반을 기다립니다 · '+p.confirmNeed+'명 중 '+p.okConf.length+'명'):'대표 결재 대기'))),
       stp(p.status==='paid','5','지급 완료',p.status==='paid'?('이체일 '+(evPaidOn(ev)||'—')):'지급 대기')
     ].join('');
     var btns=[];
@@ -5085,13 +5094,19 @@
       }
       if(p.status==='submitted'){
         if(iAcc&&!did('accounting'))btns.push('<button class="btn primary" data-act="accounting">회계 승인</button>');
-        /* 대표 최종결재는 회계와 팀원 확인이 끝나야 열린다. 순서가
-           뜻이 있으려면 앞 단계를 소리 없이 건너뛸 수 없어야 한다.
+        /* 대표 최종결재는 회계가 끝나고 팀원 확인이 과반을 넘어야 열린다.
+           순서가 뜻이 있으려면 앞 단계를 소리 없이 건너뛸 수 없어야 한다.
            그렇다고 아주 막아두면 한 사람이 휴가만 가도 정산이 멈춘다.
-           건너뛰는 단추는 남기되, 누가 확인 없이 넣었는지 기록에 적혀 남는다. */
+           과반을 못 넘겨도 건너뛰는 단추는 남기되, 어느 쪽으로 넣었든
+           누가 확인 안 했는지는 기록에 적혀 남는다.
+
+           과반을 넘겼어도 빠진 사람이 있으면 단추에 적는다. 몇 명이
+           자기 금액을 못 봤는지 알고 눌러야 한다. */
         if(iCeo&&!did('ceo')){
           if(!p.accDone) btns.push('<button class="btn" disabled title="회계 승인이 끝나야 열립니다">대표 최종결재</button>');
-          else if(p.confirmDone) btns.push('<button class="btn primary" data-act="ceo">대표 최종결재</button>');
+          else if(p.confirmDone) btns.push('<button class="btn primary" data-act="ceo"'+
+            (p.missConf.length?(' title="'+esc(p.missConf.map(nameOf).join(', '))+' 님은 아직 자기 금액을 확인하지 않았습니다"'):'')+'>'+
+            '대표 최종결재'+(p.missConf.length?(' · '+p.missConf.length+'명 미확인'):'')+'</button>');
           else btns.push('<button class="btn" data-act="ceoskip" title="'+
             esc(p.missConf.map(nameOf).join(', '))+' 님이 아직 자기 금액을 확인하지 않았습니다">'+
             '확인 없이 최종결재 · '+p.missConf.length+'명 미확인</button>');
@@ -5171,11 +5186,17 @@
     return editLogCard(ev)+
       '<section class="card"><h2>결재</h2>'+
       (roleless?'<div class="note n-warn" style="margin:0 0 12px">회계·대표 역할이 아직 지정되지 않아 승인이 완료될 수 없습니다. 좌측 <b>역할</b>에서 지정하세요.</div>':'')+
-      (p.status==='submitted'&&p.accDone&&!p.confirmDone
-        ? '<div class="note n-warn" style="margin:0 0 12px"><b>'+esc(p.missConf.map(nameOf).join(', '))+
+      /* 과반을 넘기면 결재는 열리지만 못 본 사람이 사라지는 건 아니다.
+         열린 뒤에도 이름은 계속 띄운다 — 다만 막는 말이 아니므로 n-info 로 낮춘다. */
+      (p.status==='submitted'&&p.accDone&&p.missConf.length
+        ? '<div class="note n-'+(p.confirmDone?'info':'warn')+'" style="margin:0 0 12px"><b>'+
+          esc(p.missConf.map(nameOf).join(', '))+
           '</b> 님이 아직 자기 사례비를 확인하지 않았습니다. '+
-          '<b>알림 다시 보내기</b>로 불러주세요. 급하면 확인 없이 넣으셔도 되고, '+
-          '그때는 누가 빠졌는지 아래 기록에 남습니다.</div>'
+          (p.confirmDone
+            ? '과반이 넘어 최종결재는 열려 있습니다. 그대로 넣으시면 이분들이 빠진 채로 아래 기록에 남습니다.'
+            : '<b>알림 다시 보내기</b>로 불러주세요. 급하면 확인 없이 넣으셔도 되고, '+
+              '그때는 누가 빠졌는지 아래 기록에 남습니다.')+
+          '</div>'
         : '')+
       '<div class="steps">'+steps+'</div>'+
       (btns.length?'<div class="actions" style="margin-top:14px">'+btns.join('')+'</div>':'')+
@@ -7255,12 +7276,14 @@
   function settleAct(ev,kind){
     if(kind==='ledfix') return ledFix(ev);
     if(!S.db||!S.me.id)return;
-    /* 확인 없이 넣는 경우도 결재는 같은 ノceoハ다. 다른 건 기록에 남는 한 줄뿐이다. */
+    /* 확인 없이 넣는 경우도 결재는 같은 ノceoハ다. 다른 건 기록에 남는 한 줄뿐이다.
+       과반만 넘어도 단추가 열리므로, 그 한 줄은 ceoskip 뿐 아니라 보통 ceo 에도
+       붙여야 한다. 안 그러면 과반으로 넘긴 건에서 빠진 사람이 기록에 남지 않는다. */
     var skipNote='';
-    if(kind==='ceoskip'){
+    if(kind==='ceoskip'||kind==='ceo'){
       var ps=progress(ev);
       if(!ps.accDone) return errbar('회계 승인이 끝나야 최종결재할 수 있습니다');
-      if(ps.missConf.length) skipNote='팀원 확인 '+ps.missConf.length+'명 건너뜀 — '+ps.missConf.map(nameOf).join(', ');
+      if(ps.missConf.length) skipNote='팀원 확인 '+ps.missConf.length+'명 미확인 — '+ps.missConf.map(nameOf).join(', ');
       kind='ceo';
     }
     if(kind==='remind'){
@@ -7355,7 +7378,8 @@
           if(pz.missConf.length)
             settleSay('ask',ev,pz.missConf,'회계 승인이 끝났습니다 · 내 사례비를 확인해 주세요','내 금액 확인하기');
           settleSay('ask',ev,ceoUids(),'회계 승인이 끝났습니다 · '+
-            (pz.missConf.length?('팀원 확인 '+pz.missConf.length+'명이 남았습니다'):'최종결재 차례입니다'),'결재하러 가기');
+            (pz.confirmDone?'최종결재 차례입니다'
+                           :('팀원 확인 과반까지 '+(pz.confirmNeed-pz.okConf.length)+'명 남았습니다')),'결재하러 가기');
         }
       }
       else if(kind==='ceo'){
