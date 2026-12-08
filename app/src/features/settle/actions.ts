@@ -1,0 +1,172 @@
+import { put, patch, newId } from '../../services/docs'
+import { compute, memberDays, num } from './compute'
+import { INC_RATE, LOC_RATE } from './compute'
+import { won } from '../format'
+import type { MbEvent, LedgerRow } from '../../types/db'
+import type { ApprovalKind } from './progress'
+
+function nowISO() {
+  return new Date().toISOString()
+}
+
+/** 결재 기록 한 줄. id 를 `행사__종류__사람` 으로 두면
+ *  같은 사람이 두 번 눌러도 줄이 늘지 않는다. */
+export function approvalId(evId: string, kind: ApprovalKind, uid: string) {
+  return `${evId}__${kind}__${uid}`
+}
+
+export async function logApproval(
+  evId: string,
+  kind: ApprovalKind,
+  uid: string,
+  note = '',
+) {
+  await put('approvals', approvalId(evId, kind, uid), {
+    eventId: evId,
+    uid,
+    kind,
+    note,
+    at: nowISO(),
+  })
+}
+
+/** 사람 한 명에게 붙는 원천세. 소득세와 지방소득세를 따로 내림한다. */
+export function taxOf(amount: number) {
+  return {
+    inc: Math.floor(amount * INC_RATE),
+    loc: Math.floor(amount * LOC_RATE),
+  }
+}
+
+/** 이 정산에 붙는 원천세 총액. 총액에 한 번 걸지 않고 사람마다 건다 —
+ *  지급명세서가 사람마다 내림해서 계산하므로, 총액에 걸면 1원 단위에서
+ *  신고 서류와 어긋난다. */
+export function whTotalOf(ev: MbEvent): number {
+  const c = compute(ev)
+  let t = 0
+  ;(ev.members ?? []).forEach((m, i) => {
+    const a = memberDays(m) * c.rate + num(c.alloc[i], 0)
+    if (a <= 0) return
+    const x = taxOf(a)
+    t += x.inc + x.loc
+  })
+  return t
+}
+
+/** 장부에서 이 행사로 들어간 줄을 찾는다. 없으면 null. */
+export function ledIdBySrc(
+  ledger: Map<string, LedgerRow>,
+  src: string,
+): string | null {
+  for (const [k, v] of ledger) if (v?.src === src) return k
+  return null
+}
+
+/** 장부에 한 줄 적는다. 이미 그 행사 줄이 있으면 덮어쓴다 —
+ *  같은 지급이 두 줄로 들어가면 잔액이 두 배로 틀어진다. */
+export async function postLedger(
+  ledger: Map<string, LedgerRow>,
+  src: string,
+  body: Omit<LedgerRow, 'id' | 'src'>,
+) {
+  const old = ledIdBySrc(ledger, src)
+  const id = old ?? newId('l')
+  await put('ledger', id, { ...body, src })
+}
+
+/* ── 단추들 ── */
+
+export async function submitSettle(ev: MbEvent) {
+  const c = compute(ev)
+  if (c.over) {
+    throw new Error(
+      `예산을 ${won(c.prepTotal - c.pool)} 넘었습니다. 사례비를 줄이거나 예산을 고쳐주세요`,
+    )
+  }
+  await patch<MbEvent>('events', ev.id, {
+    status: 'submitted',
+    updatedAt: nowISO(),
+  } as Partial<MbEvent>)
+}
+
+/** 지급 완료. 통장을 고르면 장부에도 같이 적는다.
+ *  안 고르면 장부에는 안 들어간다 — 그 경우 정산 화면에
+ *  「장부에 안 들어갔습니다」 알림이 남는다. */
+export async function markPaid(
+  ev: MbEvent,
+  opts: {
+    on: string
+    bank: string
+    /** 떼고 보냈는가. 마블 기준은 전액 지급이라 보통 false. */
+    withheld: boolean
+    uid: string
+    ledger: Map<string, LedgerRow>
+  },
+) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(opts.on)) {
+    throw new Error('이체일을 넣어주세요')
+  }
+  const c = compute(ev)
+  const gross = c.payTotal
+  const txTot = whTotalOf(ev)
+  const net = opts.withheld ? gross - txTot : gross
+
+  await patch<MbEvent>('events', ev.id, {
+    status: 'paid',
+    paidOn: opts.on,
+    payBank: opts.bank,
+    updatedAt: nowISO(),
+  } as Partial<MbEvent>)
+
+  /* 종류는 'paid' 다. 'ceo' 로 찍으면 지급을 누른 회계가
+     대표 결재를 한 것으로 세어진다 — 아무도 모르게 결재 한 줄이 빈다. */
+  await logApproval(ev.id, 'paid', opts.uid, '지급 완료')
+
+  if (!opts.bank) return
+
+  await postLedger(opts.ledger, `ev:${ev.id}`, {
+    on: opts.on,
+    dir: 'out',
+    amt: net,
+    bank: opts.bank,
+    ev: ev.id,
+    biz: '다. 예배운영',
+    item: '사례비',
+    party: `${(ev.members ?? []).length}명`,
+    memo: `${ev.name || '행사'} 사례비`,
+    way: '계좌이체',
+    note: opts.withheld
+      ? `세전 ${won(gross)} · 원천세 ${won(txTot)} 공제`
+      : `전액 지급 · 원천세 ${won(txTot)}은 회사 부담`,
+  })
+}
+
+/** 통장을 안 고르고 지급해서 장부에 빠진 정산을 나중에 넣는다. */
+export async function fixLedger(
+  ev: MbEvent,
+  opts: { bank: string; ledger: Map<string, LedgerRow> },
+) {
+  if (ev.status !== 'paid') throw new Error('지급 완료된 정산만 넣을 수 있습니다')
+  if (ledIdBySrc(opts.ledger, `ev:${ev.id}`)) {
+    throw new Error('이미 장부에 들어가 있습니다')
+  }
+  if (!opts.bank) throw new Error('나간 통장을 골라주세요')
+
+  const c = compute(ev)
+  const on = String(ev.paidOn ?? '').slice(0, 10)
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(on)) throw new Error('지급일이 없습니다')
+
+  await postLedger(opts.ledger, `ev:${ev.id}`, {
+    on,
+    dir: 'out',
+    amt: c.payTotal,
+    bank: opts.bank,
+    ev: ev.id,
+    biz: '다. 예배운영',
+    item: '사례비',
+    party: `${(ev.members ?? []).length}명`,
+    memo: `${ev.name || '행사'} 사례비`,
+    way: '계좌이체',
+    note: `전액 지급 · 원천세 ${won(whTotalOf(ev))}은 회사 부담 · 지급 후에 넣음`,
+  })
+}

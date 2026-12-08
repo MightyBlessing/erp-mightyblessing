@@ -2,6 +2,7 @@ import { Link, useParams } from 'react-router-dom'
 import { useDoc } from '../hooks/useCollection'
 import { paths } from '../routes/paths'
 import { compute } from '../features/settle/compute'
+import { ApprovalPanel } from '../features/settle/ApprovalPanel'
 import { won } from '../features/format'
 import type { MbEvent } from '../types/db'
 
@@ -138,20 +139,7 @@ export function SettlePage() {
       </div>
 
       <aside className="stack evside">
-        <section className="card">
-          <h2>결재</h2>
-          <div className="note n-info" style={{ fontSize: 12.5 }}>
-            결재·지급 단추는 아직 안 넘어왔습니다. 그동안은 기존 ERP에서
-            눌러주세요. 자료는 같은 곳을 봅니다.
-          </div>
-          <a
-            className="btn"
-            style={{ marginTop: 10 }}
-            href={`https://erp-mightyblessing.vercel.app/#settle/${ev.id}`}
-          >
-            기존 ERP에서 열기
-          </a>
-        </section>
+        <ApprovalPanel ev={ev} />
       </aside>
     </div>
   )

@@ -504,3 +504,8 @@
     :root:not([data-theme="light"]) .logincard .logo img{filter:brightness(0) invert(1); opacity:.95}
   }
   :root[data-theme="dark"] .logincard .logo img{filter:brightness(0) invert(1); opacity:.95}
+
+  /* 결재 기록. 누가 언제 눌렀는지 한 줄씩. */
+  .log{list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:5px}
+  .log li{font-size:12.5px; color:var(--muted); line-height:1.5}
+  .acts{display:flex; gap:8px; flex-wrap:wrap}

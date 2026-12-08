@@ -1,0 +1,152 @@
+/* ─── 정산 결재가 어디까지 왔나 ───
+   erp.html 의 progress()/payeeCount()/evTurn() 을 옮긴 것이다.
+   누가 승인해야 돈이 나가는지를 정하는 자리라, 계산과 마찬가지로
+   화면에서 떼어내고 테스트를 붙였다. */
+
+import { compute, memberDays, num, type CalcEvent, type CalcMember } from './compute'
+
+/* ─── 작은 건은 회계를 한 명만 세운다 (2026-12-08) ───
+   회계 전원(2명) + 대표(1명) 이면 결재자가 3명이다. 돈 받는 사람이
+   그보다 적은 정산까지 같은 줄을 세우면 배보다 배꼽이 크다.
+   지급 대상이 이 수 이하면 회계는 아무나 1명만 보면 된다.
+
+   대표 최종결재와 팀원 확인은 줄이지 않는다. 돈이 나가는 건 같고,
+   받는 사람이 자기 금액을 보는 건 결재자 품이 안 드는 검증이다.
+   기준을 바꾸려면 이 숫자만 고친다. */
+export const SMALL_PAYEES = 3
+
+export type ApprovalKind = 'accounting' | 'ceo' | 'confirm' | 'paid'
+export type Role = 'accounting' | 'ceo' | 'member'
+
+export interface ApprovalRec {
+  eventId: string
+  kind: ApprovalKind
+  uid: string
+  at?: string
+}
+
+export interface ProgressInput {
+  /** uid → 역할 */
+  roles: Record<string, Role>
+  /** 이 행사에 달린 결재 기록들 */
+  approvals: ApprovalRec[]
+  /** 정산표에 이름이 올라 있고 ERP 계정이 연결된 사람들의 uid */
+  confirmUids: string[]
+}
+
+export interface ProgressOut {
+  acc: string[]
+  ceo: string[]
+  okAcc: string[]
+  need: string[]
+  okConf: string[]
+  missConf: string[]
+  /** 명부에만 있고 계정이 없어서 누를 방법이 없는 사람 수 */
+  noAcct: number
+  confirmNeed: number
+  confirmDone: boolean
+  payees: number
+  small: boolean
+  accNeed: number
+  accDone: boolean
+  ceoDone: boolean
+  status: string
+}
+
+/** 명단에 올라 있어도 0원이면 지급 대상이 아니다. */
+export function payeeCount(ev: CalcEvent): number {
+  const c = compute(ev)
+  let n = 0
+  ;(ev.members ?? []).forEach((m: CalcMember, i: number) => {
+    if (memberDays(m) * c.rate + num(c.alloc[i]) > 0) n++
+  })
+  return n
+}
+
+export function progress(
+  ev: CalcEvent & { id?: string; status?: string; members?: CalcMember[] },
+  { roles, approvals, confirmUids }: ProgressInput,
+): ProgressOut {
+  const list = [...approvals].sort((a, b) =>
+    (a.at ?? '') < (b.at ?? '') ? -1 : 1,
+  )
+  const acc = Object.keys(roles).filter((u) => roles[u] === 'accounting')
+  const ceo = Object.keys(roles).filter((u) => roles[u] === 'ceo')
+
+  const okAcc = acc.filter((u) =>
+    list.some((a) => a.kind === 'accounting' && a.uid === u),
+  )
+  const okCeo = list.filter((a) => a.kind === 'ceo')
+  const confirms = list.filter((a) => a.kind === 'confirm')
+
+  const need = confirmUids
+  const cu = confirms.map((a) => a.uid)
+  const okConf = need.filter((u) => cu.includes(u))
+  const missConf = need.filter((u) => !cu.includes(u))
+  const noAcct = (ev.members ?? []).length - need.length
+
+  /* 과반이면 넘어간다 (2026-12-08). 전원을 기다리게 했더니 한 사람이
+     답을 안 해도 정산 전체가 멈췄다. 다만 「열어주는 것」과 「없던 일로
+     하는 것」은 다르다 — 확인 안 한 사람은 과반을 넘겼든 아니든
+     이름이 결재 기록에 남는다. */
+  const confirmNeed = need.length ? Math.floor(need.length / 2) + 1 : 0
+  const confirmDone = okConf.length >= confirmNeed
+
+  const payees = payeeCount(ev)
+  const small = payees > 0 && payees <= SMALL_PAYEES
+  const accNeed = acc.length ? (small ? 1 : acc.length) : 0
+  const accDone = acc.length > 0 && okAcc.length >= accNeed
+  const ceoDone = okCeo.length > 0
+
+  const derived =
+    ev.status === 'paid'
+      ? 'paid'
+      : ev.status === 'submitted' && accDone && ceoDone
+        ? 'approved'
+        : (ev.status ?? 'draft')
+
+  return {
+    acc,
+    ceo,
+    okAcc,
+    need,
+    okConf,
+    missConf,
+    noAcct: noAcct < 0 ? 0 : noAcct,
+    confirmNeed,
+    confirmDone,
+    payees,
+    small,
+    accNeed,
+    accDone,
+    ceoDone,
+    status: derived,
+  }
+}
+
+/** 지금 이 정산이 누구 손에 있는가. 알림과 독촉이 이 답을 보고 간다. */
+export function evTurn(
+  ev: CalcEvent & { id?: string; status?: string },
+  input: ProgressInput,
+): string[] | null {
+  const p = progress(ev, input)
+
+  /* ─── 승인된 뒤에도 차례는 남아 있다 ───
+     예전에는 대표 결재가 끝나는 순간 정산이 「차례 없음」이 됐다.
+     그런데 돈은 아직 안 나갔다. 알림도 독촉도 멈추고, 회계가
+     ERP 를 직접 켜보기 전까지 아무도 모르는 채로 며칠이 갔다.
+     지급 대기는 회계 차례다. */
+  if (p.status === 'approved') return p.acc
+
+  if (p.status !== 'submitted') return null
+
+  if (!p.accDone) {
+    const w = p.acc.filter((u) => !p.okAcc.includes(u))
+    if (w.length) return w
+  }
+  /* 회계가 끝나면 다음은 대표가 아니라 아직 자기 금액을 보지 않은
+     팀원이다. 「알림 다시 보내기」가 그 사람들에게 가야 맞다. */
+  if (!p.confirmDone) return p.missConf.slice()
+  if (!p.ceoDone && p.ceo.length) return p.ceo.slice(0, 1)
+  return null
+}
