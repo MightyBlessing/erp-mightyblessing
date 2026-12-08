@@ -89,6 +89,16 @@ export async function submitSettle(ev: MbEvent) {
   } as Partial<MbEvent>)
 }
 
+/** 돌려보낸다. 작성중으로 되돌리되 결재 기록은 지우지 않는다 —
+ *  누가 언제 돌려보냈는지가 남아야 한다. */
+export async function rejectSettle(ev: MbEvent, uid: string, note = '') {
+  await logApproval(ev.id, 'reject', uid, note)
+  await patch<MbEvent>('events', ev.id, {
+    status: 'draft',
+    updatedAt: nowISO(),
+  } as Partial<MbEvent>)
+}
+
 /** 지급 완료. 통장을 고르면 장부에도 같이 적는다.
  *  안 고르면 장부에는 안 들어간다 — 그 경우 정산 화면에
  *  「장부에 안 들어갔습니다」 알림이 남는다. */

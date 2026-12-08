@@ -15,7 +15,7 @@ import { compute, memberDays, num, type CalcEvent, type CalcMember } from './com
    기준을 바꾸려면 이 숫자만 고친다. */
 export const SMALL_PAYEES = 3
 
-export type ApprovalKind = 'accounting' | 'ceo' | 'confirm' | 'paid'
+export type ApprovalKind = 'accounting' | 'ceo' | 'confirm' | 'paid' | 'reject'
 export type Role = 'accounting' | 'ceo' | 'member'
 
 export interface ApprovalRec {

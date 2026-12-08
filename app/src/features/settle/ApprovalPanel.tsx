@@ -2,9 +2,21 @@ import { useState } from 'react'
 import { useAuth } from '../../services/auth'
 import { useCollection } from '../../hooks/useCollection'
 import { useRoles, useMembers, usePeople, nameOfWith } from '../../hooks/useOrg'
-import { progress, type ApprovalRec } from './progress'
+import { progress, evTurn, type ApprovalRec } from './progress'
 import { confirmUidsOf } from './confirm'
-import { logApproval, markPaid, fixLedger, ledIdBySrc, whTotalOf } from './actions'
+import {
+  logApproval,
+  markPaid,
+  fixLedger,
+  ledIdBySrc,
+  whTotalOf,
+  submitSettle,
+  rejectSettle,
+} from './actions'
+import { paidSay, settleSay } from '../slack/settle'
+import { here, slackSay } from '../slack/send'
+import { useDoc } from '../../hooks/useCollection'
+import type { SlackConf } from '../slack/conf'
 import { compute } from './compute'
 import { won, today } from '../format'
 import type { MbEvent, LedgerRow, Bank } from '../../types/db'
@@ -18,12 +30,14 @@ export function ApprovalPanel({ ev }: { ev: MbEvent }) {
   const { rows: apprRows } = useCollection<ApprovalRec & { id: string }>('approvals')
   const { byId: ledger } = useCollection<LedgerRow>('ledger')
   const { rows: banks } = useCollection<Bank>('banks')
+  const slack = useDoc<SlackConf>('config', 'slack') ?? {}
 
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
   const [payOn, setPayOn] = useState(today())
   const [payBank, setPayBank] = useState('')
   const [fixBank, setFixBank] = useState('')
+  const [nudged, setNudged] = useState('')
 
   const mine = apprRows.filter((a) => a.eventId === ev.id)
   const confirmUids = confirmUidsOf(ev, people, members)
@@ -31,8 +45,17 @@ export function ApprovalPanel({ ev }: { ev: MbEvent }) {
   const c = compute(ev)
 
   const myRole = roles[uid]
-  const isAcc = myRole === 'accounting' || me?.role === 'admin'
-  const isCeo = myRole === 'ceo' || me?.role === 'admin'
+  /* ── 도장을 찍는 것과 돈을 보내는 것은 다르다 ──
+     progress() 는 「회계 역할을 가진 사람」만 세기 때문에, 관리자가
+     회계 승인을 눌러도 아무것도 안 움직인다. 눌러지는데 안 움직이는
+     단추는 누른 사람을 「했다」고 믿게 만든다 — 결재가 멈춘 줄도
+     모르고 며칠이 간다. 옛 erp.html 도 도장은 역할로만 열었다.
+
+     지급과 장부 손질은 관리자도 할 수 있다. 그건 세는 자리가 아니라
+     실제로 돈을 보내는 자리다 (옛 앱도 canEdit 을 같이 봤다). */
+  const isAcc = myRole === 'accounting'
+  const isCeo = myRole === 'ceo'
+  const canPay = isAcc || me?.role === 'admin'
   const iConfirm = confirmUids.includes(uid)
   const didAcc = mine.some((a) => a.kind === 'accounting' && a.uid === uid)
   const didConf = mine.some((a) => a.kind === 'confirm' && a.uid === uid)
@@ -50,6 +73,34 @@ export function ApprovalPanel({ ev }: { ev: MbEvent }) {
       setBusy(false)
     }
   }
+
+  /* ━━━ 정산도 결재다 ━━━
+     문서에는 알림이 붙어 있었는데 정산에는 없었다. 상신을 해 놓고도
+     아무한테도 안 가서, 올린 사람은 올렸다고 생각하고 받을 사람은
+     모르는 채로 며칠이 흘렀다.
+
+     여러 명이면 각자에게 한 통씩 간다. 결재는 당사자 일이라 채널에
+     다 뿌리면 남의 일이 흘러가다 자기 차례도 같이 흘려보낸다. */
+  function tell(kind: 'ask' | 'ok' | 'no', uids: string[], sub: string, cta: string) {
+    const to = uids.filter(Boolean)
+    /* 보낼 사람을 못 찾았다고 입을 다물면 안 된다. 그때는 채널로 간다
+       — 조용히 사라지는 것보다 낫다. */
+    const mails = to.length ? to.map((u) => members[u]?.email ?? '') : ['']
+    for (const mail of mails) {
+      void slackSay(slack, kind, settleSay(ev, sub, cta, mail, slack, here()))
+    }
+  }
+
+  const meName = me?.name || ''
+  const drafter = nameOfWith(members, ev.createdBy ?? '') || '—'
+  /* 방금 누른 내 기록은 아직 안 돌아왔다. 나를 손으로 보태서 센다. */
+  const withMe = (kind: 'accounting' | 'ceo' | 'confirm'): ApprovalRec[] => [
+    ...mine,
+    { eventId: ev.id, uid, kind, at: '' } as ApprovalRec,
+  ]
+
+  /** 지금 이 정산이 누구 손에 있는가. 독촉이 이 답을 보고 간다. */
+  const turn = evTurn(ev, { roles, approvals: mine, confirmUids }) ?? []
 
   const inLedger = Boolean(ledIdBySrc(ledger, `ev:${ev.id}`))
   const sortedBanks = [...banks].sort((a, b) =>
@@ -101,11 +152,118 @@ export function ApprovalPanel({ ev }: { ev: MbEvent }) {
       </div>
 
       <div className="acts" style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 12 }}>
+        {/* 새 앱에는 이 단추가 없어서, 작성중인 정산을 올릴 방법이
+            아예 없었다. 예산을 넘은 채로는 못 올린다. */}
+        {ev.status !== 'submitted' && ev.status !== 'paid' ? (
+          <button
+            className="btn primary"
+            disabled={busy}
+            onClick={() =>
+              void run(async () => {
+                await submitSettle(ev)
+                tell(
+                  'ask',
+                  p.acc,
+                  (drafter !== '—' ? drafter : meName) + ' 님이 정산을 올렸습니다',
+                  '결재하러 가기',
+                )
+              })
+            }
+          >
+            결재 올리기
+          </button>
+        ) : null}
+
+        {/* 돌려보내도 결재 기록은 지우지 않는다 — 누가 언제
+            돌려보냈는지가 남아야 한다. */}
+        {(isAcc || isCeo || me?.role === 'admin') && ev.status === 'submitted' ? (
+          <button
+            className="btn"
+            disabled={busy}
+            onClick={() =>
+              void run(async () => {
+                await rejectSettle(ev, uid)
+                tell(
+                  'no',
+                  [ev.createdBy ?? ''],
+                  meName + ' 님이 돌려보냈습니다',
+                  '다시 고치러 가기',
+                )
+              })
+            }
+          >
+            돌려보내기
+          </button>
+        ) : null}
+
+        {/* 지급이 끝나지 않은 동안은 차례가 남아 있다. 대표 결재가
+            끝나도 돈은 아직 안 나갔다 — 그때는 회계 차례다. */}
+        {ev.status !== 'paid' && turn.length ? (
+          <button
+            className="btn sm"
+            disabled={busy}
+            onClick={() =>
+              void run(async () => {
+                tell(
+                  'ask',
+                  turn,
+                  p.status === 'approved'
+                    ? '결재는 끝났고 지급만 남았습니다 · 올린 사람 ' + drafter
+                    : '결재가 기다리고 있습니다 · 올린 사람 ' + drafter,
+                  p.status === 'approved' ? '지급 처리하러 가기' : '결재하러 가기',
+                )
+                setNudged(turn.map(name).join(', ') + ' 님에게 보냈습니다')
+                setTimeout(() => setNudged(''), 3000)
+              })
+            }
+          >
+            알림 다시 보내기
+          </button>
+        ) : null}
+
         {isAcc && !didAcc && ev.status === 'submitted' ? (
           <button
             className="btn primary"
             disabled={busy}
-            onClick={() => void run(() => logApproval(ev.id, 'accounting', uid))}
+            onClick={() =>
+              void run(async () => {
+                await logApproval(ev.id, 'accounting', uid)
+                const pz = progress(ev, {
+                  roles,
+                  approvals: withMe('accounting'),
+                  confirmUids,
+                })
+                const left = pz.acc.filter((u) => !pz.okAcc.includes(u))
+                if (!pz.accDone) {
+                  tell(
+                    'ask',
+                    left,
+                    `${meName} 님이 회계 승인했습니다 · ${left.length}명 남았습니다`,
+                    '결재하러 가기',
+                  )
+                } else {
+                  /* 회계가 끝나면 돈을 받을 사람들에게 먼저 간다.
+                     자기 금액을 보고 확인해야 대표 단추가 열린다. */
+                  if (pz.missConf.length) {
+                    tell(
+                      'ask',
+                      pz.missConf,
+                      '회계 승인이 끝났습니다 · 내 사례비를 확인해 주세요',
+                      '내 금액 확인하기',
+                    )
+                  }
+                  tell(
+                    'ask',
+                    pz.ceo,
+                    '회계 승인이 끝났습니다 · ' +
+                      (pz.confirmDone
+                        ? '최종결재 차례입니다'
+                        : `팀원 확인 과반까지 ${pz.confirmNeed - pz.okConf.length}명 남았습니다`),
+                    '결재하러 가기',
+                  )
+                }
+              })
+            }
           >
             회계 승인
           </button>
@@ -126,8 +284,8 @@ export function ApprovalPanel({ ev }: { ev: MbEvent }) {
             className="btn primary"
             disabled={busy}
             onClick={() =>
-              void run(() =>
-                logApproval(
+              void run(async () => {
+                await logApproval(
                   ev.id,
                   'ceo',
                   uid,
@@ -136,8 +294,26 @@ export function ApprovalPanel({ ev }: { ev: MbEvent }) {
                   p.missConf.length
                     ? `팀원 확인 ${p.missConf.length}명 미확인 — ${p.missConf.map(name).join(', ')}`
                     : '',
-                ),
-              )
+                )
+                /* 「지급만 남았습니다」를 기안자에게만 보내던 때가 있었다.
+                   기안자가 대표일 때가 많아 자기가 자기한테 보내는 꼴이었고,
+                   정작 돈을 보내는 회계는 한 통도 못 받았다. */
+                tell(
+                  'ask',
+                  p.acc,
+                  meName + ' 님이 최종결재했습니다 · 지급 차례입니다',
+                  '지급 처리하러 가기',
+                )
+                const drafter = ev.createdBy
+                if (drafter && drafter !== uid && !p.acc.includes(drafter)) {
+                  tell(
+                    'ok',
+                    [drafter],
+                    meName + ' 님이 최종결재했습니다 · 회계가 지급합니다',
+                    '정산표 보기',
+                  )
+                }
+              })
             }
           >
             최종결재
@@ -146,7 +322,7 @@ export function ApprovalPanel({ ev }: { ev: MbEvent }) {
       </div>
 
       {/* ── 지급 처리 ── */}
-      {isAcc && p.status === 'approved' ? (
+      {canPay && p.status === 'approved' ? (
         <div style={{ marginTop: 14, borderTop: '1px solid var(--line)', paddingTop: 12 }}>
           <div style={{ fontWeight: 600, marginBottom: 8 }}>지급 처리</div>
           <div className="field">
@@ -189,15 +365,32 @@ export function ApprovalPanel({ ev }: { ev: MbEvent }) {
             style={{ marginTop: 10 }}
             disabled={busy}
             onClick={() =>
-              void run(() =>
-                markPaid(ev, {
+              void run(async () => {
+                await markPaid(ev, {
                   on: payOn,
                   bank: payBank,
                   withheld: false,
                   uid,
                   ledger,
-                }),
-              )
+                })
+                /* 돈이 나갔다는 건 받는 사람들이 알아야 한다. 이건
+                   한 사람 일이 아니라 채널로 간다 — 돈 채널을 따로
+                   둔 기관이면 그쪽으로 간다. */
+                const out = paidSay(
+                  ev,
+                  payOn,
+                  {
+                    gross: c.payTotal,
+                    tax: whTotalOf(ev),
+                    net: c.payTotal,
+                    withheld: false,
+                    bankName: banks.find((b) => b.id === payBank)?.name ?? '',
+                  },
+                  slack,
+                  here(),
+                )
+                void slackSay(slack, out.kind, out.say)
+              })
             }
           >
             지급 완료로 기록
@@ -215,7 +408,7 @@ export function ApprovalPanel({ ev }: { ev: MbEvent }) {
             <br />
             지급할 때 나간 통장을 안 골라서 장부에 줄이 생기지 않았습니다. 돈은
             나갔으니 지금이라도 넣어주세요.
-            {isAcc ? (
+            {canPay ? (
               <div
                 style={{
                   display: 'flex',
@@ -269,6 +462,11 @@ export function ApprovalPanel({ ev }: { ev: MbEvent }) {
           {err}
         </div>
       ) : null}
+      {nudged ? (
+        <div className="note n-info" style={{ marginTop: 10, fontSize: 12.5 }}>
+          {nudged}
+        </div>
+      ) : null}
 
       {/* ── 기록 ── */}
       {mine.length ? (
@@ -282,7 +480,13 @@ export function ApprovalPanel({ ev }: { ev: MbEvent }) {
               .map((a) => (
                 <li key={a.id}>
                   {String(a.at ?? '').slice(0, 10)} · {name(a.uid)} ·{' '}
-                  {{ accounting: '회계 승인', confirm: '팀원 확인', ceo: '최종결재', paid: '지급' }[
+                  {{
+                    accounting: '회계 승인',
+                    confirm: '팀원 확인',
+                    ceo: '최종결재',
+                    paid: '지급',
+                    reject: '돌려보냄',
+                  }[
                     a.kind
                   ] ?? a.kind}
                   {(a as { note?: string }).note
