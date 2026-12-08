@@ -8,7 +8,12 @@ vi.mock('./demo', () => ({
   isDemo: true,
   DEMO_UID: 'u1',
   demoMembers: [],
-  demoData: { docs: { d1: { title: '처음' } } },
+  demoData: {
+    docs: { d1: { title: '처음' } },
+    /* 읽어오면 들어올 값들. 저장이 먼저 끝나면 이게 덮으면 안 된다. */
+    people: { p1: { name: '읽기가 들고 온 사람' } },
+    events: { ev1: { name: '읽기가 들고 온 행사' } },
+  },
 }))
 
 let docs: typeof import('./docs')
@@ -73,6 +78,30 @@ describe('고치면 화면이 다시 그려진다', () => {
        리액트가 끝없이 다시 그린다. */
     const stop = docs.subscribe('docs', () => {})
     expect(docs.getSnapshot('docs')).toBe(docs.getSnapshot('docs'))
+    stop()
+  })
+})
+
+describe('처음 읽어오는 중에 저장하면', () => {
+  it('뒤늦게 도착한 읽기가 방금 저장한 줄을 덮지 않는다', async () => {
+    /* 구독(=읽어오기 시작)보다 저장이 먼저 끝날 수 있다. 읽기는 왕복이
+       한 번 있고 저장은 메모리부터 고치기 때문이다. 그때 나중에 도착한
+       읽기가 통째로 덮으면, DB 에는 들어갔는데 화면에서만 사라진다.
+       realtime 도 못 살린다 — 아직 안 읽어온 collection 의 알림은
+       반쪽이라 버리게 돼 있다. 새로고침해야 보인다. */
+    await docs.put('people', 'p1', { name: '읽기보다 먼저 들어간 사람' })
+
+    const stop = docs.subscribe('people', () => {})
+
+    const s = docs.getSnapshot<{ name?: string }>('people')
+    expect(s.byId.get('p1')?.name).toBe('읽기보다 먼저 들어간 사람')
+    stop()
+  })
+
+  it('읽어오는 중에 지운 줄은 되살아나지 않는다', async () => {
+    await docs.remove('events', 'ev1')
+    const stop = docs.subscribe('events', () => {})
+    expect(docs.getSnapshot('events').byId.has('ev1')).toBe(false)
     stop()
   })
 })

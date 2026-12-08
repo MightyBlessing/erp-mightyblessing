@@ -28,6 +28,38 @@ function fire(col: Collection) {
   })
 }
 
+/* ── 처음 읽어오는 동안 들어온 고침은 따로 들고 있는다 ──
+   읽어오기는 왕복이 한 번 있다. 그 사이에 누가 저장을 하면,
+   먼저 떠난 읽기가 나중에 도착해서 방금 저장한 줄을 통째로 덮는다.
+   DB 에는 들어갔는데 화면에서만 사라진다 — 새로고침해야 보인다.
+   realtime 도 못 살린다. 아직 안 읽어온 collection 의 알림은
+   반쪽이라 버리게 돼 있기 때문이다.
+
+   그래서 읽어오는 중에 고친 줄은 여기 적어 뒀다가, 읽기가 도착한
+   뒤 그 위에 다시 얹는다. null 은 「그 사이에 지웠다」는 뜻이다. */
+const midLoad = new Map<Collection, Map<string, Row | null>>()
+
+function noteMidLoad(col: Collection, id: string, row: Row | null) {
+  if (loaded.has(col)) return
+  let m = midLoad.get(col)
+  if (!m) {
+    m = new Map()
+    midLoad.set(col, m)
+  }
+  m.set(id, row)
+}
+
+/** 읽어온 결과 위에, 읽는 동안 고친 줄을 다시 얹는다. */
+function applyMidLoad(col: Collection, m: Map<string, Row>) {
+  const held = midLoad.get(col)
+  if (!held) return
+  for (const [id, row] of held) {
+    if (row) m.set(id, row)
+    else m.delete(id)
+  }
+  midLoad.delete(col)
+}
+
 function loadCol(col: Collection) {
   if (loading.has(col) || loaded.has(col)) return
   if (isDemo) {
@@ -35,6 +67,7 @@ function loadCol(col: Collection) {
     for (const [id, data] of Object.entries(demoData[col] ?? {})) {
       m.set(id, { ...(data as object), id } as Row)
     }
+    applyMidLoad(col, m)
     cache.set(col, m)
     loaded.add(col)
     fire(col)
@@ -58,6 +91,7 @@ function loadCol(col: Collection) {
       for (const row of data ?? []) {
         m.set(row.id as string, { ...(row.data as object), id: row.id } as Row)
       }
+      applyMidLoad(col, m)
       cache.set(col, m)
       loaded.add(col)
       fire(col)
@@ -105,6 +139,7 @@ function withRow(col: Collection, id: string, row: Row | null): Map<string, Row>
   if (row) m.set(id, row)
   else m.delete(id)
   cache.set(col, m)
+  noteMidLoad(col, id, row)
   return m
 }
 

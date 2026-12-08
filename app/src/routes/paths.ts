@@ -29,6 +29,13 @@ export type ReportTab = (typeof reportTabs)[number]
 export const confTabs = ['org', 'slack', 'forms', 'seal'] as const
 export type ConfTab = (typeof confTabs)[number]
 
+/* 옛 ERP 는 같은 주소의 /old/ 에 같이 올라가 있다 (DEPLOY.md).
+   새 앱이 /  를 덮어썼으니 예전처럼 맨 주소로 보내면 자기 자신으로
+   돌아온다. 한 군데서만 만들어 두고 전부 여기를 쓴다. */
+export function oldErp(hash = ''): string {
+  return '/old/' + (hash ? '#' + hash : '')
+}
+
 function qs(params?: Record<string, string | number | undefined | null>): string {
   if (!params) return ''
   const sp = new URLSearchParams()

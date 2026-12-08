@@ -1,9 +1,11 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Navigate, NavLink, useParams } from 'react-router-dom'
 import { useAuth } from '../services/auth'
 import { useDoc } from '../hooks/useCollection'
+import { useBrand } from '../hooks/useOrg'
 import { put } from '../services/docs'
-import { confTabs, paths, type ConfTab } from '../routes/paths'
+import { readImage, trimImage, trimWide } from '../features/img'
+import { confTabs, oldErp, paths, type ConfTab } from '../routes/paths'
 
 const LABEL: Record<ConfTab, string> = {
   org: '기관 정보',
@@ -123,7 +125,7 @@ function SlackTab() {
       <a
         className="btn"
         style={{ marginTop: 10 }}
-        href="https://erp-mightyblessing.vercel.app/#conf"
+        href={oldErp("conf")}
       >
         기존 ERP에서 열기
       </a>
@@ -142,7 +144,7 @@ function FormsTab() {
       <a
         className="btn"
         style={{ marginTop: 10 }}
-        href="https://erp-mightyblessing.vercel.app/#conf"
+        href={oldErp("conf")}
       >
         기존 ERP에서 열기
       </a>
@@ -176,20 +178,152 @@ function SealTab() {
         </div>
       </section>
 
-      <section className="card">
-        <h2>직인</h2>
-        <div className="note n-info" style={{ fontSize: 12.5 }}>
-          직인은 저장소에 넣지 않습니다. 직인을 올리고 공문에 찍는 화면은
-          아직 안 넘어왔습니다 — 그동안은 기존 ERP에서 해주세요.
-        </div>
-        <a
-          className="btn"
-          style={{ marginTop: 10 }}
-          href="https://erp-mightyblessing.vercel.app/#conf"
-        >
-          기존 ERP에서 열기
-        </a>
-      </section>
+      <ImageCard
+        id="logo"
+        title="로고"
+        hint="왼쪽 메뉴와 공문 머리에 들어갑니다. 흰 배경은 자동으로 빼냅니다."
+        empty="등록된 로고가 없습니다"
+        convert={(img) => trimWide(img, 560, 160)}
+        notFound="로고를 찾지 못했습니다. 배경이 밝은 그림인지 확인해 주세요."
+        wide
+      />
+
+      <ImageCard
+        id="seal"
+        title="직인"
+        hint="최종 승인된 공문을 PDF로 내보낼 때 발신명의 옆에 찍힙니다. 배경이 투명한 PNG를 권장합니다. 가로세로 220px로 줄여서 보관합니다."
+        empty="등록된 직인이 없습니다"
+        convert={(img) => trimImage(img, 220)}
+        notFound="직인을 찾지 못했습니다. 배경이 밝은 그림인지 확인해 주세요."
+      />
     </div>
+  )
+}
+
+/* 로고와 직인은 올리는 자리도 줄이는 방법도 거의 같다. 다른 건
+   어떻게 줄이느냐 하나뿐이라 그것만 밖에서 받는다.
+
+   그림 자체(dataUrl)를 config 문서에 담는다. 저장소가 공개라서
+   직인 파일을 거기 둘 수 없고, 공문에 찍히려면 어느 기계에서 열어도
+   따라와야 한다. */
+function ImageCard({
+  id,
+  title,
+  hint,
+  empty,
+  convert,
+  notFound,
+  wide,
+}: {
+  id: 'logo' | 'seal'
+  title: string
+  hint: string
+  empty: string
+  convert: (img: HTMLImageElement) => string | null
+  notFound: string
+  wide?: boolean
+}) {
+  const { isAdmin } = useAuth()
+  const brand = useBrand()
+  const cur = id === 'logo' ? brand.logo : brand.seal
+  const [err, setErr] = useState('')
+  const [msg, setMsg] = useState('')
+  const [busy, setBusy] = useState(false)
+  const file = useRef<HTMLInputElement>(null)
+
+  function say(m: string) {
+    setMsg(m)
+    setErr('')
+    setTimeout(() => setMsg(''), 2500)
+  }
+
+  async function save(dataUrl: string) {
+    setBusy(true)
+    try {
+      await put('config', id, { dataUrl, updatedAt: new Date().toISOString() })
+      say(dataUrl ? title + '을 등록했습니다' : title + '을 지웠습니다')
+    } catch (e) {
+      /* 거의 늘 권한이다. 「저장 실패」만 띄우면 무엇을 고쳐야 할지 모른다. */
+      setErr(
+        title + ' 저장 실패 — 관리자 권한이 있는지 확인해 주세요 (' +
+          (e instanceof Error ? e.message : '') + ')',
+      )
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function pick(f: File | undefined) {
+    if (!f) return
+    setErr('')
+    try {
+      const img = await readImage(f, 8)
+      const out = convert(img)
+      if (!out) {
+        setErr(notFound)
+        return
+      }
+      await save(out)
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : '그림을 변환하지 못했습니다')
+    } finally {
+      /* 같은 파일을 다시 고를 수 있어야 한다 — 지웠다가 되돌릴 때 쓴다. */
+      if (file.current) file.current.value = ''
+    }
+  }
+
+  return (
+    <section className="card">
+      <h2>{title}</h2>
+      <p className="hint" style={{ margin: '0 0 12px' }}>
+        {hint}
+      </p>
+      <div className="sealbox">
+        {cur ? (
+          <img className={wide ? 'wide' : undefined} src={cur} alt={'등록된 ' + title} />
+        ) : (
+          <div className="empty" style={{ padding: '18px 20px', margin: 0 }}>
+            {empty}
+          </div>
+        )}
+        {isAdmin ? (
+          <>
+            <div>
+              <input
+                ref={file}
+                type="file"
+                accept="image/png,image/jpeg"
+                disabled={busy}
+                onChange={(e) => void pick(e.target.files?.[0])}
+              />
+            </div>
+            {cur ? (
+              <button
+                className="btn danger sm"
+                disabled={busy}
+                onClick={() => void save('')}
+              >
+                {title} 지우기
+              </button>
+            ) : null}
+          </>
+        ) : null}
+      </div>
+      {err ? (
+        <div className="note n-bad" style={{ fontSize: 12.5, marginTop: 10 }}>
+          {err}
+        </div>
+      ) : null}
+      {msg ? (
+        <div className="note n-info" style={{ fontSize: 12.5, marginTop: 10 }}>
+          {msg}
+        </div>
+      ) : null}
+      {!isAdmin ? (
+        <div className="note n-info" style={{ fontSize: 12.5, marginTop: 10 }}>
+          관리자만 고칠 수 있습니다.
+        </div>
+      ) : null}
+    </section>
   )
 }
