@@ -44,6 +44,7 @@ import { missingFields } from '../features/docs/validate'
 import { savePdf, printDoc } from '../features/docs/pdf'
 import type { PreviewCtx } from '../features/docs/preview'
 import { DocPaper } from '../components/DocPaper'
+import { Evidence } from '../components/Evidence'
 import { expTotal } from '../features/docs/preview'
 import { won, today } from '../features/format'
 import type { Bank, LedgerRow, MbEvent } from '../types/db'
@@ -340,6 +341,16 @@ export function DocPage({ edit = false }: { edit?: boolean }) {
             </>
           )}
         </section>
+
+        {/* 영수증·이체확인증은 문서 바로 아래에 붙어 있어야 한다.
+            결산과 감사 때 이 한 장으로 끝나야 하기 때문이다. */}
+        <Evidence
+          doc={d}
+          uid={uid}
+          isAdmin={me?.role === 'admin'}
+          isAccounting={roles[uid] === 'accounting'}
+          nameOf={(u) => nameOfWith(members, u)}
+        />
 
         {/* 종이 그대로의 미리보기. 여기 보이는 것이 곧 PDF 와 인쇄물이다 —
             같은 코드로 그리고 같은 규칙으로 장을 나눈다. */}

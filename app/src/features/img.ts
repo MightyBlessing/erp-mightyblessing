@@ -111,3 +111,28 @@ export function readImage(file: File, limitMB: number): Promise<HTMLImageElement
     fr.readAsDataURL(file)
   })
 }
+
+/** 긴 변이 max 가 되게 줄인다. 투명 PNG 가 검게 나오지 않게
+ *  흰 바탕을 먼저 깔고 그린다. */
+export function scaleTo(img: HTMLImageElement, max: number): HTMLCanvasElement {
+  const r = Math.min(1, max / Math.max(img.width, img.height))
+  const cv = document.createElement('canvas')
+  cv.width = Math.max(1, Math.round(img.width * r))
+  cv.height = Math.max(1, Math.round(img.height * r))
+  const cx = cv.getContext('2d')!
+  cx.imageSmoothingQuality = 'high'
+  cx.fillStyle = '#fff'
+  cx.fillRect(0, 0, cv.width, cv.height)
+  cx.drawImage(img, 0, 0, cv.width, cv.height)
+  return cv
+}
+
+export function cvBlob(cv: HTMLCanvasElement, q: number): Promise<Blob> {
+  return new Promise((ok, no) => {
+    cv.toBlob(
+      (b) => (b ? ok(b) : no(new Error('그림을 변환하지 못했습니다'))),
+      'image/jpeg',
+      q,
+    )
+  })
+}
