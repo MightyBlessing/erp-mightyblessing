@@ -1252,6 +1252,23 @@
     });
     return out;
   }
+  /* ─── 작은 건은 회계를 한 명만 세운다 (2026-12-08) ───
+     회계 전원(2명) + 대표(1명) 이면 결재자가 3명이다. 돈 받는 사람이
+     그보다 적은 정산까지 같은 줄을 세우면 배보다 배꼽이 크다.
+     지급 대상이 SMALL_PAYEES 이하면 회계는 아무나 1명만 보면 된다.
+
+     대표 최종결재와 팀원 확인은 줄이지 않는다. 돈이 나가는 건 같고,
+     받는 사람이 자기 금액을 보는 건 결재자 품이 안 드는 검증이다.
+     기준을 바꾸려면 이 숫자만 고친다. */
+  var SMALL_PAYEES=3;
+  /* 명단에 올라 있어도 0원이면 지급 대상이 아니다. */
+  function payeeCount(ev){
+    var c=compute(ev),n=0;
+    ((ev&&ev.members)||[]).forEach(function(m,i){
+      if(memberDays(m)*c.rate+num(c.alloc[i])>0) n++;
+    });
+    return n;
+  }
   function progress(ev){
     var list=apprOf(ev.id),acc=accountingUids(),ceo=ceoUids();
     var okAcc=acc.filter(function(u){return list.some(function(a){return a.kind==='accounting'&&a.uid===u;});});
@@ -1267,11 +1284,14 @@
        이름이 결재 기록에 남는다 (settleAct). */
     var confirmNeed=need.length?Math.floor(need.length/2)+1:0;
     var confirmDone=okConf.length>=confirmNeed;
-    var accDone=acc.length>0&&okAcc.length===acc.length, ceoDone=okCeo.length>0;
+    var payees=payeeCount(ev), small=payees>0&&payees<=SMALL_PAYEES;
+    var accNeed=acc.length?(small?1:acc.length):0;
+    var accDone=acc.length>0&&okAcc.length>=accNeed, ceoDone=okCeo.length>0;
     var derived=ev.status==='paid'?'paid':(ev.status==='submitted'&&accDone&&ceoDone)?'approved':(ev.status||'draft');
     return {list:list,acc:acc,ceo:ceo,okAcc:okAcc,confirms:confirms,
             need:need,okConf:okConf,missConf:missConf,noAcct:noAcct<0?0:noAcct,
             confirmNeed:confirmNeed,confirmDone:confirmDone,
+            payees:payees,small:small,accNeed:accNeed,
             accDone:accDone,ceoDone:ceoDone,status:derived};
   }
 
@@ -1284,7 +1304,8 @@
     var i=currentStep(d);
     return i>=0?d.steps[i].uid:null;
   }
-  /* 정산은 회계가 '전원' 승인해야 넘어간다. 아직 안 한 사람들이 차례다. */
+  /* 정산은 회계가 전원 승인해야 넘어간다 — 지급 대상이 적은 건은 1명이다
+     (SMALL_PAYEES). 어느 쪽이든 아직 안 한 사람들이 차례다. */
   function evTurn(ev){
     var p=progress(ev);
     /* ─── 승인된 뒤에도 차례는 남아 있다 ───
@@ -5074,7 +5095,10 @@
     var roleless=p.acc.length===0||p.ceo.length===0;
     var steps=[
       stp(p.status!=='draft','1','상신',p.status==='draft'?'작성이 끝나면 상신하세요.':'결재 진행 중'),
-      stp(p.accDone,'2','회계 승인',p.acc.length?(p.okAcc.length+' / '+p.acc.length+'명 승인'):'회계 역할이 지정되지 않았습니다'),
+      stp(p.accDone,'2','회계 승인',p.acc.length
+            ?(p.okAcc.length+' / '+p.accNeed+'명 승인'+
+              (p.small?(' · 지급 '+p.payees+'명이라 1명만'):''))
+            :'회계 역할이 지정되지 않았습니다'),
       stp(p.confirmDone,'3','팀원 확인',
         p.need.length?(p.okConf.length+' / '+p.need.length+'명 확인 · '+
             (p.confirmDone?(p.missConf.length?('과반 넘음 · '+p.missConf.length+'명 미확인'):'전원 확인')
