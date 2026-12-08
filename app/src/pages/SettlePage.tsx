@@ -19,8 +19,8 @@ import { confirmUidsOf } from '../features/settle/confirm'
 import { ApprovalPanel } from '../features/settle/ApprovalPanel'
 import { addRcv, delRcv } from '../features/settle/rcv'
 import { canDeleteEvent, deleteEvent } from '../features/settle/event'
+import { tableTsv, toClipboard } from '../features/settle/copy'
 import { rcvList, rcvTotal, revPlanned, rcvDue } from '../features/acct/evpl'
-import { FoldCard } from '../components/FoldCard'
 import { won, today } from '../features/format'
 import type { Bank, EventMember, LedgerRow, MbEvent } from '../types/db'
 
@@ -34,6 +34,9 @@ const STATUS_LABEL: Record<string, string> = {
   paid: '지급완료',
   rejected: '반려',
 }
+
+/** 정산표 옆 버튼으로 여는 칸. 빈 문자열이면 아무것도 안 열린 것. */
+type Panel = '' | 'chain' | 'conf' | 'help'
 
 const UNITS: [number, string][] = [
   [10000, '10,000원'],
@@ -60,6 +63,8 @@ export function SettlePage() {
   const [rcvDel, setRcvDel] = useState<string | null>(null)
   const [draft, setDraft] = useState({ on: today(), amt: '', bank: '', memo: '' })
   const [askDel, setAskDel] = useState(false)
+  const [panel, setPanel] = useState<Panel>('')
+  const [copied, setCopied] = useState('')
 
   /* 치는 동안은 손에 들고 있다가 700ms 뒤에 한 번만 보낸다.
      글자마다 보내면 왕복이 수십 번이고, 엇갈려 도착하면 옛 글자가
@@ -140,20 +145,44 @@ export function SettlePage() {
     ['준비 사례비 재원', won(c.pool)],
   ]
 
+  async function copyTable() {
+    const ok = await toClipboard(tableTsv(ms, c))
+    setCopied(ok ? '복사했습니다' : '복사하지 못했습니다 — 표를 직접 끌어서 복사해 주세요')
+    setTimeout(() => setCopied(''), 3000)
+  }
+
   return (
     <div>
-      {/* 시안처럼 행사 이름을 맨 위에 크게 둔다. 지금까지는 입력칸 안에만
-          있어서, 화면을 내리면 어느 행사를 보고 있는지가 사라졌다. */}
-      <div style={{ margin: '0 0 10px' }}>
-        <div style={{ fontSize: 12, color: 'var(--muted)' }}>행사 정산</div>
-        <div style={{ margin: '1px 0 0', fontSize: 21, fontWeight: 700 }}>
-          {cur.name || '(이름 없음)'}
+      {/* ── 수빈님 시안 4쪽의 머리 ──
+          행사 이름을 맨 위에 크게 둔다. 지금까지는 입력칸 안에만 있어서,
+          화면을 내리면 어느 행사를 보고 있는지가 사라졌다.
+          위로 가는 길은 「행사 정산 목록」 한 줄로 두고, 「닫기」를
+          오른쪽 끝에 둔다 — 시안대로다. */}
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'flex-end',
+          gap: 12,
+          margin: '0 0 10px',
+        }}
+      >
+        <div style={{ minWidth: 0 }}>
+          <Link
+            to={paths.settles()}
+            style={{ fontSize: 12, color: 'var(--muted)' }}
+          >
+            행사 정산 목록 ↗
+          </Link>
+          <div style={{ margin: '1px 0 0', fontSize: 21, fontWeight: 700 }}>
+            {cur.name || '(이름 없음)'}
+          </div>
         </div>
+        <span style={{ flex: 1 }} />
+        <Link className="btn sm" to={paths.settles()}>
+          닫기
+        </Link>
       </div>
       <div className="actions" style={{ marginBottom: 14 }}>
-        <Link className="btn sm" to={paths.settles()}>
-          ← 목록
-        </Link>
         <span className={`pill p-${p.status}`} style={{ alignSelf: 'center' }}>
           {STATUS_LABEL[p.status] ?? p.status}
         </span>
@@ -549,11 +578,54 @@ export function SettlePage() {
             ) : null}
           </section>
 
-          {/* ── 수빈님 시안: 한 번 정하고 다시 안 보는 값은 접어 둔다 ── */}
-          <FoldCard
-            title="계산 설정"
-            sum={`일급 ${won(c.rate)} · ${Math.round(c.ratio * 100)}%`}
-          >
+          {/* ── 정산표 ── */}
+          <section className="card">
+            {/* ── 수빈님 시안 4쪽: 정산표 옆에 「계산 과정 · 계산 설정 ·
+                작성 안내」 ──
+                「복잡한 내용은 필요할 때 따로 열어볼 수 있게」. 한 행사에
+                한 번 정하고 다시 안 보는 값과, 한 번 읽으면 되는 안내가
+                정산표보다 위에 앉아 있었다. 치우되 지금 기준값은 버튼
+                옆에 적는다 — 열지 않고도 확인은 돼야 한다.
+
+                편 상태를 주소에 두지 않는 이유: 이건 화면을 보는 사람의
+                손버릇이지 그 화면이 무엇인가가 아니다. 남에게 보낼
+                주소에 들어갈 것이 아니다. */}
+            <h2
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 8,
+                flexWrap: 'wrap',
+                marginBottom: 14,
+              }}
+            >
+              정산표
+              <span style={{ flex: 1 }} />
+              <span
+                style={{ fontWeight: 400, fontSize: 12.5, color: 'var(--muted)' }}
+              >
+                일급 {won(c.rate)} · {Math.round(c.ratio * 100)}%
+              </span>
+              {(
+                [
+                  ['chain', '계산 과정'],
+                  ['conf', '계산 설정'],
+                  ['help', '작성 안내'],
+                ] as [Panel, string][]
+              ).map(([k, label]) => (
+                <button
+                  key={k}
+                  className="btn sm"
+                  aria-pressed={panel === k ? 'true' : 'false'}
+                  onClick={() => setPanel((v) => (v === k ? '' : k))}
+                >
+                  {label}
+                </button>
+              ))}
+            </h2>
+
+            {panel === 'conf' ? (
+              <div className="foldpanel">
             <div className="row2">
               <div className="field">
                 <label htmlFor="evRate">당일 일급 (1인)</label>
@@ -610,12 +682,11 @@ export function SettlePage() {
               여기 값들은 <b>예산을 가늠하는 기준</b>입니다. 준비 사례비는
               정산표에서 사람마다 직접 적습니다.
             </p>
-          </FoldCard>
+              </div>
+            ) : null}
 
-          <FoldCard
-            title="계산 과정"
-            sum={`${chain[chain.length - 1][0]} ${chain[chain.length - 1][1]}`}
-          >
+            {panel === 'chain' ? (
+              <div className="foldpanel">
             <div className="chain">
               {chain.map(([lab, v], i) => (
                 <div key={lab} className={i === chain.length - 1 ? 'tot' : undefined}>
@@ -624,11 +695,31 @@ export function SettlePage() {
                 </div>
               ))}
             </div>
-          </FoldCard>
+              </div>
+            ) : null}
 
-          {/* ── 정산표 ── */}
-          <section className="card">
-            <h2>정산표</h2>
+            {panel === 'help' ? (
+              <div className="foldpanel">
+                <p className="hint" style={{ margin: 0 }}>
+                  한 일은 <b>직접 적습니다</b>. 그걸 보고{' '}
+                  <b>준비 사례비도 직접 적습니다</b> — 자동으로 계산하지 않습니다.
+                  <br />
+                  <b>당일 일급</b>도 사례비 예산에서 나갑니다. 참가일수를 고르면
+                  더해집니다.
+                  <br />
+                  합이 <b>재원을 넘으면</b> 모두 같은 비율로 줄여서 지급합니다 —
+                  적은 금액 밑에 실제 금액이 <b>→</b> 로 나옵니다.
+                  <br />
+                  사례비는 <b>3.3%를 떼지 않고 적은 그대로 드립니다</b>. 원천세는
+                  기관이 부담해서 다음 달에 신고합니다 — 그래서 예산을 103.3%로
+                  잡습니다.
+                  <br />
+                  <b>비고</b>는 공문에 그대로 나갑니다. 사람마다 금액이 다른
+                  이유를 적어 두면 나중에 설명할 일이 없습니다.
+                </p>
+              </div>
+            ) : null}
+
             <div className="scroll">
               <table>
                 <thead>
@@ -811,27 +902,29 @@ export function SettlePage() {
               ))}
             </datalist>
 
-            <p className="hint" style={{ margin: '10px 0 0' }}>
-              한 일은 <b>직접 적습니다</b>. 그걸 보고 <b>준비 사례비도 직접 적습니다</b>{' '}
-              — 자동으로 계산하지 않습니다.
-              <br />
-              <b>당일 일급</b>도 사례비 예산에서 나갑니다. 참가일수를 고르면
-              더해집니다.
-              <br />
-              합이 <b>재원을 넘으면</b> 모두 같은 비율로 줄여서 지급합니다 — 적은
-              금액 밑에 실제 금액이 <b>→</b> 로 나옵니다.
-            </p>
-
-            {ro ? null : (
-              <div className="actions" style={{ marginTop: 14 }}>
+            <div className="actions" style={{ marginTop: 14 }}>
+              {ro ? null : (
                 <button
                   className="btn"
                   onClick={() => edit({ members: [...ms, { n: '', days: 0 }] })}
                 >
                   + 팀원 추가
                 </button>
-              </div>
-            )}
+              )}
+              {/* 시안 4쪽의 「표 복사」. 공문과 메일에 이 표를 그대로
+                  옮겨 적다가 숫자가 어긋나는 일이 있었다. 탭으로 나눠
+                  두면 한글·엑셀에 붙일 때 칸이 그대로 선다. */}
+              <button className="btn" onClick={() => void copyTable()}>
+                표 복사
+              </button>
+              {copied ? (
+                <span
+                  style={{ alignSelf: 'center', fontSize: 12.5, color: 'var(--muted)' }}
+                >
+                  {copied}
+                </span>
+              ) : null}
+            </div>
 
             <div className="base">
               {(

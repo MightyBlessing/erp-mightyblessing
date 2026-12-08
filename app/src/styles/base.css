@@ -333,6 +333,12 @@
   .tot{border-top:1px solid var(--line); margin-top:6px; padding-top:7px; font-weight:700}
   .fin{border-top:1px solid var(--accent); margin-top:6px; padding-top:7px; font-weight:700; color:var(--accent)}
 
+  /* 정산표 옆 버튼으로 여는 칸. 표와 같은 카드 안이라, 테두리로
+     「이건 표가 아니라 딸린 설명」임을 보인다. */
+  .foldpanel{border:1px solid var(--line); border-radius:12px; padding:13px 15px; margin:0 0 14px}
+  .foldpanel .chain{margin:0}
+  .foldpanel .field:last-child{margin-bottom:0}
+
   .note{display:block; border-radius:12px; padding:11px 14px; font-size:13px; line-height:1.55; margin-top:12px}
   .n-warn{background:var(--warn-soft); color:var(--warn)}
   .n-bad{background:var(--bad-soft); color:var(--bad)}
