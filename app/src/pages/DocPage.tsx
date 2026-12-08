@@ -27,6 +27,8 @@ import {
   type Doc,
   type Step,
 } from '../features/docs/doc'
+import { DocEdit } from '../features/docs/DocEdit'
+import { missingFields } from '../features/docs/validate'
 import { savePdf, printDoc } from '../features/docs/pdf'
 import type { PreviewCtx } from '../features/docs/preview'
 import { DocPaper } from '../components/DocPaper'
@@ -98,6 +100,38 @@ export function DocPage({ edit = false }: { edit?: boolean }) {
     }
   }
 
+  /** 작성한 것을 저장한다. send 면 결재까지 올린다.
+   *  임시저장은 제자리에 남는다 — 긴 서식을 쓰다가 한 번 저장하려고
+   *  화면이 닫히면, 다시 「고치기」를 눌러 들어와야 한다. */
+  async function save(send: boolean) {
+    const body = { ...d!, ...cur } as Doc
+    const miss = send ? missingFields(body) : []
+    if (miss.length) {
+      throw new Error(miss.join(' · ') + ' 을(를) 채워주세요')
+    }
+    if (send && st === 'draft' && !(body.steps ?? []).length) {
+      throw new Error('결재선을 먼저 넣어주세요')
+    }
+    const { id: _x, ...rest } = body as Doc & { id?: string }
+    void _x
+    const next: Record<string, unknown> = {
+      ...rest,
+      updatedAt: new Date().toISOString(),
+    }
+    if (send && st === 'draft') next.status = 'submitted'
+    await put('docs', d!.id, next)
+    setDraft(null)
+    if (send && st === 'draft') {
+      tell({ ...body, status: 'submitted' }, 'submit')
+      nav(paths.doc(d!.id))
+      return
+    }
+    /* 결재가 돌기 시작한 뒤에 내용이 바뀌면, 이미 도장을 찍은 사람이
+       무엇에 찍었는지 달라진다. */
+    if (st !== 'draft') tell(body, 'edit')
+    if (send) nav(paths.doc(d!.id))
+  }
+
   /** 결재선의 내 자리에 도장을 찍는다. 앞사람 승인은 건드리지 않는다. */
   async function stamp(state: Step['state']) {
     const i = currentStep(d!)
@@ -151,17 +185,9 @@ export function DocPage({ edit = false }: { edit?: boolean }) {
           <div style={{ fontSize: 12.5, color: 'var(--muted)' }}>
             {DOC_KIND_LABEL[d.type] ?? d.type}
           </div>
-          {edit && canEdit ? (
-            <input
-              style={{ fontSize: 21, fontWeight: 700, margin: '2px 0 10px' }}
-              value={cur.title ?? ''}
-              onChange={(e) => setDraft({ ...cur, title: e.target.value })}
-            />
-          ) : (
-            <div style={{ fontSize: 21, fontWeight: 700, margin: '2px 0 10px' }}>
-              {d.title || '(제목 없음)'}
-            </div>
-          )}
+          <div style={{ fontSize: 21, fontWeight: 700, margin: '2px 0 10px' }}>
+            {cur.title || '(제목 없음)'}
+          </div>
           <div style={{ color: 'var(--muted)', fontSize: 13 }}>
             {d.no || '번호 없음'}
             {d.date ? ` · ${d.date}` : ''} · {DOC_STATUS_LABEL[st]}
@@ -170,72 +196,40 @@ export function DocPage({ edit = false }: { edit?: boolean }) {
         </section>
 
         <section className="card">
-          <h2>내용</h2>
+          <h2>{edit && canEdit ? '작성' : '내용'}</h2>
           {edit && canEdit ? (
             <>
-              <div className="field">
-                <label htmlFor="dcBody">본문</label>
-                <textarea
-                  id="dcBody"
-                  rows={10}
-                  value={String(cur.bodyText ?? '')}
-                  onChange={(e) => setDraft({ ...cur, bodyText: e.target.value })}
-                />
-              </div>
-              <div className="row2">
-                <div className="field">
-                  <label htmlFor="dcAmt">금액</label>
-                  <input
-                    id="dcAmt"
-                    type="number"
-                    value={(cur.amount as number) ?? ''}
-                    onChange={(e) =>
-                      setDraft({ ...cur, amount: Number(e.target.value) })
-                    }
-                  />
-                </div>
-                <div className="field">
-                  <label htmlFor="dcDate">날짜</label>
-                  <input
-                    id="dcDate"
-                    type="date"
-                    value={String(cur.date ?? '')}
-                    onChange={(e) => setDraft({ ...cur, date: e.target.value })}
-                  />
-                </div>
-              </div>
-              <div className="actions" style={{ marginTop: 10 }}>
+              <DocEdit
+                doc={cur as Doc}
+                events={events}
+                onChange={(p) => setDraft({ ...cur, ...p })}
+              />
+              {/* 긴 서식에서는 맨 아래까지 내려가야 저장할 수 있으면 안 된다.
+                  단추 줄은 화면 아래에 붙어 따라온다 — 수빈님 시안 3쪽. */}
+              <div className="edbar">
+                <Link className="btn" to={paths.doc(d.id)}>
+                  취소
+                </Link>
+                <span className="gap" />
+                <button className="btn" disabled={busy} onClick={() => void run(() => save(false))}>
+                  임시저장
+                </button>
                 <button
                   className="btn primary"
                   disabled={busy}
-                  onClick={() =>
-                    void run(async () => {
-                      const { id: _x, ...body } = { ...d, ...cur } as Doc & { id?: string }
-                      void _x
-                      await put('docs', d.id, {
-                        ...body,
-                        updatedAt: new Date().toISOString(),
-                      })
-                      /* 결재가 돌기 시작한 뒤에 내용이 바뀌면, 이미
-                         도장을 찍은 사람이 무엇에 찍었는지 달라진다. */
-                      if (st !== 'draft') tell({ ...d, ...cur }, 'edit')
-                      setDraft(null)
-                      nav(paths.doc(d.id))
-                    })
-                  }
+                  onClick={() => void run(() => save(true))}
                 >
-                  저장
+                  {st === 'draft' ? '보내기' : '저장하고 나가기'}
                 </button>
-                <Link className="btn" to={paths.doc(d.id)}>
-                  그만두기
-                </Link>
               </div>
             </>
           ) : (
             <>
               <div style={{ whiteSpace: 'pre-wrap', lineHeight: 1.7 }}>
                 {String(d.bodyText ?? '') || (
-                  <span style={{ color: 'var(--faint)' }}>내용이 비어 있습니다.</span>
+                  <span style={{ color: 'var(--faint)' }}>
+                    아래 미리보기가 이 문서의 내용입니다.
+                  </span>
                 )}
               </div>
               {typeof d.amount === 'number' && d.amount > 0 ? (

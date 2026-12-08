@@ -1,20 +1,21 @@
 import { useState } from 'react'
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../services/auth'
-import { useCollection } from '../hooks/useCollection'
-import { useMembers, nameOfWith } from '../hooks/useOrg'
+import { useCollection, useDoc } from '../hooks/useCollection'
+import { useMembers, useRoles, nameOfWith } from '../hooks/useOrg'
 import { put, newId } from '../services/docs'
 import { paths, docTabs, type DocTab } from '../routes/paths'
 import {
   docList,
   docStatus,
   docTurn,
-  nextDocNo,
   DOC_STATUS_LABEL,
   DOC_KIND_LABEL,
   type Doc,
 } from '../features/docs/doc'
 import { FORMS, FORM_GROUPS } from '../features/docs/forms'
+import { newDocBody, type OrgConf } from '../features/docs/new'
+import { docAmount } from '../features/docs/preview'
 import { won } from '../features/format'
 
 export function DocListPage() {
@@ -23,6 +24,8 @@ export function DocListPage() {
   const { session } = useAuth()
   const uid = session?.user.id ?? ''
   const members = useMembers()
+  const roles = useRoles()
+  const org = useDoc<OrgConf>('config', 'org')
   const { rows: all, loading } = useCollection<Doc>('docs')
 
   const [sp, setSp] = useSearchParams()
@@ -78,18 +81,22 @@ export function DocListPage() {
                   }
                   setBusy(true)
                   const id = newId('d')
-                  const no = nextDocNo(all, f.k === 'expense' ? 'expense' : 'official')
-                  void put('docs', id, {
-                    type: f.k,
-                    title: f.t,
-                    no,
-                    date: new Date().toISOString().slice(0, 10),
-                    status: 'draft',
-                    steps: [],
-                    drafter: uid,
-                    createdAt: new Date().toISOString(),
-                    updatedAt: new Date().toISOString(),
-                  })
+                  /* 빈 종이로 열지 않는다. 서식이 정한 인사말·항목·
+                     결재선을 넣어서 연다 — 무엇을 채워야 하는지
+                     화면이 먼저 말해줘야 한다. */
+                  void put(
+                    'docs',
+                    id,
+                    newDocBody(f.k, {
+                      all,
+                      uid,
+                      title: f.t,
+                      org: org ?? {},
+                      accountingUid: Object.keys(roles).find(
+                        (u) => roles[u] === 'accounting',
+                      ),
+                    }) as Record<string, unknown>,
+                  )
                     .then(() => nav(paths.docEdit(id)))
                     .finally(() => setBusy(false))
                 }}
@@ -168,9 +175,7 @@ export function DocListPage() {
                         <div style={{ fontSize: 12, color: 'var(--muted)' }}>
                           {d.no || '번호 없음'}
                           {d.date ? ` · ${d.date}` : ''}
-                          {typeof d.amount === 'number' && d.amount > 0
-                            ? ` · ${won(d.amount)}`
-                            : ''}
+                          {docAmount(d) > 0 ? ` · ${won(docAmount(d))}` : ''}
                         </div>
                       </td>
                       <td>{DOC_KIND_LABEL[d.type] ?? d.type}</td>

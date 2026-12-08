@@ -324,6 +324,19 @@
   .chk{width:16px; height:16px; accent-color:var(--accent)}
   .del{border:0; background:transparent; color:var(--muted); cursor:pointer; font-size:15px; padding:0 4px}
 
+  /* 작성 화면 안의 작은 소제목. 카드 안에서 묶음을 끊어주는 자리라
+     h2 보다 한 단 작고, 위로 넉넉히 띄운다. */
+  .edh{margin:20px 0 8px; font-size:13px; font-weight:700; color:var(--muted);
+    letter-spacing:.01em}
+  .edh:first-child{margin-top:0}
+  /* 작성 화면 아래에 붙어 따라다니는 단추 줄 — 취소 · 임시저장 · 보내기.
+     긴 서식에서 끝까지 내려가야 저장할 수 있으면 안 된다. */
+  .edbar{position:sticky; bottom:0; z-index:5; display:flex; gap:8px; flex-wrap:wrap;
+    align-items:center; margin:18px -18px -18px; padding:12px 18px;
+    background:var(--card); border-top:1px solid var(--line);
+    border-radius:0 0 var(--r-card) var(--r-card)}
+  .edbar .gap{flex:1}
+
   .chain,.base{border-radius:12px; padding:13px 15px; font-family:var(--font-num);
     font-variant-numeric:tabular-nums; font-size:13px}
   .chain{background:var(--paper); border:1px solid var(--line)}

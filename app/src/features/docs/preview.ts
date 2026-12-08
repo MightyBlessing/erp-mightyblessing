@@ -169,6 +169,15 @@ export function expTotal(d: Doc): number {
   )
 }
 
+/** 이 문서의 금액. 목록과 대시보드가 같은 수를 보여야 한다 —
+ *  지출결의서는 내역의 합이고, 신청서는 서식이 정한 칸(sum)이다. */
+export function docAmount(d: Doc): number {
+  if (d.type === 'expense') return expTotal(d)
+  const A = applySchema(d.type)
+  if (A?.sum) return num(d[A.sum], 0)
+  return num(d.amount, 0)
+}
+
 export function expensePreview(d: Doc, ctx: PreviewCtx): string {
   const st = docStatus(d)
   const rows = ((d.items as ExpenseItem[] | undefined) ?? [])
