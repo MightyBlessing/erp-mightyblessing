@@ -559,15 +559,36 @@
      탭을 한 번 더 눌러야 보이니, 결재할 게 몇 건인지 알려면 두 번을
      눌러야 했다. 시안대로 펼쳐 둔다 — 보고 있는 자리에서만 펼친다.
      (양수빈, 2026-12-04 시안)
-     grp 는 그 위에 얹는 묶음 이름이다. 누르는 자리가 아니다. */
+     grp 는 그 위에 얹는 묶음 이름이다. 누르는 자리가 아니다.
+
+     전자결재만 펼쳐 뒀더니 나머지는 여전히 들어가서 탭을 한 번 더
+     눌러야 했다. 탭이 있는 자리는 전부 같게 편다 (2026-12-08).
+     sk 는 그 자리의 상태값 이름, at 는 이미 붙어 있는 클릭 속성이다 —
+     본문 탭과 같은 길로 보내려고 새 길을 내지 않고 그대로 쓴다.
+     사용자·권한과 시스템 설정은 탭이 없어서 펼 것이 없다. */
   var NAV=[{k:'dash',t:'대시보드',grp:'내 업무'},
-           {k:'docs',t:'전자결재',sub:[
+           {k:'docs',t:'전자결재',sk:'docTab',at:'dtab',sub:[
              {k:'new',t:'문서 작성'},{k:'mine',t:'내 문서'},{k:'todo',t:'결재할 문서'},
              {k:'progress',t:'진행 중'},{k:'approved',t:'승인 완료'},
              {k:'rejected',t:'반려'},{k:'all',t:'전체'}]},
-           {k:'acct',t:'회계·재무'},
-           {k:'settle',t:'행사'},{k:'report',t:'보고서'},
+           {k:'acct',t:'회계·재무',sk:'acctMain',at:'amain',sub:[
+             {k:'spend',t:'지출 현황'},{k:'book',t:'장부'},{k:'evpl',t:'행사별'},
+             {k:'adv',t:'대신결제'},{k:'budget',t:'예산'},{k:'banks',t:'통장'}]},
+           {k:'settle',t:'행사',sk:'setTab',at:'stab',sub:[
+             {k:'events',t:'행사'},{k:'people',t:'인력'}]},
+           {k:'report',t:'보고서',sk:'repTab',at:'rtab',sub:[
+             {k:'pl',t:'손익'},{k:'wh',t:'원천세 · 지급명세서'}]},
            {k:'roles',t:'사용자·권한'},{k:'conf',t:'시스템 설정'}];
+  /* 옆에 붙는 숫자. 본문 탭이 이미 보여주던 것과 같은 값이어야 한다 —
+     두 자리가 다른 숫자를 말하면 둘 다 못 믿게 된다. 없으면 0 을 준다. */
+  function navSubCount(view,k){
+    if(view==='docs')   return k==='new'?0:docList(k).length;
+    if(view==='acct')   return k==='book'?Object.keys(S.ledger).length
+                             :k==='adv' ?advOpen().length
+                             :k==='banks'?Object.keys(S.banks).length:0;
+    if(view==='settle') return k==='people'?Object.keys(S.people).length:0;
+    return 0;
+  }
 
   /* ─── 문서 양식 ───
      「양식을 고르면 작성 화면이 열립니다」 — 시안 2쪽. 지금은 화면 위에
@@ -1890,9 +1911,9 @@
          길어져서 아래쪽 「시스템 설정」이 화면 밖으로 밀린다. */
       if(x.sub&&S.view===x.k){
         out+='<div class="navsub">'+x.sub.map(function(y){
-          var n2=y.k==='new'?0:docList(y.k).length;
-          return '<button type="button" data-dtab="'+y.k+'" '+
-            'aria-current="'+(S.docTab===y.k?'true':'false')+'">'+esc(y.t)+
+          var n2=navSubCount(x.k,y.k);
+          return '<button type="button" data-'+x.at+'="'+y.k+'" '+
+            'aria-current="'+(S[x.sk]===y.k?'true':'false')+'">'+esc(y.t)+
             (n2?'<span class="subn">'+n2+'</span>':'')+'</button>';
         }).join('')+'</div>';
       }
