@@ -5,7 +5,10 @@ import { useDoc } from '../hooks/useCollection'
 import { useBrand } from '../hooks/useOrg'
 import { put } from '../services/docs'
 import { readImage, trimImage, trimWide } from '../features/img'
-import { confTabs, oldErp, paths, type ConfTab } from '../routes/paths'
+import { LISTS, parseList, useLists, type ListKey } from '../features/conf/lists'
+import { SLACK_EV, appLink, type SlackConf } from '../features/slack/conf'
+import { fnUrl, here, loadChannels, slackSay, type SlackChannel } from '../features/slack/send'
+import { confTabs, paths, type ConfTab } from '../routes/paths'
 
 const LABEL: Record<ConfTab, string> = {
   org: '기관 정보',
@@ -112,43 +115,333 @@ function OrgTab() {
   )
 }
 
+/* config/slack 한 장에 다 들어 있다. 옛 erp.html 과 같은 계약이라
+   어느 쪽에서 고쳐도 같이 보인다. */
 function SlackTab() {
+  const { isAdmin, me } = useAuth()
+  const saved = useDoc<SlackConf>('config', 'slack')
+  const [d, setD] = useState<SlackConf | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState('')
+  const [err, setErr] = useState('')
+  const [chs, setChs] = useState<SlackChannel[]>([])
+
+  const sl: SlackConf = d ?? saved ?? {}
+  const set = (part: Partial<SlackConf>) => setD({ ...sl, ...part })
+
+  useEffect(() => {
+    void loadChannels().then((r) => setChs(r.rows))
+  }, [])
+
+  function say(m: string) {
+    setMsg(m)
+    setErr('')
+    setTimeout(() => setMsg(''), 2500)
+  }
+
+  async function save() {
+    setBusy(true)
+    setErr('')
+    try {
+      await put('config', 'slack', {
+        ...sl,
+        updatedAt: new Date().toISOString(),
+        by: me?.uid ?? '',
+      })
+      setD(null)
+      say('저장했습니다')
+    } catch (e) {
+      setErr('저장 실패 — 관리자 권한이 있는지 확인해 주세요 (' +
+        (e instanceof Error ? e.message : '') + ')')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  /* 아직 저장 안 하고 눌러보는 사람이 많다. 화면에 적힌 주소로 바로 쏜다. */
+  async function test() {
+    const typed = (sl.hook ?? '').trim()
+    if (!typed && !saved?.hook && !fnUrl()) {
+      setErr('웹후크 주소를 먼저 넣어주세요')
+      return
+    }
+    if (typed && !typed.startsWith('https://hooks.slack.com/')) {
+      setErr('슬랙 웹후크 주소는 https://hooks.slack.com/ 으로 시작합니다')
+      return
+    }
+    setBusy(true)
+    setErr('')
+    await slackSay(
+      sl,
+      'test',
+      {
+        sub: '이 글이 보이면 연결된 것입니다.',
+        rows: [
+          ['보내는 사람', me?.name || '—'],
+          [
+            '알릴 항목',
+            SLACK_EV.filter(([k]) => sl.on?.[k] !== false)
+              .map(([, t]) => t)
+              .join(' · ') || '없음',
+          ],
+        ],
+        link: appLink(sl, here(), ''),
+        cta: 'ERP 열기',
+      },
+      /* 저장 안 된 주소는 함수가 모른다. 그 주소로 바로 쏜다. */
+      typed && typed !== saved?.hook ? typed : undefined,
+    )
+    setBusy(false)
+    say('보냈습니다. 슬랙 채널을 확인해 주세요')
+  }
+
   return (
     <section className="card">
       <h2>슬랙 알림</h2>
-      <div className="note n-info" style={{ fontSize: 12.5 }}>
-        슬랙 설정은 아직 안 넘어왔습니다. 그동안은 기존 ERP에서 해주세요.
-        <br />
-        알림 자체는 Supabase Edge Function 이 보내는 거라 어느 쪽 화면을
-        쓰든 그대로 갑니다.
+      <p className="hint" style={{ margin: '0 0 12px' }}>
+        소통과 진행은 슬랙에서 하고, <b>공식 기록만 여기 남깁니다.</b> ERP에서
+        일이 생기면 슬랙으로 알리고, 알림에는 그 문서로 바로 가는 링크가
+        붙습니다.
+      </p>
+
+      <div className="field">
+        <label htmlFor="slHook">들어오는 웹후크 주소</label>
+        <input
+          id="slHook"
+          type="url"
+          value={sl.hook ?? ''}
+          disabled={!isAdmin}
+          placeholder="https://hooks.slack.com/services/..."
+          onChange={(e) => set({ hook: e.target.value })}
+        />
       </div>
-      <a
-        className="btn"
-        style={{ marginTop: 10 }}
-        href={oldErp("conf")}
-      >
-        기존 ERP에서 열기
-      </a>
+      <p className="hint" style={{ margin: '-4px 0 14px' }}>
+        슬랙 → 앱 → Incoming Webhooks 에서 채널을 고르고 받은 주소입니다.{' '}
+        <b>이 주소를 아는 사람은 그 채널에 글을 쓸 수 있으니</b> 공개된 곳에
+        두지 마세요.
+      </p>
+
+      <div className="field">
+        <label htmlFor="slHook2">돈 알림만 따로 받을 주소 (선택)</label>
+        <input
+          id="slHook2"
+          type="url"
+          value={sl.hook2 ?? ''}
+          disabled={!isAdmin}
+          placeholder="비워두면 위 채널로 같이 갑니다"
+          onChange={(e) => set({ hook2: e.target.value })}
+        />
+      </div>
+      <p className="hint" style={{ margin: '-4px 0 14px' }}>
+        여기를 채우면 <b>지급 예정 · 지급 완료 · 정산 완료</b>는 이 채널로
+        갑니다. 결재는 위 채널로 갑니다. 돈 이야기를 따로 두고 싶을 때 쓰세요.
+      </p>
+
+      <div className="field">
+        <label htmlFor="slCmd">지출 올리는 채널</label>
+        <input
+          id="slCmd"
+          list="slackchs"
+          autoComplete="off"
+          value={sl.cmdCh ?? ''}
+          disabled={!isAdmin}
+          placeholder="#erp-지출"
+          onChange={(e) => set({ cmdCh: e.target.value })}
+        />
+        <datalist id="slackchs">
+          {chs.map((c) => (
+            <option key={c.id} value={'#' + c.name} />
+          ))}
+        </datalist>
+        <p className="hint" style={{ margin: '6px 0 0' }}>
+          <b>여기와 행사에 연결된 채널에서만</b> 슬랙으로 지출을 올릴 수
+          있습니다. 봇을 아무 채널에 초대해도 그 채널에서는 장부에 못 씁니다.
+          행사와 무관한 운영비는 이 채널에서 올리시면 됩니다.
+        </p>
+      </div>
+
+      <div className="field">
+        <label htmlFor="slBase">알림 링크에 쓸 ERP 주소</label>
+        <input
+          id="slBase"
+          type="url"
+          value={sl.base ?? ''}
+          disabled={!isAdmin}
+          placeholder={here()}
+          onChange={(e) => set({ base: e.target.value })}
+        />
+      </div>
+      <p className="hint" style={{ margin: '-4px 0 14px' }}>
+        비워두면 <b>지금 열어둔 주소</b>를 씁니다. 주소가 둘 이상이면 로그인이
+        주소마다 따로 잡혀서, 알림을 눌러 들어간 사람이 <b>처음 보는 사람</b>이
+        됩니다. 쓰는 주소 하나를 여기 적어두세요.
+      </p>
+
+      <div className="field">
+        <label>무엇을 알릴까요</label>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 14, marginTop: 4 }}>
+          {SLACK_EV.map(([k, label]) => (
+            <label
+              key={k}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6,
+                fontSize: 13.5,
+                /* 「결재 중 수정」이 두 줄로 쪼개지면 다른 항목처럼 보인다. */
+                whiteSpace: 'nowrap',
+              }}
+            >
+              <input
+                type="checkbox"
+                checked={sl.on?.[k] !== false}
+                disabled={!isAdmin}
+                onChange={(e) => set({ on: { ...sl.on, [k]: e.target.checked } })}
+              />
+              {label}
+            </label>
+          ))}
+        </div>
+      </div>
+
+      {isAdmin ? (
+        <div className="actions">
+          <button className="btn primary sm" disabled={busy} onClick={() => void save()}>
+            저장
+          </button>
+          <button className="btn sm" disabled={busy} onClick={() => void test()}>
+            {busy ? '보내는 중…' : '시험 삼아 한 번 보내기'}
+          </button>
+        </div>
+      ) : (
+        <div className="note n-info" style={{ fontSize: 12.5 }}>
+          보기만 됩니다. 고치는 건 관리자만 할 수 있습니다.
+        </div>
+      )}
+      {err ? (
+        <div className="note n-bad" style={{ fontSize: 12.5 }}>
+          {err}
+        </div>
+      ) : null}
+      {msg ? (
+        <div className="note n-info" style={{ fontSize: 12.5 }}>
+          {msg}
+        </div>
+      ) : null}
     </section>
   )
 }
 
+/* 계정과목 · 사업 구분 · 지급 수단. 셋 다 config/lists 한 장이다. */
 function FormsTab() {
+  const { isAdmin } = useAuth()
+  const lists = useLists()
+  const [edit, setEdit] = useState<ListKey | ''>('')
+  const [text, setText] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+
+  async function save(k: ListKey, arr: string[]) {
+    setBusy(true)
+    setErr('')
+    try {
+      /* 고친 목록만 바꾸고 나머지는 그대로 둔다. 통째로 덮으면
+         다른 목록이 기본값으로 돌아간다. */
+      await put('config', 'lists', {
+        ...lists.raw,
+        [k]: arr,
+        updatedAt: new Date().toISOString(),
+      })
+      setEdit('')
+    } catch (e) {
+      setErr('저장 실패 — 관리자 권한이 있는지 확인해 주세요 (' +
+        (e instanceof Error ? e.message : '') + ')')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   return (
-    <section className="card">
-      <h2>분류</h2>
-      <div className="note n-info" style={{ fontSize: 12.5 }}>
-        사업·결제수단 분류를 고치는 화면은 아직 안 넘어왔습니다. 지금은 기본
-        분류를 씁니다.
-      </div>
-      <a
-        className="btn"
-        style={{ marginTop: 10 }}
-        href={oldErp("conf")}
-      >
-        기존 ERP에서 열기
-      </a>
-    </section>
+    <div className="stack">
+      {!isAdmin ? (
+        <div className="note n-info" style={{ fontSize: 12.5, marginTop: 0 }}>
+          보기만 됩니다. 고치는 건 관리자만 할 수 있습니다.
+        </div>
+      ) : null}
+      {err ? (
+        <div className="note n-bad" style={{ fontSize: 12.5, marginTop: 0 }}>
+          {err}
+        </div>
+      ) : null}
+
+      {LISTS.map((L) => {
+        const cur = lists[L.k]
+        const on = edit === L.k
+        return (
+          <section className="card" key={L.k}>
+            <h2 style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              {L.t}
+              <span style={{ flex: 1 }} />
+              {isAdmin && !on ? (
+                <button
+                  className="btn sm"
+                  onClick={() => {
+                    setEdit(L.k)
+                    setText(cur.join('\n'))
+                  }}
+                >
+                  고치기
+                </button>
+              ) : null}
+            </h2>
+            <p className="hint" style={{ margin: '0 0 12px' }}>
+              {L.h}
+            </p>
+            {on ? (
+              <>
+                <div className="field">
+                  <label htmlFor={'cf-' + L.k}>한 줄에 하나씩</label>
+                  <textarea
+                    id={'cf-' + L.k}
+                    rows={Math.max(5, cur.length + 1)}
+                    value={text}
+                    onChange={(e) => setText(e.target.value)}
+                  />
+                </div>
+                <div className="actions">
+                  <button
+                    className="btn primary sm"
+                    disabled={busy}
+                    onClick={() => void save(L.k, parseList(text))}
+                  >
+                    저장
+                  </button>
+                  <button className="btn sm" disabled={busy} onClick={() => setEdit('')}>
+                    취소
+                  </button>
+                  <span style={{ flex: 1 }} />
+                  <button className="btn sm" disabled={busy} onClick={() => setText(L.d.join('\n'))}>
+                    기본값으로
+                  </button>
+                </div>
+                <p className="hint" style={{ marginTop: 10 }}>
+                  이미 쓰인 이름을 바꾸면 <b>예전 기록은 옛 이름 그대로 남습니다.</b>{' '}
+                  장부가 둘로 갈리니, 바꾸기보다 더하는 쪽을 권합니다.
+                </p>
+              </>
+            ) : (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                {cur.map((x) => (
+                  <span className="pill p-approved" key={x}>
+                    {x}
+                  </span>
+                ))}
+              </div>
+            )}
+          </section>
+        )
+      })}
+    </div>
   )
 }
 

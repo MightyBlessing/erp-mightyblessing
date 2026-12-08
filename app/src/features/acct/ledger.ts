@@ -104,13 +104,7 @@ export function ledgerMonths(rows: Iterable<LedRowFull>): Ym[] {
   return [...m].sort().reverse()
 }
 
-/** 사업 분류 기본값. 시스템 설정에서 고칠 수 있다. */
-export const BIZ_DEF = [
-  '가. 경상운영',
-  '나. 교육훈련',
-  '다. 예배운영',
-  '라. 선교사업',
-  '마. 기타사업',
-]
-
-export const PAYWAY_DEF = ['계좌이체', '카드', '현금', '자동이체']
+/* 분류 기본값은 conf/lists.ts 한 군데에만 둔다. 여기 따로 적어 두면
+   옛 앱과 글자가 어긋나고, 어긋난 줄은 고르는 칸에 안 나타난다.
+   예전에 여기 적어 뒀던 값들이 실제로 옛 erp.html 과 달랐다. */
+export { BIZ_DEF, PAYWAY_DEF } from '../conf/lists'

@@ -3,13 +3,15 @@ import { useSearchParams } from 'react-router-dom'
 import { useCollection } from '../../hooks/useCollection'
 import { put, remove, newId } from '../../services/docs'
 import { spentOf, budgetTotals, budgetYears, type Budget } from './budget'
-import { BIZ_DEF, type LedRowFull } from './ledger'
+import { type LedRowFull } from './ledger'
+import { useLists } from '../conf/lists'
 import { won } from '../format'
 import type { MbEvent } from '../../types/db'
 
 const MONTHS = ['01', '02', '03', '04', '05', '06', '07', '08', '09', '10', '11', '12']
 
 export function BudgetTab({ canEdit }: { canEdit: boolean }) {
+  const lists = useLists()
   const { rows: all } = useCollection<Budget>('budgets')
   const { rows: ledger } = useCollection<LedRowFull>('ledger')
   const { rows: events } = useCollection<MbEvent>('events')
@@ -153,7 +155,7 @@ export function BudgetTab({ canEdit }: { canEdit: boolean }) {
                     onChange={(e) => setDraft({ ...draft, biz: e.target.value })}
                   >
                     <option value="">— 고르세요 —</option>
-                    {BIZ_DEF.map((b) => (
+                    {lists.biz.map((b) => (
                       <option key={b} value={b}>
                         {b}
                       </option>

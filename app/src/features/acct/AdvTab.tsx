@@ -5,11 +5,13 @@ import { useAuth } from '../../services/auth'
 import { useMembers, nameOfWith } from '../../hooks/useOrg'
 import { put, remove, newId } from '../../services/docs'
 import { sortAdv, advOpen, advSum, advByPerson, ADV_WAYS, type Adv } from './adv'
-import { BIZ_DEF, type LedRowFull } from './ledger'
+import { type LedRowFull } from './ledger'
+import { useLists } from '../conf/lists'
 import { won, today } from '../format'
 import type { Bank, MbEvent } from '../../types/db'
 
 export function AdvTab({ canEdit }: { canEdit: boolean }) {
+  const lists = useLists()
   const { session } = useAuth()
   const uid = session?.user.id ?? ''
   const members = useMembers()
@@ -132,10 +134,10 @@ export function AdvTab({ canEdit }: { canEdit: boolean }) {
               <label htmlFor="adBiz">사업</label>
               <select
                 id="adBiz"
-                value={draft.biz ?? BIZ_DEF[0]}
+                value={draft.biz ?? lists.biz[0]}
                 onChange={(e) => setDraft({ ...draft, biz: e.target.value })}
               >
-                {BIZ_DEF.map((b) => (
+                {lists.biz.map((b) => (
                   <option key={b} value={b}>
                     {b}
                   </option>
@@ -201,7 +203,7 @@ export function AdvTab({ canEdit }: { canEdit: boolean }) {
           <span style={{ flex: 1 }} />
           <button
             className="btn primary"
-            onClick={() => setDraft({ on: today(), way: '개인카드', biz: BIZ_DEF[0] })}
+            onClick={() => setDraft({ on: today(), way: '개인카드', biz: lists.biz[0] })}
           >
             대신 낸 돈 적기
           </button>

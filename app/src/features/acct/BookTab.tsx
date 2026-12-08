@@ -7,12 +7,11 @@ import {
   sumLedger,
   ledgerMonths,
   bankBalance,
-  BIZ_DEF,
-  PAYWAY_DEF,
   type LedRowFull,
   type Dir,
 } from './ledger'
 import { won, today } from '../format'
+import { useLists } from '../conf/lists'
 import type { Bank, MbEvent } from '../../types/db'
 
 type BankFull = Bank & { open?: number; openOn?: string }
@@ -24,6 +23,7 @@ const DIR_LABEL: Record<Dir, string> = {
 }
 
 export function BookTab({ canEdit }: { canEdit: boolean }) {
+  const lists = useLists()
   const { rows: ledger, byId } = useCollection<LedRowFull>('ledger')
   const { rows: banks } = useCollection<BankFull>('banks')
   const { rows: events } = useCollection<MbEvent>('events')
@@ -187,7 +187,7 @@ export function BookTab({ canEdit }: { canEdit: boolean }) {
                   onChange={(e) => setDraft({ ...draft, biz: e.target.value })}
                 >
                   <option value="" />
-                  {BIZ_DEF.map((b) => (
+                  {lists.biz.map((b) => (
                     <option key={b} value={b}>
                       {b}
                     </option>
@@ -242,7 +242,7 @@ export function BookTab({ canEdit }: { canEdit: boolean }) {
                   onChange={(e) => setDraft({ ...draft, way: e.target.value })}
                 >
                   <option value="" />
-                  {PAYWAY_DEF.map((w) => (
+                  {lists.payway.map((w) => (
                     <option key={w} value={w}>
                       {w}
                     </option>
@@ -295,7 +295,7 @@ export function BookTab({ canEdit }: { canEdit: boolean }) {
           </select>
           <select value={biz} onChange={(e) => setParam('biz', e.target.value)}>
             <option value="">사업 전체</option>
-            {BIZ_DEF.map((b) => (
+            {lists.biz.map((b) => (
               <option key={b} value={b}>
                 {b}
               </option>

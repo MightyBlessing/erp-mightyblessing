@@ -5,9 +5,9 @@ import {
   sumLedger,
   ledgerMonths,
   bankBalance,
-  BIZ_DEF,
   type LedRowFull,
 } from './ledger'
+import { useLists } from '../conf/lists'
 import { won, thisMonth } from '../format'
 import type { Bank } from '../../types/db'
 
@@ -16,6 +16,7 @@ type BankFull = Bank & { open?: number; openOn?: string }
 /** 「이번 달에 어디로 얼마나 나갔나」 한 장.
  *  장부는 줄을 보는 자리고, 여기는 덩어리를 보는 자리다. */
 export function SpendTab() {
+  const lists = useLists()
   const { rows: ledger } = useCollection<LedRowFull>('ledger')
   const { rows: banks } = useCollection<BankFull>('banks')
 
@@ -42,7 +43,7 @@ export function SpendTab() {
     byBiz.set(k, (byBiz.get(k) ?? 0) + Number(r.amt ?? 0))
   }
   const bizRows = [...byBiz.entries()].sort((a, b) => b[1] - a[1])
-  const known = new Set(BIZ_DEF)
+  const known = new Set(lists.biz)
 
   return (
     <div className="stack">
