@@ -14,6 +14,9 @@ import {
 } from '../features/docs/line'
 import { put, patch } from '../services/docs'
 import { paths } from '../routes/paths'
+import { docSay, type DocMove } from '../features/slack/doc'
+import { here, slackSay } from '../features/slack/send'
+import type { SlackConf } from '../features/slack/conf'
 import {
   docStatus,
   currentStep,
@@ -38,6 +41,7 @@ export function DocPage({ edit = false }: { edit?: boolean }) {
   const members = useMembers()
   const roles = useRoles()
   const brand = useBrand()
+  const slack = useDoc<SlackConf>('config', 'slack') ?? {}
   const d = useDoc<Doc>('docs', id)
   const { rows: events } = useCollection<MbEvent>('events')
 
@@ -105,6 +109,27 @@ export function DocPage({ edit = false }: { edit?: boolean }) {
       updatedAt: new Date().toISOString(),
     })
     setMemo('')
+    /* 찍기 전 문서로 알리면 결재선이 한 칸 뒤처져 보인다 — 방금
+       승인한 사람이 아직 「대기」로 나간다. */
+    tell({ ...d!, steps }, state === 'rejected' ? 'reject' : 'approve')
+  }
+
+  /* 사람들이 하루 종일 보는 건 슬랙이다. ERP 안에만 띄워 두면 안 본다.
+     알림 하나 못 보냈다고 결재가 안 된 것이 되면 안 되니, 보낸 뒤에
+     결과를 보지 않는다 (slackSay 는 던지지 않는다). */
+  function tell(after: Doc, move: DocMove) {
+    const out = docSay(
+      after,
+      move,
+      {
+        nameOf: (u) => nameOfWith(members, u) || '알 수 없음',
+        mailOf: (u) => members[u]?.email ?? '',
+        me: me?.name || '누군가',
+        here: here(),
+      },
+      slack,
+    )
+    if (out) void slackSay(slack, out.kind, out.say)
   }
 
   /** 결재선을 고친다. 작성중일 때만 부른다. */
@@ -191,6 +216,9 @@ export function DocPage({ edit = false }: { edit?: boolean }) {
                         ...body,
                         updatedAt: new Date().toISOString(),
                       })
+                      /* 결재가 돌기 시작한 뒤에 내용이 바뀌면, 이미
+                         도장을 찍은 사람이 무엇에 찍었는지 달라진다. */
+                      if (st !== 'draft') tell({ ...d, ...cur }, 'edit')
                       setDraft(null)
                       nav(paths.doc(d.id))
                     })
@@ -376,6 +404,7 @@ export function DocPage({ edit = false }: { edit?: boolean }) {
                           status: 'submitted',
                           updatedAt: new Date().toISOString(),
                         })
+                        tell({ ...d!, status: 'submitted' }, 'submit')
                       })
                     }
                   >
