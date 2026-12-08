@@ -66,23 +66,23 @@
   .rail .logo small{display:block; font-weight:400; font-size:11px; color:var(--rail-ink);
     letter-spacing:.01em; margin-top:3px; white-space:nowrap}
   .rail nav{display:flex; flex-direction:column; gap:2px; padding:4px 10px; overflow-y:auto}
-  .rail button{display:flex; align-items:center; gap:9px; border:0; background:transparent; color:var(--rail-ink);
+  .rail button,.rail a{display:flex; align-items:center; gap:9px; border:0; background:transparent; color:var(--rail-ink);
     font-family:inherit; font-size:13.5px; font-weight:500; letter-spacing:-.01em;
     text-align:left; padding:9px 11px; border-radius:9px; cursor:pointer; width:100%;
     transition:background .12s ease, color .12s ease}
-  .rail button:hover{background:var(--rail-hover); color:var(--rail-on)}
-  .rail button[aria-current=true]{background:var(--rail-active); color:var(--rail-on); font-weight:700}
+  .rail button:hover,.rail a:hover{background:var(--rail-hover); color:var(--rail-on)}
+  .rail button[aria-current=true],.rail a[aria-current=true]{background:var(--rail-active); color:var(--rail-on); font-weight:700}
   .rail .ic{width:17px; height:17px; flex:0 0 auto; opacity:.8; display:grid; place-items:center}
   .rail .ic svg{width:17px; height:17px; display:block}
-  .rail button:hover .ic,.rail button[aria-current=true] .ic{opacity:1}
+  .rail button:hover .ic,.rail a:hover .ic,.rail button[aria-current=true] .ic,.rail a[aria-current=true] .ic{opacity:1}
   .navgrp{padding:14px 12px 5px; font-size:11px; font-weight:700; letter-spacing:.02em;
     color:var(--faint)}
   .navsub{display:flex; flex-direction:column; gap:1px; margin:1px 0 4px 0}
-  .navsub button{padding:6px 10px 6px 30px; font-size:12.5px; font-weight:500;
+  .navsub button,.navsub a{padding:6px 10px 6px 30px; font-size:12.5px; font-weight:500;
     border-radius:8px; color:var(--rail-ink)}
-  .navsub button[aria-current=true]{background:var(--rail-active); color:var(--rail-on); font-weight:700}
+  .navsub button[aria-current=true],.navsub a[aria-current=true]{background:var(--rail-active); color:var(--rail-on); font-weight:700}
   .navsub .subn{margin-left:auto; font-size:11px; color:var(--faint); font-weight:600}
-  .navsub button[aria-current=true] .subn{color:var(--rail-on)}
+  .navsub button[aria-current=true] .subn,.navsub a[aria-current=true] .subn{color:var(--rail-on)}
   /* 양식 고르는 카드. 아이콘은 연보라 네모 안에 글자 하나. */
   .forms{display:grid; grid-template-columns:repeat(auto-fill,minmax(236px,1fr)); gap:12px}
   .form-card{display:block; width:100%; text-align:left; background:var(--card);
@@ -102,7 +102,7 @@
     .rail{height:auto; position:sticky; top:0; z-index:20}
     .rail .logo{padding:12px 16px 8px}
     .rail nav{flex-direction:row; overflow-x:auto; padding:0 10px 10px; gap:4px}
-    .rail nav button{width:auto; white-space:nowrap}
+  .rail nav button,.rail nav a{width:auto; white-space:nowrap}
     .rail .foot{display:none}
   }
 
@@ -256,11 +256,11 @@
   .seg button[aria-pressed=true]{background:var(--accent-soft); color:var(--accent-ink); font-weight:700}
 
   .tabs{display:flex; gap:3px; flex-wrap:wrap; margin-bottom:14px}
-  .tabs button{border:1px solid transparent; background:transparent; color:var(--muted); font-family:inherit;
+  .tabs button,.tabs a{border:1px solid transparent; background:transparent; color:var(--muted); font-family:inherit;
     font-size:13.5px; font-weight:500; padding:7px 13px; border-radius:999px; cursor:pointer;
     transition:background .12s ease, color .12s ease}
-  .tabs button:hover{background:var(--card); color:var(--ink)}
-  .tabs button[aria-pressed=true]{background:var(--accent-soft); border-color:transparent;
+  .tabs button:hover,.tabs a:hover{background:var(--card); color:var(--ink)}
+  .tabs button[aria-pressed=true],.tabs a[aria-pressed=true]{background:var(--accent-soft); border-color:transparent;
     color:var(--accent-ink); font-weight:700}
   .tabs .n{font-family:var(--font-num); font-size:11.5px; opacity:.75; margin-left:4px}
 
@@ -509,3 +509,16 @@
   .log{list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:5px}
   .log li{font-size:12.5px; color:var(--muted); line-height:1.5}
   .acts{display:flex; gap:8px; flex-wrap:wrap}
+
+  /* 메뉴와 탭은 링크다. 링크여야 새 탭으로 열고 주소를 복사할 수 있다.
+     모양은 단추와 같게 둔다 — 쓰는 사람에게는 같은 물건이다. */
+  .rail a, .navsub a, .tabs a{text-decoration:none}
+  .rail a{width:100%; box-sizing:border-box}
+  .rail .logo{display:block; text-decoration:none}
+
+
+  /* 걸러내기 줄에 놓인 고르개는 제 몫만 차지한다.
+     입력칸 기본값이 width:100% 라 그냥 두면 한 줄에 하나씩 쌓인다. */
+  .filterbar{display:flex; gap:8px; flex-wrap:wrap; align-items:center}
+  .filterbar select{width:auto; min-width:120px}
+  .filterbar input{flex:1 1 200px; min-width:160px}

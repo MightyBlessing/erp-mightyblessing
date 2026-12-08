@@ -1,4 +1,5 @@
 import { sb } from './supabase'
+import { isDemo, demoData } from './demo'
 import type { Collection } from '../types/db'
 
 /* docs 테이블 하나에 모든 자료가 들어간다 — collection / id / data(jsonb).
@@ -28,7 +29,18 @@ function fire(col: Collection) {
 }
 
 function loadCol(col: Collection) {
-  if (!sb || loading.has(col) || loaded.has(col)) return
+  if (loading.has(col) || loaded.has(col)) return
+  if (isDemo) {
+    const m = new Map<string, Row>()
+    for (const [id, data] of Object.entries(demoData[col] ?? {})) {
+      m.set(id, { ...(data as object), id } as Row)
+    }
+    cache.set(col, m)
+    loaded.add(col)
+    fire(col)
+    return
+  }
+  if (!sb) return
   loading.add(col)
   void sb
     .from('docs')
@@ -56,7 +68,7 @@ function loadCol(col: Collection) {
    해당 구독자들만 깨운다. 화면 수만큼 채널을 열면 연결이 금방 바닥난다. */
 let channelUp = false
 function ensureChannel() {
-  if (channelUp || !sb) return
+  if (channelUp || !sb || isDemo) return
   channelUp = true
   sb.channel('mb-docs')
     .on(
@@ -89,8 +101,13 @@ export interface ColState<T> {
 /** useSyncExternalStore 가 쓸 수 있도록 같은 collection 은 같은 객체를 돌려준다. */
 const snapshots = new Map<Collection, ColState<never>>()
 
+/* 아직 안 읽어온 collection 은 늘 이 한 장을 돌려준다.
+   여기서 new Map() 을 만들면 호출할 때마다 다른 객체가 나와서
+   리액트가 「자료가 또 바뀌었다」고 보고 끝없이 다시 그린다. */
+const EMPTY = new Map<string, never>()
+
 export function getSnapshot<T>(col: Collection): ColState<T> {
-  const m = (cache.get(col) ?? new Map()) as Map<string, T>
+  const m = (cache.get(col) ?? EMPTY) as Map<string, T>
   const prev = snapshots.get(col) as ColState<T> | undefined
   const isLoading = !loaded.has(col)
   const error = errors.get(col) ?? null
@@ -136,6 +153,13 @@ export async function put<T extends object>(
   id: string,
   data: T,
 ): Promise<void> {
+  if (isDemo) {
+    const m = cache.get(col) ?? new Map<string, Row>()
+    m.set(id, { ...(data as object), id } as Row)
+    cache.set(col, m)
+    fire(col)
+    return
+  }
   if (!sb) throw new Error('슈파베이스 설정이 없습니다')
   const m = cache.get(col) ?? new Map<string, Row>()
   const before = m.get(id)
@@ -168,6 +192,13 @@ export async function patch<T extends object>(
 }
 
 export async function remove(col: Collection, id: string): Promise<void> {
+  if (isDemo) {
+    const m = cache.get(col) ?? new Map<string, Row>()
+    m.delete(id)
+    cache.set(col, m)
+    fire(col)
+    return
+  }
   if (!sb) throw new Error('슈파베이스 설정이 없습니다')
   const m = cache.get(col) ?? new Map<string, Row>()
   const before = m.get(id)

@@ -1,0 +1,393 @@
+import { useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
+import { useCollection } from '../../hooks/useCollection'
+import { put, remove, newId } from '../../services/docs'
+import {
+  filterLedger,
+  sumLedger,
+  ledgerMonths,
+  bankBalance,
+  BIZ_DEF,
+  PAYWAY_DEF,
+  type LedRowFull,
+  type Dir,
+} from './ledger'
+import { won, today } from '../format'
+import type { Bank, MbEvent } from '../../types/db'
+
+type BankFull = Bank & { open?: number; openOn?: string }
+
+const DIR_LABEL: Record<Dir, string> = {
+  out: '출금',
+  in: '입금',
+  move: '통장 이동',
+}
+
+export function BookTab({ canEdit }: { canEdit: boolean }) {
+  const { rows: ledger, byId } = useCollection<LedRowFull>('ledger')
+  const { rows: banks } = useCollection<BankFull>('banks')
+  const { rows: events } = useCollection<MbEvent>('events')
+
+  /* 걸러낸 조건을 주소에 둔다. 「11월 주거래 통장만」을 그대로
+     복사해서 보낼 수 있어야 한다. */
+  const [sp, setSp] = useSearchParams()
+  const month = sp.get('month') ?? ''
+  const bank = sp.get('bank') ?? ''
+  const biz = sp.get('biz') ?? ''
+
+  const [draft, setDraft] = useState<Partial<LedRowFull> | null>(null)
+  const [err, setErr] = useState('')
+
+  function setParam(k: string, v: string) {
+    const next = new URLSearchParams(sp)
+    if (v) next.set(k, v)
+    else next.delete(k)
+    setSp(next, { replace: true })
+  }
+
+  const sortedBanks = [...banks].sort((a, b) =>
+    (a.name ?? '').localeCompare(b.name ?? ''),
+  )
+  const bankName = (id?: string) =>
+    sortedBanks.find((b) => b.id === id)?.name ?? '—'
+
+  if (!sortedBanks.length) {
+    return (
+      <section className="card">
+        <h2>장부</h2>
+        <div className="empty" style={{ padding: '28px 8px' }}>
+          <strong>통장부터 만들어야 합니다</strong>
+          거래는 어느 통장에서 오갔는지가 있어야 잔액이 맞습니다.
+        </div>
+      </section>
+    )
+  }
+
+  const rows = filterLedger(ledger, { month, bank, biz })
+  const { inSum, outSum, moveN } = sumLedger(rows)
+  const months = ledgerMonths(ledger)
+
+  async function save() {
+    const d = draft
+    if (!d) return
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(d.on ?? ''))) {
+      setErr('날짜를 넣어주세요')
+      return
+    }
+    if (!(Number(d.amt) > 0)) {
+      setErr('금액을 넣어주세요')
+      return
+    }
+    if (!d.bank) {
+      setErr(d.dir === 'move' ? '보낸 통장을 골라주세요' : '통장을 골라주세요')
+      return
+    }
+    if (d.dir === 'move') {
+      if (!d.to) {
+        setErr('받은 통장을 골라주세요')
+        return
+      }
+      if (d.to === d.bank) {
+        setErr('보낸 통장과 받은 통장이 같습니다')
+        return
+      }
+    }
+    setErr('')
+    const id = d.id || newId('l')
+    /* 손으로 고친다고 해서 이 줄이 어디서 왔는지(src)까지 지우면 안 된다.
+       지우면 같은 행사가 지급될 때 장부에 줄이 하나 더 생긴다. */
+    const prev = d.id ? byId.get(d.id) : undefined
+    const { id: _drop, ...body } = { ...prev, ...d } as LedRowFull & { id?: string }
+    void _drop
+    await put('ledger', id, { ...body, updatedAt: new Date().toISOString() })
+    setDraft(null)
+  }
+
+  return (
+    <div className="stack">
+      {canEdit && draft ? (
+        <section className="card">
+          <h2>{draft.id ? '거래 고치기' : '거래 넣기'}</h2>
+          <div className="row3">
+            <div className="field">
+              <label htmlFor="ldOn">날짜</label>
+              <input
+                id="ldOn"
+                type="date"
+                value={draft.on ?? today()}
+                onChange={(e) => setDraft({ ...draft, on: e.target.value })}
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="ldDir">구분</label>
+              <select
+                id="ldDir"
+                value={draft.dir ?? 'out'}
+                onChange={(e) => setDraft({ ...draft, dir: e.target.value as Dir })}
+              >
+                {(['out', 'in', 'move'] as Dir[]).map((d) => (
+                  <option key={d} value={d}>
+                    {DIR_LABEL[d]}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="field">
+              <label htmlFor="ldAmt">금액</label>
+              <input
+                id="ldAmt"
+                type="number"
+                value={draft.amt ?? ''}
+                onChange={(e) => setDraft({ ...draft, amt: Number(e.target.value) })}
+                placeholder="0"
+              />
+            </div>
+          </div>
+
+          <div className="row2">
+            <div className="field">
+              <label htmlFor="ldBank">
+                {draft.dir === 'move' ? '보낸 통장' : '통장'}
+              </label>
+              <select
+                id="ldBank"
+                value={draft.bank ?? ''}
+                onChange={(e) => setDraft({ ...draft, bank: e.target.value })}
+              >
+                <option value="" />
+                {sortedBanks.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            {draft.dir === 'move' ? (
+              <div className="field">
+                <label htmlFor="ldTo">받은 통장</label>
+                <select
+                  id="ldTo"
+                  value={draft.to ?? ''}
+                  onChange={(e) => setDraft({ ...draft, to: e.target.value })}
+                >
+                  <option value="" />
+                  {sortedBanks.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ) : (
+              <div className="field">
+                <label htmlFor="ldBiz">사업</label>
+                <select
+                  id="ldBiz"
+                  value={draft.biz ?? ''}
+                  onChange={(e) => setDraft({ ...draft, biz: e.target.value })}
+                >
+                  <option value="" />
+                  {BIZ_DEF.map((b) => (
+                    <option key={b} value={b}>
+                      {b}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+          </div>
+
+          {draft.dir !== 'move' && draft.biz === '다. 예배운영' ? (
+            <div className="field">
+              <label htmlFor="ldEv">행사</label>
+              <select
+                id="ldEv"
+                value={draft.ev ?? ''}
+                onChange={(e) => setDraft({ ...draft, ev: e.target.value })}
+              >
+                <option value="">— 고르지 않음 —</option>
+                {events.map((e) => (
+                  <option key={e.id} value={e.id}>
+                    {e.name || '(이름 없음)'}
+                    {e.on ? ` · ${e.on}` : ''}
+                  </option>
+                ))}
+              </select>
+              <p className="hint" style={{ margin: '6px 0 0' }}>
+                행사를 매달아야 「행사별」에서 수지가 나옵니다.
+              </p>
+            </div>
+          ) : null}
+
+          {draft.dir === 'move' ? (
+            <p className="hint" style={{ margin: '-4px 0 12px' }}>
+              한 번만 넣으시면 보낸 통장에서 빠지고 받은 통장에 더해집니다. 두
+              줄로 적지 않으셔도 됩니다.
+            </p>
+          ) : (
+            <div className="row2">
+              <div className="field">
+                <label htmlFor="ldItem">항목</label>
+                <input
+                  id="ldItem"
+                  value={draft.item ?? ''}
+                  onChange={(e) => setDraft({ ...draft, item: e.target.value })}
+                />
+              </div>
+              <div className="field">
+                <label htmlFor="ldWay">결제수단</label>
+                <select
+                  id="ldWay"
+                  value={draft.way ?? ''}
+                  onChange={(e) => setDraft({ ...draft, way: e.target.value })}
+                >
+                  <option value="" />
+                  {PAYWAY_DEF.map((w) => (
+                    <option key={w} value={w}>
+                      {w}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+          )}
+
+          <div className="field">
+            <label htmlFor="ldMemo">적요</label>
+            <input
+              id="ldMemo"
+              value={draft.memo ?? ''}
+              onChange={(e) => setDraft({ ...draft, memo: e.target.value })}
+            />
+          </div>
+
+          {err ? <div className="note n-bad">{err}</div> : null}
+          <div className="actions" style={{ marginTop: 10 }}>
+            <button className="btn primary" onClick={() => void save()}>
+              저장
+            </button>
+            <button className="btn" onClick={() => setDraft(null)}>
+              그만두기
+            </button>
+          </div>
+        </section>
+      ) : null}
+
+      <section className="card">
+        <div
+          className="filterbar"
+        >
+          <select value={month} onChange={(e) => setParam('month', e.target.value)}>
+            <option value="">달 전체</option>
+            {months.map((m) => (
+              <option key={m} value={m}>
+                {m}
+              </option>
+            ))}
+          </select>
+          <select value={bank} onChange={(e) => setParam('bank', e.target.value)}>
+            <option value="">통장 전체</option>
+            {sortedBanks.map((b) => (
+              <option key={b.id} value={b.id}>
+                {b.name}
+              </option>
+            ))}
+          </select>
+          <select value={biz} onChange={(e) => setParam('biz', e.target.value)}>
+            <option value="">사업 전체</option>
+            {BIZ_DEF.map((b) => (
+              <option key={b} value={b}>
+                {b}
+              </option>
+            ))}
+          </select>
+          <span style={{ flex: 1 }} />
+          {canEdit ? (
+            <button
+              className="btn primary"
+              onClick={() => setDraft({ on: today(), dir: 'out', bank: bank || '' })}
+            >
+              거래 넣기
+            </button>
+          ) : null}
+        </div>
+
+        <div style={{ marginTop: 10, fontSize: 13, color: 'var(--muted)' }}>
+          입금 {won(inSum)} · 출금 {won(outSum)} · 차액{' '}
+          <b style={{ color: 'var(--ink)' }}>{won(inSum - outSum)}</b>
+          {moveN ? ` · 통장 이동 ${moveN}건은 빼고 셌습니다` : ''}
+          {bank ? ` · 이 통장 잔액 ${won(
+            bankBalance(sortedBanks.find((b) => b.id === bank), bank, ledger),
+          )}` : ''}
+        </div>
+      </section>
+
+      <section className="card">
+        {!rows.length ? (
+          <div className="empty">
+            <strong>거래가 없습니다</strong>
+            {month || bank || biz ? '조건에 맞는 거래가 없습니다.' : ''}
+          </div>
+        ) : (
+          <table>
+            <thead>
+              <tr>
+                <th>날짜</th>
+                <th>구분</th>
+                <th>통장</th>
+                <th>적요</th>
+                <th style={{ textAlign: 'right' }}>금액</th>
+                {canEdit ? <th /> : null}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.id}>
+                  <td style={{ whiteSpace: 'nowrap' }}>{r.on}</td>
+                  <td>{DIR_LABEL[r.dir] ?? r.dir}</td>
+                  <td>
+                    {bankName(r.bank)}
+                    {r.dir === 'move' ? ` → ${bankName(r.to)}` : ''}
+                  </td>
+                  <td>
+                    {r.memo || r.item || '—'}
+                    {r.src ? (
+                      <span
+                        style={{ color: 'var(--faint)', fontSize: 12, marginLeft: 6 }}
+                      >
+                        자동
+                      </span>
+                    ) : null}
+                  </td>
+                  <td
+                    style={{
+                      textAlign: 'right',
+                      whiteSpace: 'nowrap',
+                      color: r.dir === 'in' ? 'var(--info)' : 'inherit',
+                    }}
+                  >
+                    {r.dir === 'in' ? '+' : r.dir === 'out' ? '−' : ''}
+                    {won(r.amt)}
+                  </td>
+                  {canEdit ? (
+                    <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                      <button className="btn sm" onClick={() => setDraft(r)}>
+                        고치기
+                      </button>{' '}
+                      <button
+                        className="btn sm"
+                        onClick={() => void remove('ledger', r.id)}
+                      >
+                        지우기
+                      </button>
+                    </td>
+                  ) : null}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </section>
+    </div>
+  )
+}

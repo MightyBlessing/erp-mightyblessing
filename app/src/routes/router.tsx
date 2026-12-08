@@ -36,10 +36,10 @@ export const router = createBrowserRouter([
       { path: 'settle', element: <SettleListPage /> },
       { path: 'settle/:id', element: <SettlePage /> },
 
-      { path: 'acct', element: <Navigate to="/acct/ledger" replace /> },
+      { path: 'acct', element: <Navigate to="/acct/spend" replace /> },
       { path: 'acct/:tab', element: <AcctPage /> },
 
-      { path: 'report', element: <Navigate to="/report/month" replace /> },
+      { path: 'report', element: <Navigate to="/report/pl" replace /> },
       { path: 'report/:tab', element: <ReportPage /> },
 
       { path: 'roles', element: <RolesPage /> },

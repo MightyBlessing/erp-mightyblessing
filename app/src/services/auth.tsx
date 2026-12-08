@@ -8,6 +8,7 @@ import {
 } from 'react'
 import type { Session } from '@supabase/supabase-js'
 import { sb, isConfigured } from './supabase'
+import { isDemo, DEMO_UID, demoMembers } from './demo'
 import type { Member } from '../types/db'
 
 interface Auth {
@@ -29,12 +30,12 @@ const Ctx = createContext<Auth>({
 })
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [ready, setReady] = useState(!isConfigured)
+  const [ready, setReady] = useState(!isConfigured || isDemo)
   const [session, setSession] = useState<Session | null>(null)
   const [me, setMe] = useState<Member | null>(null)
 
   useEffect(() => {
-    if (!sb) return
+    if (isDemo || !sb) return
     let alive = true
 
     void sb.auth.getSession().then(({ data }) => {
@@ -56,6 +57,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   /* 이름과 권한은 members 테이블에서 읽는다. docs 가 아니라
      별도 테이블이고, RLS 가 자기 줄만 보게 막고 있다. */
   useEffect(() => {
+    if (isDemo) return
     const uid = session?.user.id
     if (!sb || !uid) {
       setMe(null)
@@ -81,18 +83,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, [session])
 
+  const demoSession = isDemo
+    ? ({ user: { id: DEMO_UID, email: 'ceo@example.com' } } as unknown as Session)
+    : null
+  const demoMe = isDemo ? (demoMembers[0] as Member) : null
+
   const value = useMemo<Auth>(
     () => ({
-      ready,
-      session,
-      me,
-      isAdmin: me?.role === 'admin',
+      ready: isDemo ? true : ready,
+      session: isDemo ? demoSession : session,
+      me: isDemo ? demoMe : me,
+      isAdmin: isDemo ? true : me?.role === 'admin',
       // 대표도 회계 화면은 들어갈 수 있어야 한다.
-      isAcct: me?.role === 'acct' || me?.role === 'admin',
+      isAcct: isDemo ? true : me?.role === 'acct' || me?.role === 'admin',
       signOut: async () => {
         await sb?.auth.signOut()
       },
     }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [ready, session, me],
   )
 

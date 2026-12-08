@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { sb } from '../services/supabase'
+import { isDemo, demoMembers } from '../services/demo'
 import { useCollection, useDoc } from './useCollection'
 import type { Role } from '../features/settle/progress'
 import type { Member, Person } from '../types/db'
@@ -15,6 +16,12 @@ export function useRoles(): Record<string, Role> {
 export function useMembers(): Record<string, Member> {
   const [map, setMap] = useState<Record<string, Member>>({})
   useEffect(() => {
+    if (isDemo) {
+      const out: Record<string, Member> = {}
+      for (const m of demoMembers) out[m.uid] = m as Member
+      setMap(out)
+      return
+    }
     if (!sb) return
     let alive = true
     void sb

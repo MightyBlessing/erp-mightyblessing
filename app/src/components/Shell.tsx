@@ -54,7 +54,7 @@ export function Shell() {
   const todo = docs.filter((d) => d.status === 'progress').length
 
   return (
-    <div className="wrap">
+    <div className="shell">
       <aside className="rail">
         <NavLink className="logo" to={paths.dash()} title="대시보드로">
           <img src={logo} alt="마이티블레싱" />

@@ -13,10 +13,17 @@ export const docTabs = [
 ] as const
 export type DocTab = (typeof docTabs)[number]
 
-export const acctTabs = ['ledger', 'banks', 'budget', 'withholding'] as const
+export const acctTabs = [
+  'spend',
+  'book',
+  'evpl',
+  'adv',
+  'budget',
+  'banks',
+] as const
 export type AcctTab = (typeof acctTabs)[number]
 
-export const reportTabs = ['month', 'event', 'person'] as const
+export const reportTabs = ['pl', 'wh'] as const
 export type ReportTab = (typeof reportTabs)[number]
 
 export const confTabs = ['org', 'slack', 'forms', 'seal'] as const
@@ -46,10 +53,12 @@ export const paths = {
     `/settle${qs(q)}`,
   settle: (id: string) => `/settle/${id}`,
 
-  acct: (tab: AcctTab = 'ledger', q?: { month?: string; bank?: string; q?: string }) =>
-    `/acct/${tab}${qs(q)}`,
+  acct: (
+    tab: AcctTab = 'spend',
+    q?: { month?: string; bank?: string; biz?: string; q?: string; ev?: string },
+  ) => `/acct/${tab}${qs(q)}`,
 
-  report: (tab: ReportTab = 'month', q?: { month?: string; year?: string }) =>
+  report: (tab: ReportTab = 'pl', q?: { month?: string; year?: string }) =>
     `/report/${tab}${qs(q)}`,
 
   roles: () => '/roles',

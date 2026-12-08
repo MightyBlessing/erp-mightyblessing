@@ -43,7 +43,7 @@ export function SettleListPage() {
   return (
     <div className="stack">
       <section className="card">
-        <div className="row" style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+        <div className="filterbar">
           <input
             value={q}
             onChange={(e) => setParam('q', e.target.value)}

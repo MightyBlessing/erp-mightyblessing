@@ -67,7 +67,7 @@ export function SettlePage() {
             <tbody>
               {ms.map((m, i) => (
                 <tr key={i}>
-                  <td>{m.name || '—'}</td>
+                  <td>{m.n || '—'}</td>
                   <td>{c.days[i]}일</td>
                   <td style={{ textAlign: 'right' }}>
                     {c.fixed[i] === null ? '—' : won(c.fixed[i]!)}

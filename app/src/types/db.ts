@@ -14,7 +14,8 @@ export type Collection =
   | 'budgets'
   | 'withholding'
   | 'profiles'
-  | 'notifs';
+  | 'notifs'
+  | 'adv';
 
 /** 돈은 전부 원 단위 정수로 다룬다. 소수점을 쓰면 반올림이 어긋난다. */
 export type Won = number;
@@ -37,11 +38,17 @@ export type EventStatus =
 export interface EventMember {
   /** people collection의 id */
   pid?: string;
-  name: string;
-  role?: string;
-  /** 지급액(실지급, 전액) */
-  pay: Won;
-  days?: number;
+  /** 이름. 필드 이름이 n 인 것은 옛 정산표를 그대로 이어받아서다. */
+  n?: string;
+  /** 공연 당일 역할 */
+  r?: string;
+  /** 사전 준비에서 한 일 */
+  p?: string;
+  /** 일한 날 수. 옛 정산은 w 체크 하나가 하루였다. */
+  days?: number | string;
+  w?: boolean;
+  /** 대표가 기여도를 보고 직접 적은 금액. 비어 있으면 계산에 맡긴다. */
+  fix?: number | string;
   memo?: string;
 }
 
@@ -66,10 +73,14 @@ export interface MbEvent {
 export interface LedgerRow {
   id: string;
   on: Ymd;
-  dir: 'in' | 'out';
+  /** 'move' 는 통장 사이 이동이다. 수입도 지출도 아니라서
+   *  집계에서는 빼고 세고, 잔액에서는 보낸 쪽을 빼고 받은 쪽에 더한다. */
+  dir: 'in' | 'out' | 'move';
   amt: Won;
-  /** banks collection의 id */
-  bank: string;
+  /** banks collection의 id. 이동일 때는 보낸 통장. */
+  bank: string
+  /** 이동일 때 받은 통장 */
+  to?: string;
   /** 어디서 생긴 줄인지. 행사면 'ev:<eventId>' */
   src?: string;
   ev?: string;
