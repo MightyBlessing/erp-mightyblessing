@@ -16,3 +16,10 @@ project_id = "ykyuhuhhxnlhbfjiuihv"
 # 즉 문을 연 게 아니라 문지기를 우리 쪽으로 옮긴 것이다.
 [functions.erp-slack]
 verify_jwt = false
+
+# erp-mcp 도 같은 이유로 문지기를 끈다.
+# 들어오는 Authorization 헤더가 Supabase 로그인 토큰이 아니라
+# 우리가 발급한 MCP 토큰이다. 문지기는 그걸 JWT 로 읽으려다 401 을 낸다.
+# 토큰 확인은 함수 안에서 MCP_TOKENS 로 직접 한다 (index.ts).
+[functions.erp-mcp]
+verify_jwt = false
