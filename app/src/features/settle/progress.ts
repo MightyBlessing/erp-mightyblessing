@@ -5,15 +5,15 @@
 
 import { compute, memberDays, num, type CalcEvent, type CalcMember } from './compute'
 
-/* ─── 작은 건은 회계를 한 명만 세운다 (2026-12-08) ───
-   회계 전원(2명) + 대표(1명) 이면 결재자가 3명이다. 돈 받는 사람이
-   그보다 적은 정산까지 같은 줄을 세우면 배보다 배꼽이 크다.
-   지급 대상이 이 수 이하면 회계는 아무나 1명만 보면 된다.
+/* ─── 회계는 언제나 전원이다 (2026-12-10, 현빈님) ───
+   12월 8일에 「지급 대상이 3명 이하면 회계 한 명만」 이라는 지름길을
+   넣었었다. 정해진 결재 순서는 그게 아니다 —
 
-   대표 최종결재와 팀원 확인은 줄이지 않는다. 돈이 나가는 건 같고,
-   받는 사람이 자기 금액을 보는 건 결재자 품이 안 드는 검증이다.
-   기준을 바꾸려면 이 숫자만 고친다. */
-export const SMALL_PAYEES = 3
+       대표 기안 → 회계 2명 검토 → 팀원 확인 → 대표 최종결재
+
+   작은 건이라고 눈 하나를 빼면, 눈이 둘일 때만 걸리는 실수는
+   작은 건에서 영영 안 걸린다. 금액이 작다는 게 틀려도 된다는
+   뜻은 아니다. 지름길은 없앴다. */
 
 export type ApprovalKind = 'accounting' | 'ceo' | 'confirm' | 'paid' | 'reject'
 export type Role = 'accounting' | 'ceo' | 'member'
@@ -46,7 +46,6 @@ export interface ProgressOut {
   confirmNeed: number
   confirmDone: boolean
   payees: number
-  small: boolean
   accNeed: number
   accDone: boolean
   ceoDone: boolean
@@ -93,8 +92,7 @@ export function progress(
   const confirmDone = okConf.length >= confirmNeed
 
   const payees = payeeCount(ev)
-  const small = payees > 0 && payees <= SMALL_PAYEES
-  const accNeed = acc.length ? (small ? 1 : acc.length) : 0
+  const accNeed = acc.length
   const accDone = acc.length > 0 && okAcc.length >= accNeed
   const ceoDone = okCeo.length > 0
 
@@ -116,7 +114,6 @@ export function progress(
     confirmNeed,
     confirmDone,
     payees,
-    small,
     accNeed,
     accDone,
     ceoDone,

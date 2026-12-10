@@ -558,7 +558,7 @@ async function runTool(name: string, args: Record<string, unknown>, who: Who) {
     }
     result.안내.push(
       "초안까지만 들어갔습니다. 상신은 ERP 정산 화면에서 직접 눌러주세요 — " +
-        "회계 승인 → 팀원 확인 → 대표 최종결재는 그대로입니다.",
+        "기안 → 회계 2명 검토 → 팀원 확인 → 대표 최종결재는 그대로입니다.",
     );
 
     if (args.dryRun) {

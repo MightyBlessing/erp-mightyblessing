@@ -36,6 +36,20 @@ function scaleAsk(c: ReturnType<typeof compute>): string {
   ].join('\n')
 }
 
+/** 팀원 확인이 덜 끝났는데 대표가 최종결재하려 할 때 묻는 말.
+ *  순서를 건너뛰는 것이므로 사유를 받고, 그 사유는 결재 기록에 남는다. */
+function skipAsk(miss: string[], left: number): string {
+  return [
+    '아직 자기 금액을 확인하지 않은 사람이 있습니다.',
+    '',
+    `미확인      ${miss.join(', ')}`,
+    `과반까지    ${left}명`,
+    '',
+    '그래도 지금 최종결재하시려면 사유를 적어주세요.',
+    '적으신 사유는 결재 기록에 그대로 남습니다.',
+  ].join('\n')
+}
+
 export function ApprovalPanel({ ev }: { ev: MbEvent }) {
   const { session, me } = useAuth()
   const uid = session?.user.id ?? ''
@@ -116,6 +130,7 @@ export function ApprovalPanel({ ev }: { ev: MbEvent }) {
 
   /** 지금 이 정산이 누구 손에 있는가. 독촉이 이 답을 보고 간다. */
   const turn = evTurn(ev, { roles, approvals: mine, confirmUids }) ?? []
+  const submitted = ev.status === 'submitted' || ev.status === 'paid'
 
   const inLedger = Boolean(ledIdBySrc(ledger, `ev:${ev.id}`))
   const sortedBanks = [...banks].sort((a, b) =>
@@ -126,17 +141,32 @@ export function ApprovalPanel({ ev }: { ev: MbEvent }) {
     <section className="card">
       <h2>결재</h2>
 
+      {/* ━━━ 결재 순서 (2026-12-10, 현빈님) ━━━
+             기안 → 회계 2명 검토 → 팀원 확인 → 대표 최종결재
+          여기서 끝이다. 지급은 결재가 아니라 결재가 끝난 뒤에 돈을
+          보내는 일이라, 번호를 붙이지 않고 단계 줄 밖에 뒀다. */}
       <div className="steps">
-        <Step n={1} state={p.accDone ? 'done' : 'now'} title="회계 승인">
-          {p.small
-            ? `지급 대상이 ${p.payees}명이라 회계 한 명만 보면 됩니다`
-            : `회계 ${p.acc.length}명 전원`}
-          {` · ${p.okAcc.length}/${p.accNeed}`}
-          {p.okAcc.length ? ` — ${p.okAcc.map(name).join(', ')}` : ''}
+        <Step n={1} state={submitted ? 'done' : 'now'} title="기안">
+          {!submitted
+            ? '아직 결재에 올리지 않았습니다'
+            : drafter !== '—'
+              ? `${drafter} 님이 올렸습니다`
+              : '결재에 올라왔습니다'}
         </Step>
 
         <Step
           n={2}
+          state={p.accDone ? 'done' : submitted ? 'now' : ''}
+          title="회계 검토"
+        >
+          {p.acc.length
+            ? `회계 ${p.acc.length}명 전원 · ${p.okAcc.length}/${p.accNeed}`
+            : '회계 담당자가 없습니다'}
+          {p.okAcc.length ? ` — ${p.okAcc.map(name).join(', ')}` : ''}
+        </Step>
+
+        <Step
+          n={3}
           state={p.confirmDone ? 'done' : p.accDone ? 'now' : ''}
           title="팀원 확인"
         >
@@ -148,22 +178,25 @@ export function ApprovalPanel({ ev }: { ev: MbEvent }) {
         </Step>
 
         <Step
-          n={3}
+          n={4}
           state={p.ceoDone ? 'done' : p.confirmDone ? 'now' : ''}
           title="대표 최종결재"
         >
-          {p.ceoDone ? '끝났습니다' : '회계와 팀원 확인이 끝나면 열립니다'}
+          {p.ceoDone
+            ? '끝났습니다'
+            : p.accDone
+              ? '팀원 확인이 끝나면 열립니다'
+              : '회계 검토가 끝나면 열립니다'}
         </Step>
+      </div>
 
-        <Step
-          n={4}
-          state={ev.status === 'paid' ? 'done' : p.ceoDone ? 'now' : ''}
-          title="지급"
-        >
-          {ev.status === 'paid'
-            ? `${ev.paidOn ?? '—'} 이체 · ${won(c.payTotal)}`
-            : `${won(c.payTotal)} 예정`}
-        </Step>
+      {/* 결재는 위에서 끝난다. 아래는 돈이 실제로 나가는 자리다. */}
+      <div className="note n-info" style={{ marginTop: 10, fontSize: 12.5 }}>
+        {ev.status === 'paid'
+          ? `지급 완료 · ${ev.paidOn ?? '—'} 이체 · ${won(c.payTotal)}`
+          : p.ceoDone
+            ? `결재가 끝났습니다 · ${won(c.payTotal)} 지급이 남았습니다`
+            : `결재가 끝나면 ${won(c.payTotal)}을 지급합니다`}
       </div>
 
       <div className="acts" style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 12 }}>
@@ -302,22 +335,39 @@ export function ApprovalPanel({ ev }: { ev: MbEvent }) {
           </button>
         ) : null}
 
+        {/* ── 팀원 확인 다음이 대표 최종결재다 ──
+            전에는 회계만 끝나면 이 단추가 열렸다. 화면에는 「회계와
+            팀원 확인이 끝나면 열립니다」라고 써 놓고, 팀원이 한 명도
+            확인하지 않아도 결재가 찍혔다. 순서가 글로만 있었던 것이다.
+
+            그렇다고 아예 막지는 않는다. 팀원이 둘이면 과반이 곧
+            전원이라, 한 사람이 답을 안 하면 정산 전체가 멈춘다.
+            과반 전에도 누를 수는 있되 사유를 받고, 그 사유와 확인
+            안 한 사람 이름이 결재 기록에 남는다. */}
         {isCeo && p.accDone && !p.ceoDone && ev.status === 'submitted' ? (
           <button
-            className="btn primary"
+            className={p.confirmDone ? 'btn primary' : 'btn'}
             disabled={busy}
             onClick={() =>
               void run(async () => {
-                await logApproval(
-                  ev.id,
-                  'ceo',
-                  uid,
-                  /* 과반만 넘어도 단추가 열린다. 확인 안 한 사람은
-                     넘어갔든 아니든 이름이 기록에 남아야 한다. */
-                  p.missConf.length
-                    ? `팀원 확인 ${p.missConf.length}명 미확인 — ${p.missConf.map(name).join(', ')}`
-                    : '',
-                )
+                let note = ''
+                if (!p.confirmDone) {
+                  const why = window.prompt(
+                    skipAsk(
+                      p.missConf.map(name),
+                      p.confirmNeed - p.okConf.length,
+                    ),
+                    '',
+                  )
+                  if (!why?.trim()) return
+                  note =
+                    `팀원 확인 ${p.missConf.length}명 미확인 ` +
+                    `(${p.missConf.map(name).join(', ')}) — 사유: ${why.trim()}`
+                } else if (p.missConf.length) {
+                  /* 과반을 넘겨 열렸어도 확인 안 한 사람 이름은 남는다. */
+                  note = `팀원 확인 ${p.missConf.length}명 미확인 — ${p.missConf.map(name).join(', ')}`
+                }
+                await logApproval(ev.id, 'ceo', uid, note)
                 /* 「지급만 남았습니다」를 기안자에게만 보내던 때가 있었다.
                    기안자가 대표일 때가 많아 자기가 자기한테 보내는 꼴이었고,
                    정작 돈을 보내는 회계는 한 통도 못 받았다. */
@@ -339,7 +389,7 @@ export function ApprovalPanel({ ev }: { ev: MbEvent }) {
               })
             }
           >
-            최종결재
+            {p.confirmDone ? '최종결재' : '팀원 확인 없이 최종결재'}
           </button>
         ) : null}
       </div>

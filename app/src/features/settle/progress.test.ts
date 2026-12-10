@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { progress, evTurn, payeeCount, SMALL_PAYEES, type ProgressInput } from './progress'
+import { progress, evTurn, payeeCount, type ProgressInput } from './progress'
 import type { CalcEvent } from './compute'
 
 /* 누가 승인해야 돈이 나가는지를 정하는 규칙들.
@@ -54,33 +54,37 @@ describe('지급 대상 세기', () => {
   })
 })
 
-describe('회계 승인 — 작은 건은 한 명만', () => {
-  it(`지급 대상이 ${SMALL_PAYEES}명 이하면 회계 1명이면 넘어간다`, () => {
-    const e = ev(SMALL_PAYEES)
+describe('회계 검토 — 언제나 2명 전원', () => {
+  /* 「작은 건은 한 명만」 지름길이 있었다 (2026-12-08 ~ 12-10).
+     정해진 순서는 회계 2명 검토라 없앴다. 눈 하나를 빼면 눈이
+     둘일 때만 걸리는 실수는 작은 건에서 영영 안 걸린다. */
+  it('지급 대상이 1명이어도 회계 1명으로는 안 넘어간다', () => {
+    const e = ev(1)
     const p = progress(e, input([{ eventId: 'ev1', kind: 'accounting', uid: ACC_A }], []))
-    expect(p.small).toBe(true)
-    expect(p.accNeed).toBe(1)
-    expect(p.accDone).toBe(true)
+    expect(p.payees).toBe(1)
+    expect(p.accNeed).toBe(2)
+    expect(p.accDone).toBe(false)
   })
 
-  it(`${SMALL_PAYEES + 1}명이면 회계 전원이 봐야 한다`, () => {
-    const e = ev(SMALL_PAYEES + 1)
-    const one = progress(e, input([{ eventId: 'ev1', kind: 'accounting', uid: ACC_A }], []))
-    expect(one.small).toBe(false)
-    expect(one.accNeed).toBe(2)
-    expect(one.accDone).toBe(false)
+  it('사람 수가 몇이든 회계 2명이 다 봐야 넘어간다', () => {
+    for (const n of [1, 2, 3, 4, 10]) {
+      const e = ev(n)
+      const one = progress(e, input([{ eventId: 'ev1', kind: 'accounting', uid: ACC_A }], []))
+      expect(one.accNeed).toBe(2)
+      expect(one.accDone).toBe(false)
 
-    const both = progress(
-      e,
-      input(
-        [
-          { eventId: 'ev1', kind: 'accounting', uid: ACC_A },
-          { eventId: 'ev1', kind: 'accounting', uid: ACC_B },
-        ],
-        [],
-      ),
-    )
-    expect(both.accDone).toBe(true)
+      const both = progress(
+        e,
+        input(
+          [
+            { eventId: 'ev1', kind: 'accounting', uid: ACC_A },
+            { eventId: 'ev1', kind: 'accounting', uid: ACC_B },
+          ],
+          [],
+        ),
+      )
+      expect(both.accDone).toBe(true)
+    }
   })
 
   it('회계가 한 명도 없으면 승인된 것으로 치지 않는다', () => {

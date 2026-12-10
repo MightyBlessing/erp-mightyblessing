@@ -116,6 +116,21 @@ export const demoData: Partial<Record<Collection, Record<string, object>>> = {
   },
 
   approvals: {
+    /* 회계 2명이 다 봤고 팀원 확인은 아직 하나도 없는 상태.
+       「팀원 확인 없이 최종결재」가 여기서만 나온다 — 결재 순서를
+       건너뛰는 길이라 데모에 한 건은 서 있어야 눈으로 본다. */
+    ev_myeong__accounting__demo_acc1: {
+      eventId: 'ev_myeong',
+      uid: 'demo-acc1',
+      kind: 'accounting',
+      at: '2026-12-08T01:00:00.000Z',
+    },
+    ev_myeong__accounting__demo_acc2: {
+      eventId: 'ev_myeong',
+      uid: 'demo-acc2',
+      kind: 'accounting',
+      at: '2026-12-08T04:00:00.000Z',
+    },
     ev_ever__accounting__demo_acc1: {
       eventId: 'ev_ever',
       uid: 'demo-acc1',
