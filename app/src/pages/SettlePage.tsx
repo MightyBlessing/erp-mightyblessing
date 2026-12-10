@@ -966,7 +966,12 @@ export function SettlePage() {
   )
 }
 
-/** 지금 이 정산이 어떤 상태인지 한마디. 예산을 넘었으면 못 올린다. */
+/* ── 지금 이 정산이 어떤 상태인지 한마디 ──
+   예전에 여기 「예산을 넘었습니다 — 상신할 수 없습니다」 가지가 하나 더
+   있었다. compute() 의 over 를 보고 있었는데, over 는 축소를 거친 뒤 값을
+   비교하므로 구조상 참이 될 수 없다 (무작위 30만 건에서 0건, 2026-12-10).
+   한 번도 뜬 적이 없고, 떴더라도 틀린 말이었다 — 넘어도 상신은 된다.
+   예산을 넘었을 때 실제로 뜨는 것은 바로 위 scaled 안내다. */
 function SettleNote({ c }: { c: ReturnType<typeof compute> }) {
   if (c.scaled) {
     return (
@@ -980,15 +985,6 @@ function SettleNote({ c }: { c: ReturnType<typeof compute> }) {
         <b>같은 비율로</b> 줄였고, 실제로 나갈 금액은 적으신 금액 밑에 <b>→</b> 로
         적어 뒀습니다. 그대로 두셔도 되고, 금액을 줄이거나 계산 설정의{' '}
         <b>배정 비율</b>을 고치셔도 됩니다.
-      </div>
-    )
-  }
-  if (c.over) {
-    return (
-      <div className="note n-warn">
-        <b>예산을 {won(c.prepTotal - c.pool)} 넘었습니다 — 상신할 수 없습니다.</b>{' '}
-        적으신 사례비 합이 {won(c.prepTotal)}인데 재원은 {won(c.pool)}입니다.
-        사례비를 줄이거나 계산 설정의 <b>배정 비율</b>을 고쳐주세요.
       </div>
     )
   }

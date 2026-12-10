@@ -91,6 +91,28 @@ export const demoData: Partial<Record<Collection, Record<string, object>>> = {
         { pid: 'p2', n: '박팀원', r: '음향', days: 1, fix: 250_000 },
       ],
     },
+    /* 작성중이면서 예산을 넘긴 정산. 「모두 같은 비율로 줄었습니다」
+       안내와 올리기 직전 확인이 여기서 돌아간다. 둘 다 예산을 넘겨야만
+       나오는 길이라, 넘긴 정산이 데모에 하나는 있어야 한다. */
+    ev_draft: {
+      name: '은구 콘서트',
+      on: '2026-12-03',
+      place: '은혜와구원교회',
+      status: 'draft',
+      mode: 'calc',
+      rev: 3_000_000,
+      opex: 500_000,
+      tax: 0,
+      ratio: 50,
+      rate: 150_000,
+      cap: 300_000,
+      unit: 10_000,
+      members: [
+        { pid: 'p1', n: '이팀원', r: '총괄', days: 1, fix: 500_000 },
+        { pid: 'p2', n: '박팀원', r: '무대', days: 1, fix: 400_000 },
+        { pid: 'p3', n: '한도우미', r: '진행', days: 1, fix: 300_000 },
+      ],
+    },
   },
 
   approvals: {

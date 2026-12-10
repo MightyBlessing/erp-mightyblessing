@@ -21,6 +21,21 @@ import { compute } from './compute'
 import { won, today } from '../format'
 import type { MbEvent, LedgerRow, Bank } from '../../types/db'
 
+/** 예산을 넘어 줄었을 때 올리기 직전에 묻는 말.
+ *  적은 금액과 실제로 나갈 금액을 나란히 보여준다 — 둘이 다르다는 게
+ *  요점이지, 몇 퍼센트인지가 요점이 아니다. */
+function scaleAsk(c: ReturnType<typeof compute>): string {
+  const pct = (100 - c.scale * 100).toFixed(1).replace(/\.0$/, '')
+  return [
+    `예산을 ${won(c.wantTotal - c.pool)} 넘어서 모두 ${pct}%씩 줄어든 금액으로 올라갑니다.`,
+    '',
+    `적으신 합    ${won(c.wantTotal)}`,
+    `실제 지급    ${won(c.prepTotal)}`,
+    '',
+    '이대로 올릴까요?',
+  ].join('\n')
+}
+
 export function ApprovalPanel({ ev }: { ev: MbEvent }) {
   const { session, me } = useAuth()
   const uid = session?.user.id ?? ''
@@ -153,13 +168,21 @@ export function ApprovalPanel({ ev }: { ev: MbEvent }) {
 
       <div className="acts" style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 12 }}>
         {/* 새 앱에는 이 단추가 없어서, 작성중인 정산을 올릴 방법이
-            아예 없었다. 예산을 넘은 채로는 못 올린다. */}
+            아예 없었다.
+
+            예산을 넘어도 올라간다 — 넘은 만큼 모두 같은 비율로 줄인다는
+            게 정해 둔 규칙이다. 다만 줄었다는 걸 모르고 올리면 적은
+            금액과 실제로 나가는 금액이 다른 채로 결재가 돈다. 계산
+            카드에 안내가 뜨지만 그건 화면 왼쪽이고 이 단추는 오른쪽이라,
+            스크롤을 내린 사람은 못 본 채로 누른다. 그래서 여기서 한 번
+            더 묻는다. */}
         {ev.status !== 'submitted' && ev.status !== 'paid' ? (
           <button
             className="btn primary"
             disabled={busy}
             onClick={() =>
               void run(async () => {
+                if (c.scaled && !window.confirm(scaleAsk(c))) return
                 await submitSettle(ev)
                 tell(
                   'ask',

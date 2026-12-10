@@ -76,13 +76,14 @@ export async function postLedger(
 
 /* ── 단추들 ── */
 
+/* ── 예산을 넘어도 막지 않는다 (2026-12-10, 현빈님 결정) ──
+   여기 c.over 를 보고 막는 가드가 있었다. 그런데 over 는 축소를 거친
+   뒤 값을 비교해서 구조상 참이 될 수 없다 — 한 번도 막은 적이 없다.
+   막는 쪽으로 살릴 수도 있었지만, 「넘으면 모두 같은 비율로 줄인다」가
+   이미 정해 둔 규칙이라 막는 건 그 규칙과 어긋난다. 문제는 넘었다는
+   걸 모르고 지나가는 쪽이었고, 그건 올리기 직전에 확인을 받는 것으로
+   잡는다 (ApprovalPanel). */
 export async function submitSettle(ev: MbEvent) {
-  const c = compute(ev)
-  if (c.over) {
-    throw new Error(
-      `예산을 ${won(c.prepTotal - c.pool)} 넘었습니다. 사례비를 줄이거나 예산을 고쳐주세요`,
-    )
-  }
   await patch<MbEvent>('events', ev.id, {
     status: 'submitted',
     updatedAt: nowISO(),
