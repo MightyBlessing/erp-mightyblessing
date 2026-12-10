@@ -78,7 +78,10 @@
   .navgrp{padding:14px 12px 5px; font-size:11px; font-weight:700; letter-spacing:.02em;
     color:var(--faint)}
   .navsub{display:flex; flex-direction:column; gap:1px; margin:1px 0 4px 0}
-  .navsub button,.navsub a{padding:6px 10px 6px 30px; font-size:12.5px; font-weight:500;
+  /* 숫자(.subn)를 오른쪽 끝으로 밀려면 칸 자체가 flex 여야 한다.
+     블록이면 margin-left:auto 가 아무 일도 안 한다. */
+  .navsub button,.navsub a{display:flex; align-items:center; gap:6px;
+    padding:6px 10px 6px 30px; font-size:12.5px; font-weight:500;
     border-radius:8px; color:var(--rail-ink)}
   .navsub button[aria-current=true],.navsub a[aria-current=true]{background:var(--rail-active); color:var(--rail-on); font-weight:700}
   .navsub .subn{margin-left:auto; font-size:11px; color:var(--faint); font-weight:600}

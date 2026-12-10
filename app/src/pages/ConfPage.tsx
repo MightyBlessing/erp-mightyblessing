@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Navigate, NavLink, useParams } from 'react-router-dom'
+import { Navigate, useParams } from 'react-router-dom'
 import { useAuth } from '../services/auth'
 import { useDoc } from '../hooks/useCollection'
 import { useBrand } from '../hooks/useOrg'
@@ -10,13 +10,6 @@ import { SLACK_EV, appLink, type SlackConf } from '../features/slack/conf'
 import { fnUrl, here, loadChannels, slackSay, type SlackChannel } from '../features/slack/send'
 import { confTabs, paths, type ConfTab } from '../routes/paths'
 
-const LABEL: Record<ConfTab, string> = {
-  org: '기관 정보',
-  slack: '슬랙 알림',
-  forms: '분류',
-  seal: '직인 · 테마',
-}
-
 export function ConfPage() {
   const { tab } = useParams<{ tab: string }>()
   const ok = (confTabs as readonly string[]).includes(tab ?? '')
@@ -25,13 +18,6 @@ export function ConfPage() {
 
   return (
     <div className="stack">
-      <div className="tabs" style={{ margin: '0 0 14px' }}>
-        {confTabs.map((k) => (
-          <NavLink key={k} to={paths.conf(k)} aria-pressed={t === k ? 'true' : 'false'}>
-            {LABEL[k]}
-          </NavLink>
-        ))}
-      </div>
       {t === 'org' ? <OrgTab /> : null}
       {t === 'slack' ? <SlackTab /> : null}
       {t === 'forms' ? <FormsTab /> : null}

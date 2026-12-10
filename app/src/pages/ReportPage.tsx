@@ -1,15 +1,10 @@
-import { Navigate, NavLink, useParams, useSearchParams } from 'react-router-dom'
+import { Navigate, useParams, useSearchParams } from 'react-router-dom'
 import { useCollection } from '../hooks/useCollection'
 import { reportTabs, paths, type ReportTab } from '../routes/paths'
 import { whRows, whPeople, whDue } from '../features/report/withholding'
 import { filterLedger, sumLedger, ledgerMonths, type LedRowFull } from '../features/acct/ledger'
 import { won, thisMonth } from '../features/format'
 import type { MbEvent, Person } from '../types/db'
-
-const LABEL: Record<ReportTab, string> = {
-  pl: '손익',
-  wh: '원천세 · 지급명세서',
-}
 
 export function ReportPage() {
   const { tab } = useParams<{ tab: string }>()
@@ -19,13 +14,6 @@ export function ReportPage() {
 
   return (
     <div className="stack">
-      <div className="tabs" style={{ margin: '0 0 14px' }}>
-        {reportTabs.map((k) => (
-          <NavLink key={k} to={paths.report(k)} aria-pressed={t === k ? 'true' : 'false'}>
-            {LABEL[k]}
-          </NavLink>
-        ))}
-      </div>
       {t === 'pl' ? <PlTab /> : <WhTab />}
     </div>
   )

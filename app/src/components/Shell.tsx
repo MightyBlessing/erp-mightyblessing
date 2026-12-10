@@ -1,8 +1,9 @@
 import { NavLink, Outlet, useLocation } from 'react-router-dom'
 import { Icon } from './Icon'
 import { Bell } from './Bell'
+import { SubNav } from './SubNav'
 import { useAuth } from '../services/auth'
-import { paths, docTabs, type DocTab } from '../routes/paths'
+import { paths } from '../routes/paths'
 import { useCollection } from '../hooks/useCollection'
 import type { MbDoc } from '../types/db'
 import logo from '../assets/logo.png'
@@ -17,22 +18,14 @@ const NAV = [
   { k: 'conf', t: '시스템 설정', to: paths.conf() },
 ] as const
 
-const DOC_TAB_LABEL: Record<DocTab, string> = {
-  new: '문서 작성',
-  mine: '내 문서',
-  todo: '결재할 문서',
-  progress: '진행 중',
-  approved: '승인 완료',
-  rejected: '반려',
-  all: '전체',
-}
-
 const TITLE: Record<string, string> = {
   dash: '대시보드',
   docs: '전자결재',
   acct: '회계·재무',
   settle: '행사',
-  report: '손익 보고서',
+  /* 탭이 둘(손익·원천세)인데 제목이 「손익 보고서」로 박혀 있었다.
+     원천세 탭에서도 손익이라고 떠 있었다. */
+  report: '보고서',
   roles: '사용자·권한',
   conf: '시스템 설정',
 }
@@ -80,21 +73,7 @@ export function Shell() {
 
               {/* 하위는 그 자리에 들어가 있을 때만 펼친다. 늘 펼쳐두면
                   메뉴가 길어져서 아래쪽 「시스템 설정」이 화면 밖으로 밀린다. */}
-              {x.k === 'docs' && section === 'docs' ? (
-                <div className="navsub">
-                  {docTabs.map((t) => (
-                    <NavLink
-                      key={t}
-                      to={paths.docs(t)}
-                      aria-current={
-                        loc.pathname === `/docs/${t}` ? 'true' : 'false'
-                      }
-                    >
-                      {DOC_TAB_LABEL[t]}
-                    </NavLink>
-                  ))}
-                </div>
-              ) : null}
+              {section === x.k ? <SubNav section={x.k} /> : null}
             </div>
           ))}
         </nav>

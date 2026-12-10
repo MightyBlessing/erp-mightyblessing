@@ -30,6 +30,42 @@ export type ReportTab = (typeof reportTabs)[number]
 export const confTabs = ['org', 'slack', 'forms', 'seal'] as const
 export type ConfTab = (typeof confTabs)[number]
 
+/* ── 탭 이름 ──
+   왼쪽 메뉴와 화면이 같은 이름을 써야 한다. 예전에는 화면마다
+   따로 적어 둬서, 왼쪽에 하위 메뉴를 붙이려면 이름을 또 한 벌
+   베껴야 했다. 두 벌이 되면 한쪽만 고치는 날이 온다. */
+export const docTabLabel: Record<DocTab, string> = {
+  new: '문서 작성',
+  mine: '내 문서',
+  todo: '결재할 문서',
+  progress: '진행 중',
+  approved: '승인 완료',
+  rejected: '반려',
+  all: '전체',
+}
+
+export const acctTabLabel: Record<AcctTab, string> = {
+  pay: '지급',
+  spend: '지출 현황',
+  book: '장부',
+  evpl: '행사별',
+  adv: '대신결제',
+  budget: '예산',
+  banks: '통장',
+}
+
+export const reportTabLabel: Record<ReportTab, string> = {
+  pl: '손익',
+  wh: '원천세 · 지급명세서',
+}
+
+export const confTabLabel: Record<ConfTab, string> = {
+  org: '기관 정보',
+  slack: '슬랙 알림',
+  forms: '분류',
+  seal: '직인 · 테마',
+}
+
 /* 옛 ERP 는 같은 주소의 /old/ 에 같이 올라가 있다 (DEPLOY.md).
    새 앱이 /  를 덮어썼으니 예전처럼 맨 주소로 보내면 자기 자신으로
    돌아온다. 한 군데서만 만들어 두고 전부 여기를 쓴다. */
