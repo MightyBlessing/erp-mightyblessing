@@ -44,57 +44,52 @@ ERP 정산표 칸에 손으로 옮겨 적는 일이다. 여덟 명이면 여덟 
 
 ## 올리기
 
-### 1. 토큰 두 개 만들기
+`erp-slack` 과 같다 — 대시보드에 붙여넣는다. CLI 는 안 깔아도 된다.
 
-한 사람에 하나씩. **출력된 값을 적어 두셔야 한다. 다시 못 본다.**
-
-```bash
-openssl rand -hex 32
-```
+### 1. 토큰 만들기
 
 ```bash
-openssl rand -hex 32
+bash supabase/functions/erp-mcp/setup.sh
 ```
 
-### 2. 환경변수
+토큰 두 개를 만들어서 `~/mb-erp-mcp-토큰.txt` 에 적어 둔다. 대시보드에 넣을 줄,
+각자 클로드에 붙일 명령, 확인용 curl 까지 그 파일 안에 다 들어 있다.
+**토큰은 그 파일과 화면에만 남는다** — 저장소에는 안 들어간다.
 
-`토큰=메일주소` 를 쉼표로 잇는다. 메일로 `members` 테이블에서 uid 를 찾으므로,
-**ERP 명부에 있는 메일이어야** 한다. 사람이 나가면 명부 한 줄 지우는 것으로
-토큰이 끊긴다.
+### 2. 함수 올리기 (대시보드)
 
-```bash
-cd ~/dev/erp-mightyblessing && supabase secrets set MCP_TOKENS="첫번째토큰=hyeonbin@mightyblessing.com,두번째토큰=hyunyoung@mightyblessing.com"
+Supabase 대시보드 → **Edge Functions** → **Deploy a new function**
+
+| 칸 | 넣을 것 |
+|---|---|
+| 이름 | `erp-mcp` |
+| 코드 | 아래 raw 링크를 열어서 전체 복사(⌘A ⌘C)해 붙여넣기 |
+| Verify JWT | **끈다** |
+
+<https://raw.githubusercontent.com/MightyBlessing/erp-mightyblessing/main/supabase/functions/erp-mcp/index.ts>
+
+`verify_jwt` 를 반드시 꺼야 한다. 들어오는 Authorization 헤더가 Supabase 로그인
+토큰이 아니라 우리 MCP 토큰이라, 켜 두면 함수에 닿기도 전에 401 이 난다.
+(`config.toml` 에도 적어 뒀지만 그건 CLI 로 올릴 때만 읽힌다.)
+
+### 3. Secrets 넣기
+
+대시보드 → **Edge Functions** → **Secrets** → Add new secret
+
+1번에서 만든 파일의 `MCP_TOKENS` 줄을 그대로 넣는다. 모양은 이렇다.
+
 ```
+MCP_TOKENS = <토큰>=<현빈 회사메일>,<토큰>=<현영 회사메일>
+```
+
+메일로 `members` 테이블에서 uid 를 찾으므로 **ERP 명부에 있는 메일이어야** 한다.
+사람이 나가면 명부에서 한 줄 지우는 것으로 토큰이 끊긴다.
 
 `SUPABASE_URL` 과 `SUPABASE_SERVICE_ROLE_KEY` 는 넣지 않는다. 자동으로 꽂힌다.
 
-### 3. 함수 올리기
+### 4. 되는지 보기 · 5. 클로드에 붙이기
 
-```bash
-cd ~/dev/erp-mightyblessing && supabase functions deploy erp-mcp
-```
-
-CLI 가 없으면 대시보드 → Edge Functions → Create function → `erp-mcp` →
-`supabase/functions/erp-mcp/index.ts` 내용을 붙여넣고 Deploy.
-**`verify_jwt` 를 끄는 것을 잊지 않는다** — 들어오는 Authorization 헤더가
-Supabase 로그인 토큰이 아니라 우리 MCP 토큰이라, 켜 두면 함수에 닿기도 전에
-401 이 난다. (`config.toml` 에 적어 뒀지만 대시보드로 올릴 때는 화면에서 꺼야 한다.)
-
-### 4. 되는지 보기
-
-```bash
-curl -s -X POST "https://ykyuhuhhxnlhbfjiuihv.supabase.co/functions/v1/erp-mcp" -H "authorization: Bearer 내토큰" -H "content-type: application/json" -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
-```
-
-도구 넷이 나오면 됐다. `허가되지 않은 요청입니다` 면 토큰이나 명부의 메일이 다르다.
-
-### 5. 클로드·코덱스에 붙이기
-
-```bash
-claude mcp add --transport http erp https://ykyuhuhhxnlhbfjiuihv.supabase.co/functions/v1/erp-mcp --header "Authorization: Bearer 내토큰"
-```
-
-코덱스나 클로드 데스크탑은 설정 파일에 같은 주소와 헤더를 넣는다.
+1번에서 만든 파일의 4번과 2번 줄을 그대로 쓴다.
 
 ## 쓰는 법
 
