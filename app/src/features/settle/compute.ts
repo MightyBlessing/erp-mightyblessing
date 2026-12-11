@@ -7,9 +7,22 @@ export const INC_RATE = 0.03 /* 소득세 */
 export const LOC_RATE = 0.003 /* 지방소득세 */
 export const WH_RATE = INC_RATE + LOC_RATE /* 원천세 3.3% */
 
+/* ─── 일급은 하루마다 등급이 다르다 (2026-12-11 규정안) ───
+   「기본 일급 15만 원 · 전체 참석이 원칙. 10만 원은 부분 참석,
+   5만 원은 부분 참석 인정이 어려운 예외적 지원의 정산 기준이다.」
+   — MightyBlessing_행사_일급_지급_규정안_수정본_20261211
+
+   셋업일과 행사 당일을 각각 산정하기 때문에, 한 사람이 하루는
+   정상, 하루는 부분일 수 있다. 그래서 「며칠 일했나」 하나로는
+   못 센다 — 등급마다 일수를 따로 센다.
+   단순 방문(0원)은 어느 칸에도 안 넣는다. */
 export interface CalcMember {
-  /** 일한 날 수. 옛 정산은 w 체크 하나가 하루였다. */
+  /** 정상 참석 일수. 옛 정산은 w 체크 하나가 하루였다. */
   days?: number | string | null
+  /** 부분 참석 일수 */
+  d2?: number | string | null
+  /** 예외적 지원 일수 */
+  d3?: number | string | null
   w?: boolean
   /** 대표가 기여도를 보고 직접 적은 금액. 비면 0. */
   fix?: number | string | null
@@ -21,8 +34,12 @@ export interface CalcEvent {
   opex?: number | string
   tax?: number | string
   net?: number | string
-  /** 하루 일급 */
+  /** 정상 참석 일급 (기본 15만) */
   rate?: number | string
+  /** 부분 참석 일급 (기본 10만) */
+  rate2?: number | string
+  /** 예외적 지원 일급 (기본 5만) */
+  rate3?: number | string
   /** 순익 중 사례비로 돌리는 비율(%) */
   ratio?: number | string
   /** 1인 상한 */
@@ -35,6 +52,8 @@ export interface CalcEvent {
 export interface Calc {
   net: number
   rate: number
+  rate2: number
+  rate3: number
   ratio: number
   cap: number
   workedCount: number
@@ -46,6 +65,10 @@ export interface Calc {
   costTotal: number
   pool: number
   days: number[]
+  /** 사람마다 등급별 일수 [정상, 부분, 예외] */
+  dayGrades: [number, number, number][]
+  /** 사람마다 일급 금액 */
+  dayPay: number[]
   fixed: (number | null)[]
   alloc: number[]
   capped: boolean[]
@@ -66,12 +89,34 @@ export function num(v: unknown, dflt = 0): number {
   return Number.isFinite(n) ? n : dflt
 }
 
+/** 등급별 일수 [정상, 부분, 예외]. 옛 정산은 days 하나뿐이라 전부 정상이다. */
+export function memberGrades(
+  m: CalcMember | null | undefined,
+): [number, number, number] {
+  if (!m) return [0, 0, 0]
+  const g = (v: unknown) => Math.max(0, num(v, 0))
+  const full =
+    m.days !== undefined && m.days !== null && m.days !== ''
+      ? g(m.days)
+      : m.w
+        ? 1 /* 옛 정산은 체크 하나 = 하루 */
+        : 0
+  return [full, g(m.d2), g(m.d3)]
+}
+
+/** 일한 날 수 전부. 등급이 섞여 있어도 일수는 일수다. */
 export function memberDays(m: CalcMember | null | undefined): number {
-  if (!m) return 0
-  if (m.days !== undefined && m.days !== null && m.days !== '') {
-    return Math.max(0, num(m.days, 0))
-  }
-  return m.w ? 1 : 0 /* 옛 정산은 체크 하나 = 하루 */
+  const [a, b, c] = memberGrades(m)
+  return a + b + c
+}
+
+/** 이 사람의 일급. 등급마다 단가가 다르다. */
+export function memberDayPay(
+  m: CalcMember | null | undefined,
+  rates: [number, number, number],
+): number {
+  const [a, b, c] = memberGrades(m)
+  return a * rates[0] + b * rates[1] + c * rates[2]
 }
 
 /** 대표가 직접 정한 금액. 비어 있으면 null. */
@@ -90,15 +135,22 @@ export function compute(ev: CalcEvent): Calc {
       : num(ev.net)
 
   const rate = num(ev.rate, 150000)
+  const rate2 = num(ev.rate2, 100000)
+  const rate3 = num(ev.rate3, 50000)
+  const rates: [number, number, number] = [rate, rate2, rate3]
   const ratio = num(ev.ratio, 50) / 100
   const cap = num(ev.cap, 300000)
   const unit = num(ev.unit, 10000) || 1
 
   const ms = ev.members ?? []
   const dayList = ms.map(memberDays)
+  const gradeList = ms.map(memberGrades)
+  const dayPay = ms.map((m) => memberDayPay(m, rates))
   /* 사람 수가 아니라 일수의 합 */
   const workedCount = dayList.reduce((a, b) => a + b, 0)
-  const dayTotal = rate * workedCount
+  /* 예전에는 rate × 총일수 하나로 끝났다. 등급이 생긴 뒤로는
+     사람마다 따로 세서 더한다 — 같은 하루도 값이 다르다. */
+  const dayTotal = dayPay.reduce((a, b) => a + b, 0)
   const fundBase = Math.round(net * ratio)
 
   /* ─── 예산은 103.3% 로 짠다 ───
@@ -147,7 +199,7 @@ export function compute(ev: CalcEvent): Calc {
   const payTotal0 = dayTotal + prepTotal
   let whTotal = 0
   ms.forEach((_m, i) => {
-    const a = dayList[i] * rate + num(alloc[i], 0)
+    const a = dayPay[i] + num(alloc[i], 0)
     if (a <= 0) return
     whTotal += Math.floor(a * INC_RATE) + Math.floor(a * LOC_RATE)
   })
@@ -155,6 +207,8 @@ export function compute(ev: CalcEvent): Calc {
   return {
     net,
     rate,
+    rate2,
+    rate3,
     ratio,
     cap,
     workedCount,
@@ -166,6 +220,8 @@ export function compute(ev: CalcEvent): Calc {
     costTotal: payTotal0 + whTotal,
     pool,
     days: dayList,
+    dayGrades: gradeList,
+    dayPay,
     fixed: ms.map(memberFix),
     alloc,
     capped,

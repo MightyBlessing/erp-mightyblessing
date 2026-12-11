@@ -13,11 +13,26 @@ function num(v, dflt) {
   var n = Number(String(v).replace(/[^0-9.-]/g, ''))
   return isFinite(n) ? n : dflt
 }
+function memberGrades(m) {
+  if (!m) return [0, 0, 0]
+  function g(v) {
+    return Math.max(0, num(v, 0))
+  }
+  var full =
+    m.days !== undefined && m.days !== null && m.days !== ''
+      ? g(m.days)
+      : m.w
+        ? 1
+        : 0
+  return [full, g(m.d2), g(m.d3)]
+}
 function memberDays(m) {
-  if (!m) return 0
-  if (m.days !== undefined && m.days !== null && m.days !== '')
-    return Math.max(0, num(m.days, 0))
-  return m.w ? 1 : 0
+  var g = memberGrades(m)
+  return g[0] + g[1] + g[2]
+}
+function memberDayPay(m, rates) {
+  var g = memberGrades(m)
+  return g[0] * rates[0] + g[1] * rates[1] + g[2] * rates[2]
 }
 function memberFix(m) {
   if (!m) return null
@@ -30,15 +45,24 @@ export function legacyCompute(ev) {
   var net =
     ev.mode === 'calc' ? num(ev.rev) - num(ev.opex) - num(ev.tax) : num(ev.net)
   var rate = num(ev.rate, 150000),
+    rate2 = num(ev.rate2, 100000),
+    rate3 = num(ev.rate3, 50000),
+    rates = [rate, rate2, rate3],
     ratio = num(ev.ratio, 50) / 100,
     cap = num(ev.cap, 300000),
     unit = num(ev.unit, 10000) || 1
   var ms = ev.members || []
   var dayList = ms.map(memberDays)
+  var gradeList = ms.map(memberGrades)
+  var dayPay = ms.map(function (m) {
+    return memberDayPay(m, rates)
+  })
   var workedCount = dayList.reduce(function (a, b) {
     return a + b
   }, 0)
-  var dayTotal = rate * workedCount,
+  var dayTotal = dayPay.reduce(function (a, b) {
+      return a + b
+    }, 0),
     fundBase = Math.round(net * ratio)
   var whBudget = fundBase - Math.round(fundBase / (1 + WH_RATE))
   var payBudget = fundBase - whBudget
@@ -69,13 +93,15 @@ export function legacyCompute(ev) {
   var payTotal0 = dayTotal + prepTotal,
     whTotal = 0
   ms.forEach(function (m, i) {
-    var a = dayList[i] * rate + num(alloc[i], 0)
+    var a = dayPay[i] + num(alloc[i], 0)
     if (a <= 0) return
     whTotal += Math.floor(a * INC_RATE) + Math.floor(a * LOC_RATE)
   })
   return {
     net: net,
     rate: rate,
+    rate2: rate2,
+    rate3: rate3,
     ratio: ratio,
     cap: cap,
     workedCount: workedCount,
@@ -87,6 +113,8 @@ export function legacyCompute(ev) {
     costTotal: payTotal0 + whTotal,
     pool: pool,
     days: dayList,
+    dayGrades: gradeList,
+    dayPay: dayPay,
     fixed: ms.map(memberFix),
     alloc: alloc,
     capped: capped,

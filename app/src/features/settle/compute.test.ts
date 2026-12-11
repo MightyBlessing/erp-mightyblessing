@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { compute, type CalcEvent } from './compute'
+import { compute, type CalcEvent, type CalcMember } from './compute'
 // @ts-expect-error 옛 코드는 타입이 없다. 대조용으로만 쓴다.
 import { legacyCompute } from './legacy-compute.js'
 
@@ -24,6 +24,9 @@ function randomEvent(r: () => number): CalcEvent {
     return {
       // 빈 값, 문자열, 숫자가 다 섞여 들어온다 — 실제 자료가 그렇다.
       days: pick < 0.2 ? '' : pick < 0.4 ? String(Math.floor(r() * 4)) : Math.floor(r() * 4),
+      /* 등급별 일수도 섞어 넣는다. 안 넣으면 새 길이 대조에서 빠진다. */
+      d2: r() < 0.3 ? '' : Math.floor(r() * 3),
+      d3: r() < 0.3 ? '' : Math.floor(r() * 3),
       w: r() < 0.3,
       fix:
         r() < 0.15
@@ -40,6 +43,8 @@ function randomEvent(r: () => number): CalcEvent {
     tax: Math.floor(r() * 1000000),
     net: Math.floor(r() * 10000000),
     rate: r() < 0.3 ? '' : Math.floor(r() * 300000),
+    rate2: r() < 0.3 ? '' : Math.floor(r() * 200000),
+    rate3: r() < 0.3 ? '' : Math.floor(r() * 100000),
     ratio: r() < 0.3 ? '' : Math.floor(r() * 100),
     cap: r() < 0.3 ? '' : Math.floor(r() * 600000),
     unit: r() < 0.2 ? '' : [1000, 10000, 100000][Math.floor(r() * 3)],
@@ -61,6 +66,75 @@ describe('정산 계산 — 옛 코드와 대조', () => {
   it('빈 행사도 터지지 않는다', () => {
     expect(compute({})).toEqual(legacyCompute({}))
     expect(compute({ members: [] })).toEqual(legacyCompute({ members: [] }))
+  })
+})
+
+describe('일급 세 단계 — 2026-12-11 규정안', () => {
+  /* 규정안에 붙어 있던 두 행사의 표를 그대로 넣고 합계를 맞춰본다.
+     「셋업일·행사 당일은 각각 산정」이라 한 사람이 정상 1일 +
+     부분 1일 인 경우가 흔하다. 그 경우가 틀리면 여기서 걸린다. */
+
+  /** 일급만 보려고 사례비 재원을 넉넉히 두고 fix 는 비워 둔다. */
+  function dayOnly(members: CalcMember[]): number {
+    return compute({ mode: 'net', net: 100_000_000, ratio: 100, members })
+      .dayTotal
+  }
+
+  it('명성교회 VISION & NEWSONG — 155만', () => {
+    expect(
+      dayOnly([
+        { days: 2 }, //            현영  셋업 15 + 당일 15
+        { days: 2 }, //            나연  셋업 15 + 당일 15
+        { days: 1, d2: 1 }, //     현빈  셋업 10 + 당일 15
+        { d2: 2 }, //              준철  셋업 10 + 당일 10
+        { days: 1 }, //            어진  당일 15
+        { days: 1 }, //            재훈  당일 15
+        { d2: 1 }, //              연훈  당일 10
+        { d2: 1 }, //              세훈  당일 10
+      ]),
+    ).toBe(1_550_000)
+  })
+
+  it('은구 마약 예방 콘서트 — 80만', () => {
+    expect(
+      dayOnly([
+        { days: 1 }, //  현영
+        { days: 1 }, //  나연
+        { days: 1 }, //  준철
+        { days: 1 }, //  연훈
+        { d2: 1 }, //    현빈  부분 참석
+        { d2: 1 }, //    수빈  부분 참석
+      ]),
+    ).toBe(800_000)
+  })
+
+  it('단순 방문은 어느 칸에도 안 들어간다 — 0원', () => {
+    expect(dayOnly([{ days: 0, d2: 0, d3: 0 }])).toBe(0)
+    expect(dayOnly([{}])).toBe(0)
+  })
+
+  it('예외적 지원은 5만이다', () => {
+    expect(dayOnly([{ d3: 1 }])).toBe(50_000)
+    expect(dayOnly([{ days: 1, d2: 1, d3: 1 }])).toBe(300_000)
+  })
+
+  it('옛 정산은 전부 정상 참석으로 읽는다', () => {
+    /* d2·d3 가 없던 시절 자료다. 숫자가 달라지면 지난 정산이 흔들린다. */
+    expect(dayOnly([{ days: 3 }])).toBe(450_000)
+    expect(dayOnly([{ w: true }])).toBe(150_000)
+  })
+
+  it('단가는 행사마다 고칠 수 있다 — 재훈님 12만 구간이 아직 열려 있다', () => {
+    const c = compute({
+      mode: 'net',
+      net: 100_000_000,
+      ratio: 100,
+      rate: 150_000,
+      rate2: 120_000,
+      rate3: 50_000,
+      members: [{ days: 1, d2: 1 }],
+    })
+    expect(c.dayTotal).toBe(270_000)
   })
 })
 
