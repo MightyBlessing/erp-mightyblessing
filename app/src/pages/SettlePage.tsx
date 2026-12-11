@@ -35,6 +35,18 @@ const STATUS_LABEL: Record<string, string> = {
   rejected: '반려',
 }
 
+/* ─── 등급 설명은 칸 안에 적는다 (2026-12-11 규정안) ───
+   툴팁은 터치에서 안 뜨고, 뜨더라도 입력하는 순간에는 이미 늦다.
+   어느 칸에 넣을지 고르는 자리에 기준이 같이 보여야 한다. */
+const GRADE_HINT = [
+  '전체 일정 또는 업무상 정상 배정 일정 소화',
+  '불가피한 일부 일정 참석, 실질적인 업무 수행',
+  '부분 참석 인정이 어려운, 일부 보조·정리 업무 기여',
+] as const
+
+/** 단가를 칸 머리에 짧게. 150000 → 「15만」, 125000 → 「12.5만」. */
+const man = (v: number) => (v >= 10000 ? `${Math.round(v / 1000) / 10}만` : won(v))
+
 /** 정산표 옆 버튼으로 여는 칸. 빈 문자열이면 아무것도 안 열린 것. */
 type Panel = '' | 'chain' | 'conf' | 'help'
 
@@ -643,6 +655,7 @@ export function SettlePage() {
                   disabled={ro}
                   onChange={(e) => edit({ rate: Number(e.target.value) })}
                 />
+                <span style={{ fontSize: 11, color: 'var(--muted)', marginTop: 3, lineHeight: 1.4 }}>{GRADE_HINT[0]}</span>
               </div>
               <div className="field">
                 <label htmlFor="evRate2">부분 참석 일급</label>
@@ -655,6 +668,7 @@ export function SettlePage() {
                   disabled={ro}
                   onChange={(e) => edit({ rate2: Number(e.target.value) })}
                 />
+                <span style={{ fontSize: 11, color: 'var(--muted)', marginTop: 3, lineHeight: 1.4 }}>{GRADE_HINT[1]}</span>
               </div>
               <div className="field">
                 <label htmlFor="evRate3">예외적 지원 일급</label>
@@ -667,8 +681,13 @@ export function SettlePage() {
                   disabled={ro}
                   onChange={(e) => edit({ rate3: Number(e.target.value) })}
                 />
+                <span style={{ fontSize: 11, color: 'var(--muted)', marginTop: 3, lineHeight: 1.4 }}>{GRADE_HINT[2]}</span>
               </div>
             </div>
+            <p style={{ fontSize: 11, color: 'var(--muted)', marginTop: 3, lineHeight: 1.4 }}>
+              단순 방문(숙박 목적 방문 등, 실질적 업무 참여 없음)은 0원입니다 — 어느
+              칸에도 넣지 않습니다.
+            </p>
             <div className="row2">
               <div className="field">
                 <label htmlFor="evRatio">배정 비율 (%)</label>
@@ -762,21 +781,27 @@ export function SettlePage() {
                     {/* 2026-12-11 규정안: 하루마다 등급이 다르다.
                         셋업일과 당일을 각각 세기 때문에 한 사람이
                         정상 1일 + 부분 1일 인 경우가 흔하다. */}
-                    <th style={{ textAlign: 'center' }} title={`정상 참석 · ${won(c.rate)}`}>
-                      정상
-                      <br />
-                      일수
-                    </th>
-                    <th style={{ textAlign: 'center' }} title={`부분 참석 · ${won(c.rate2)}`}>
-                      부분
-                      <br />
-                      일수
-                    </th>
-                    <th style={{ textAlign: 'center' }} title={`예외적 지원 · ${won(c.rate3)}`}>
-                      예외
-                      <br />
-                      일수
-                    </th>
+                    {(
+                      [
+                        ['정상', c.rate],
+                        ['부분', c.rate2],
+                        ['예외', c.rate3],
+                      ] as const
+                    ).map(([label, rate], gi) => (
+                      <th
+                        key={label}
+                        style={{ textAlign: 'center' }}
+                        title={`${label === '예외' ? '예외적 지원' : label + ' 참석'} · ${won(rate)}\n${GRADE_HINT[gi]}`}
+                      >
+                        {label}
+                        <br />
+                        일수
+                        <br />
+                        <span style={{ fontSize: 11, fontWeight: 400, color: 'var(--muted)' }}>
+                          {man(rate)}
+                        </span>
+                      </th>
+                    ))}
                     <th>비고</th>
                     <th className="num">당일 일급</th>
                     <th className="num">준비 사례비</th>

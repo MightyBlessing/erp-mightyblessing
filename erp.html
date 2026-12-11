@@ -263,6 +263,7 @@ try{
   .row3{display:grid; grid-template-columns:1fr 1fr 1fr; gap:10px}
   @media(max-width:620px){ .row3{grid-template-columns:1fr} }
   .hint{font-size:11.5px; color:var(--muted); margin:-5px 0 11px}
+  .gradefee{font-size:11px; font-weight:400; color:var(--muted)}
 
   .seg{display:flex; border:1px solid var(--line); border-radius:6px; overflow:hidden}
   .seg button{flex:1; border:0; background:var(--paper); color:var(--muted); font-family:inherit;
@@ -755,6 +756,12 @@ try{
   var $=function(s,r){return (r||document).querySelector(s);};
   var app=$('#app');
   var won=function(n){return Math.round(n||0).toLocaleString('ko-KR')+'원';};
+  /* 단가를 칸 머리에 짧게. 150000 → 「15만」, 125000 → 「12.5만」. */
+  var manShort=function(n){n=Math.round(n||0);return n>=10000?(Math.round(n/1000)/10)+'만':won(n);};
+  /* 등급 기준은 2026-12-11 규정안 그대로. 고르는 자리에 같이 보여야 한다. */
+  var GRADE_HINT=['전체 일정 또는 업무상 정상 배정 일정 소화',
+    '불가피한 일부 일정 참석, 실질적인 업무 수행',
+    '부분 참석 인정이 어려운, 일부 보조·정리 업무 기여'];
   var esc=function(s){return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');};
   var clone=function(o){ try{ return JSON.parse(JSON.stringify(o||{})); }catch(e){ return {}; } };
   var num=function(v,d){var n=parseFloat(v);return isNaN(n)?(d||0):n;};
@@ -5111,6 +5118,8 @@ try{
           '<div class="row3">'+fld('number','rate','정상 참석 일급',ev.rate,dis)+
             fld('number','rate2','부분 참석 일급',ev.rate2,dis)+
             fld('number','rate3','예외적 지원 일급',ev.rate3,dis)+'</div>'+
+          '<p class="hint" style="margin:-6px 0 10px">정상 '+GRADE_HINT[0]+' · 부분 '+GRADE_HINT[1]+
+            ' · 예외 '+GRADE_HINT[2]+'. 단순 방문(숙박 목적 방문 등, 실질적 업무 참여 없음)은 0원 — 어느 칸에도 넣지 않습니다.</p>'+
           '<div class="row2">'+fld('number','ratio','배정 비율 (%)',ev.ratio,dis)+'</div>'+
           '<div class="row2">'+fld('number','cap','준비 사례비 1인 상한',ev.cap,dis)+
             '<div class="field"><label for="unit">배분 단위 (내림)</label><select id="unit"'+dis+'>'+
@@ -5128,9 +5137,9 @@ try{
           '</div>',
           {open:false, sum:chain.length?(chain[chain.length-1][0]+' '+chain[chain.length-1][1]):''})+
         '<section class="card"><h2>정산표</h2><div class="scroll"><table>'+
-          '<thead><tr><th>팀원</th><th>사전 준비 및 실제 기여</th><th>공연 당일 역할</th><th style="text-align:center" title="정상 참석">정상<br>일수</th>'+
-          '<th style="text-align:center" title="부분 참석">부분<br>일수</th>'+
-          '<th style="text-align:center" title="예외적 지원">예외<br>일수</th>'+
+          '<thead><tr><th>팀원</th><th>사전 준비 및 실제 기여</th><th>공연 당일 역할</th><th style="text-align:center" title="정상 참석 · '+won(c.rate)+'&#10;'+GRADE_HINT[0]+'">정상<br>일수<br><span class="gradefee">'+manShort(c.rate)+'</span></th>'+
+          '<th style="text-align:center" title="부분 참석 · '+won(c.rate2)+'&#10;'+GRADE_HINT[1]+'">부분<br>일수<br><span class="gradefee">'+manShort(c.rate2)+'</span></th>'+
+          '<th style="text-align:center" title="예외적 지원 · '+won(c.rate3)+'&#10;'+GRADE_HINT[2]+'">예외<br>일수<br><span class="gradefee">'+manShort(c.rate3)+'</span></th>'+
           '<th>비고</th>'+
           '<th class="num">당일 일급</th><th class="num">준비 사례비</th><th class="num">지급액</th><th></th></tr></thead>'+
           '<tbody>'+rows+'</tbody><tfoot><tr><td colspan="5">합계 · 참가 '+c.workedCount+'일</td>'+
