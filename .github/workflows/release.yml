@@ -1,0 +1,71 @@
+name: ERP release
+on:
+  workflow_dispatch:
+    inputs:
+      revision:
+        description: Previously deployed main commit
+        required: true
+      digest:
+        description: Previously deployed ECR image digest
+        required: true
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: erp-production
+  cancel-in-progress: false
+jobs:
+  release:
+    if: vars.ERP_PRODUCTION_ENABLED == 'true' && github.ref == 'refs/heads/main'
+    environment: production
+    permissions:
+      id-token: write
+      contents: read
+    runs-on: ubuntu-latest
+    env:
+      ERP_PLATFORM: ${{ vars.ERP_PLATFORM }}
+      AWS_REGION: ${{ vars.ERP_AWS_REGION }}
+      ERP_REPOSITORY: ${{ vars.ERP_ECR_REPOSITORY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: 24}
+      - run: ./scripts/verify
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.ERP_DEPLOY_ROLE }}
+          aws-region: ${{ env.AWS_REGION }}
+      - uses: aws-actions/amazon-ecr-login@v2
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - name: Publish release image
+        if: github.event_name == 'push'
+        run: |
+          docker buildx build --platform "${{ vars.ERP_PLATFORM }}" --label "org.opencontainers.image.revision=$GITHUB_SHA" --tag "$ERP_REPOSITORY:$GITHUB_SHA" --push --metadata-file /tmp/erp-image.json .
+      - name: Deploy and verify
+        env:
+          RESTORE_SHA: ${{ inputs.revision }}
+          RESTORE_DIGEST: ${{ inputs.digest }}
+          INSTANCE_ID: ${{ vars.ERP_INSTANCE_ID }}
+          SSM_DOCUMENT: ${{ vars.ERP_SSM_DOCUMENT }}
+        run: |
+          revision="$GITHUB_SHA"
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            revision="$RESTORE_SHA"
+            digest="$RESTORE_DIGEST"
+            [[ "$revision" =~ ^[0-9a-f]{40}$ && "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          else
+            [[ "$(git ls-remote origin refs/heads/main | cut -f1)" == "$GITHUB_SHA" ]] || exit 0
+          digest=$(jq -er '."containerimage.digest"' /tmp/erp-image.json)
+          fi
+          docker pull --platform "$ERP_PLATFORM" "$ERP_REPOSITORY@$digest"
+          ./scripts/test-image "$ERP_REPOSITORY@$digest"
+          params=$(jq -nc --arg d "$digest" --arg s "$revision" '{Digest:[$d],Revision:[$s]}')
+          id=$(aws ssm send-command --instance-ids "$INSTANCE_ID" --document-name "$SSM_DOCUMENT" --parameters "$params" --query Command.CommandId --output text)
+          for i in {1..120}; do
+            state=$(aws ssm get-command-invocation --command-id "$id" --instance-id "$INSTANCE_ID" --query Status --output text 2>/dev/null || true)
+            case "$state" in Success) exit 0;; Failed|TimedOut|Cancelled|Cancelling) echo "$state"; exit 1;; esac
+            sleep 5
+          done
+          exit 1

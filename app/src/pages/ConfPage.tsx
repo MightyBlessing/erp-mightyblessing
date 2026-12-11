@@ -7,7 +7,7 @@ import { put } from '../services/docs'
 import { readImage, trimImage, trimWide } from '../features/img'
 import { LISTS, parseList, useLists, type ListKey } from '../features/conf/lists'
 import { SLACK_EV, appLink, type SlackConf } from '../features/slack/conf'
-import { fnUrl, here, loadChannels, slackSay, type SlackChannel } from '../features/slack/send'
+import { here, loadChannels, slackSay, type SlackChannel } from '../features/slack/send'
 import { confTabs, paths, type ConfTab } from '../routes/paths'
 
 export function ConfPage() {
@@ -146,18 +146,9 @@ function SlackTab() {
 
   /* 아직 저장 안 하고 눌러보는 사람이 많다. 화면에 적힌 주소로 바로 쏜다. */
   async function test() {
-    const typed = (sl.hook ?? '').trim()
-    if (!typed && !saved?.hook && !fnUrl()) {
-      setErr('웹후크 주소를 먼저 넣어주세요')
-      return
-    }
-    if (typed && !typed.startsWith('https://hooks.slack.com/')) {
-      setErr('슬랙 웹후크 주소는 https://hooks.slack.com/ 으로 시작합니다')
-      return
-    }
     setBusy(true)
     setErr('')
-    await slackSay(
+    const sent = await slackSay(
       sl,
       'test',
       {
@@ -174,11 +165,10 @@ function SlackTab() {
         link: appLink(sl, here(), ''),
         cta: 'ERP 열기',
       },
-      /* 저장 안 된 주소는 함수가 모른다. 그 주소로 바로 쏜다. */
-      typed && typed !== saved?.hook ? typed : undefined,
     )
     setBusy(false)
-    say('보냈습니다. 슬랙 채널을 확인해 주세요')
+    if (sent) say('보냈습니다. 슬랙 채널을 확인해 주세요')
+    else setErr('전송에 실패했습니다. 서버의 Slack 설정을 확인해 주세요.')
   }
 
   return (
@@ -190,39 +180,7 @@ function SlackTab() {
         붙습니다.
       </p>
 
-      <div className="field">
-        <label htmlFor="slHook">들어오는 웹후크 주소</label>
-        <input
-          id="slHook"
-          type="url"
-          value={sl.hook ?? ''}
-          disabled={!isAdmin}
-          placeholder="https://hooks.slack.com/services/..."
-          onChange={(e) => set({ hook: e.target.value })}
-        />
-      </div>
-      <p className="hint" style={{ margin: '-4px 0 14px' }}>
-        슬랙 → 앱 → Incoming Webhooks 에서 채널을 고르고 받은 주소입니다.{' '}
-        <b>이 주소를 아는 사람은 그 채널에 글을 쓸 수 있으니</b> 공개된 곳에
-        두지 마세요.
-      </p>
-
-      <div className="field">
-        <label htmlFor="slHook2">돈 알림만 따로 받을 주소 (선택)</label>
-        <input
-          id="slHook2"
-          type="url"
-          value={sl.hook2 ?? ''}
-          disabled={!isAdmin}
-          placeholder="비워두면 위 채널로 같이 갑니다"
-          onChange={(e) => set({ hook2: e.target.value })}
-        />
-      </div>
-      <p className="hint" style={{ margin: '-4px 0 14px' }}>
-        여기를 채우면 <b>지급 예정 · 지급 완료 · 정산 완료</b>는 이 채널로
-        갑니다. 결재는 위 채널로 갑니다. 돈 이야기를 따로 두고 싶을 때 쓰세요.
-      </p>
-
+      <p>알림 채널의 웹후크는 ERP 서버에서 관리합니다.</p>
       <div className="field">
         <label htmlFor="slCmd">지출 올리는 채널</label>
         <input

@@ -19,6 +19,7 @@ export type ApprovalKind = 'accounting' | 'ceo' | 'confirm' | 'paid' | 'reject'
 export type Role = 'accounting' | 'ceo' | 'member'
 
 export interface ApprovalRec {
+  round?: string
   eventId: string
   kind: ApprovalKind
   uid: string
@@ -63,10 +64,10 @@ export function payeeCount(ev: CalcEvent): number {
 }
 
 export function progress(
-  ev: CalcEvent & { id?: string; status?: string; members?: CalcMember[] },
+  ev: CalcEvent & { approvalRound?: string; id?: string; status?: string; members?: CalcMember[] },
   { roles, approvals, confirmUids }: ProgressInput,
 ): ProgressOut {
-  const list = [...approvals].sort((a, b) =>
+  const list = approvals.filter(a => !ev.approvalRound || a.round === ev.approvalRound).sort((a, b) =>
     (a.at ?? '') < (b.at ?? '') ? -1 : 1,
   )
   const acc = Object.keys(roles).filter((u) => roles[u] === 'accounting')

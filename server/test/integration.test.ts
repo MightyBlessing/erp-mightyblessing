@@ -1,0 +1,746 @@
+import { before, after, test } from 'node:test'
+import assert from 'node:assert/strict'
+import { createHmac } from 'node:crypto'
+import { S3Client, CreateBucketCommand } from '@aws-sdk/client-s3'
+import { migrate, pool } from '../db.ts'
+import { createApp } from '../index.ts'
+import { digest } from '../auth.ts'
+
+let app, server, base, cookie
+const email = 'tester@mightyblessing.com'
+async function request(path, method = 'GET', body?, headers = {}) {
+  return fetch(base + path, {
+    method,
+    headers: {
+      cookie: cookie || '',
+      ...(body && { 'content-type': 'application/json' }),
+      ...headers,
+    },
+    body: body && JSON.stringify(body),
+  })
+}
+before(async () => {
+  assert.equal(new URL(process.env.DATABASE_URL).pathname, '/erp_verify')
+  await migrate()
+  await migrate()
+  const s3 = new S3Client({
+    endpoint: process.env.S3_ENDPOINT,
+    forcePathStyle: true,
+  })
+  await s3.send(
+    new CreateBucketCommand({ Bucket: process.env.EVIDENCE_BUCKET }),
+  )
+  app = createApp()
+  server = app.listen(0, '127.0.0.1')
+  await new Promise((resolve) => server.once('listening', resolve))
+  base = 'http://127.0.0.1:' + server.address().port
+})
+after(async () => {
+  await app?.locals.closeChanges()
+  server?.closeAllConnections()
+  await new Promise((r) => server.close(r))
+  await pool.end()
+})
+test('로그인, OTP 재사용 차단, 문서 충돌, 파일 원본, MCP와 로그아웃', async () => {
+  assert.equal((await request('/api/docs/events')).status, 401)
+  const hash = createHmac('sha256', process.env.AUTH_SECRET)
+    .update(email + '123456')
+    .digest('hex')
+  await pool.query(
+    "insert into login_challenges(email,digest,link_digest,expires) values($1,$2,$3,now()+interval '1 minute')",
+    [email, hash, digest('test')],
+  )
+  const login = await request('/api/auth/verify', 'POST', {
+    email,
+    code: '123456',
+  })
+  assert.equal(login.status, 200)
+  cookie = login.headers.get('set-cookie').split(';')[0]
+  assert.equal(
+    (await request('/api/auth/verify', 'POST', { email, code: '123456' }))
+      .status,
+    401,
+  )
+  const { user } = await login.json()
+  assert.equal(
+    (await request('/api/docs/config/roles', 'PUT', { data: {} })).status,
+    403,
+  )
+  assert.equal(
+    (
+      await request('/api/docs/profiles/' + user.id, 'PUT', {
+        data: { name: 'tester' },
+      })
+    ).status,
+    200,
+  )
+  assert.equal(
+    (
+      await request('/api/docs/profiles/' + user.id, 'PUT', {
+        data: { name: 'stale' },
+      })
+    ).status,
+    409,
+  )
+  const file = await fetch(base + '/api/evidence/example', {
+    method: 'PUT',
+    body: 'example',
+    headers: { cookie, 'content-type': 'text/plain' },
+  })
+  assert.equal(file.status, 201)
+  const { path } = await file.json()
+  const key = encodeURIComponent(path)
+  const { url } = await (await request('/api/evidence?path=' + key)).json()
+  assert.equal(await (await fetch(url)).text(), 'example')
+  assert.equal(
+    (await request('/api/evidence?path=' + key, 'DELETE')).status,
+    204,
+  )
+  const tools = await request(
+    '/api/mcp',
+    'POST',
+    { jsonrpc: '2.0', id: 1, method: 'tools/list' },
+    { authorization: 'Bearer testtoken' },
+  )
+  assert.equal((await tools.json()).result.tools.length, 4)
+  assert.equal((await request('/api/logout', 'POST', {})).status, 204)
+  assert.equal((await request('/api/docs/events')).status, 401)
+})
+
+test('정산 결재 순서와 중복 지급의 원자성', async () => {
+  async function member(name) {
+    const uid = (
+      await pool.query(
+        'insert into members(email,name) values($1,$2) returning uid',
+        [name + '@example.test', name],
+      )
+    ).rows[0].uid
+    await pool.query(
+      "insert into sessions values($1,$2,now()+interval '1 hour')",
+      [digest(name), uid],
+    )
+    return { uid, cookie: 'erp_session=' + name }
+  }
+  const a = await member('acct1'),
+    b = await member('acct2'),
+    ceo = await member('ceo'),
+    t = await member('team')
+  async function seed(col, id, data) {
+    await pool.query('insert into docs(collection,id,data) values($1,$2,$3)', [
+      col,
+      id,
+      data,
+    ])
+  }
+  await seed('config', 'roles', {
+    map: { [a.uid]: 'accounting', [b.uid]: 'accounting', [ceo.uid]: 'ceo' },
+  })
+  await seed('people', 'one', { uid: t.uid })
+  await seed('banks', 'main-bank', { name: 'test' })
+  await seed('events', 'show', {
+    status: 'submitted',
+    rev: 2000000,
+    members: [{ n: 'team', pid: 'one', days: 1 }],
+  })
+  async function approve(m, kind) {
+    return request(
+      '/api/docs/approvals/show__' + kind + '__' + m.uid,
+      'PUT',
+      { data: { eventId: 'show', kind, uid: m.uid } },
+      { cookie: m.cookie },
+    )
+  }
+  assert.equal((await approve(ceo, 'ceo')).status, 403)
+  assert.equal((await approve(a, 'accounting')).status, 200)
+  assert.equal((await approve(t, 'confirm')).status, 403)
+  assert.equal((await approve(b, 'accounting')).status, 200)
+  assert.equal((await approve(t, 'confirm')).status, 200)
+  assert.equal((await approve(ceo, 'ceo')).status, 200)
+  async function pay(bank) {
+    return request(
+      '/api/pay/events/show',
+      'POST',
+      { bank, on: '2026-12-12' },
+      { cookie: a.cookie },
+    )
+  }
+  assert.equal((await pay('missing')).status, 400)
+  assert.equal(
+    (
+      await pool.query(
+        "select data->>'status' s from docs where collection='events' and id='show'",
+      )
+    ).rows[0].s,
+    'submitted',
+  )
+  const [first, second] = await Promise.all([
+    pay('main-bank'),
+    pay('main-bank'),
+  ])
+  assert.equal(first.status, 200)
+  assert.equal(second.status, 200)
+  assert.equal(
+    (
+      await pool.query(
+        "select * from docs where collection='ledger' and data->>'src'='ev:show'",
+      )
+    ).rowCount,
+    1,
+  )
+})
+
+test('신·구 ERP에서 쿠키 세션 공유 및 직링크 새로고침', async () => {
+  const { chromium } = await import('playwright')
+  const { existsSync } = await import('node:fs')
+  const chrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
+  const browser = await chromium.launch({
+    executablePath: existsSync(chrome) ? chrome : undefined,
+  })
+  try {
+    const ctx = await browser.newContext()
+    const called = []
+    ctx.on('request', (r) => called.push(r.url()))
+    await ctx.addCookies([{ name: 'erp_session', value: 'team', url: base }])
+    const page = await ctx.newPage()
+    await page.goto(base + '/settle/show', { waitUntil: 'domcontentloaded' })
+    await page.waitForSelector('.main')
+    assert.equal(new URL(page.url()).pathname, '/settle/show')
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await page.waitForSelector('.main')
+    await pool.query(
+      "insert into docs(collection,id,data) values('docs','print-test',$1)",
+      [
+        {
+          type: 'official',
+          title: '공문 출력 검증',
+          subject: '공문 출력 검증',
+          status: 'approved',
+          steps: [{ uid: 'team', state: 'approved' }],
+        },
+      ],
+    )
+    await page.goto(base + '/docs/d/print-test', {
+      waitUntil: 'domcontentloaded',
+    })
+    const download = page.waitForEvent('download', { timeout: 15000 })
+    await page
+      .getByRole('button', { name: 'PDF 저장' })
+      .click({ timeout: 8000 })
+    const pdf = await download
+    const bytes = await (
+      await import('node:fs/promises')
+    ).readFile(await pdf.path())
+    assert.equal(bytes.subarray(0, 5).toString(), '%PDF-')
+    await page.goto(base + '/old/', { waitUntil: 'domcontentloaded' })
+    await page.waitForFunction(
+      () =>
+        document.body.innerText.includes('로그아웃') ||
+        document.body.innerText.includes('대시보드'),
+    )
+    assert.equal(
+      called.some((url) => /supabase\.co|vercel\.app/.test(url)),
+      false,
+    )
+  } finally {
+    await browser.close()
+  }
+})
+
+test('메일 발송·외부 허용 명단·링크 한 번 사용', async () => {
+  const { SMTPServer } = await import('smtp-server')
+  const messages = []
+  const smtp = new SMTPServer({
+    authOptional: true,
+    disabledCommands: ['STARTTLS'],
+    onData(stream, session, callback) {
+      let text = ''
+      stream.on('data', (chunk) => (text += chunk))
+      stream.on('end', () => {
+        messages.push(text)
+        callback()
+      })
+    },
+  })
+  await new Promise((r) => smtp.listen(0, '127.0.0.1', r))
+  process.env.SMTP_URL = 'smtp://127.0.0.1:' + smtp.server.address().port
+  process.env.MAIL_FROM = 'erp@example.test'
+  try {
+    const email = 'external@example.test'
+    assert.equal(
+      (await request('/api/auth/email', 'POST', { email })).status,
+      202,
+    )
+    assert.equal(messages.length, 0)
+    await pool.query('insert into allowed_emails(email) values($1)', [email])
+    assert.equal(
+      (await request('/api/auth/email', 'POST', { email })).status,
+      202,
+    )
+    assert.equal(messages.length, 1)
+    const decoded = Buffer.from(
+      messages[0]
+        .split(/\r?\n\r?\n/)
+        .slice(1)
+        .join('\n')
+        .trim(),
+      'base64',
+    ).toString()
+    const link =
+      /email_token=([\w-]+)/.exec(decoded)?.[1] ||
+      /email_token=([\w-]+)/.exec(
+        messages[0].replace(/=\r?\n/g, '').replace(/=3D/g, '='),
+      )?.[1]
+    assert.ok(link)
+    assert.equal(
+      (await request('/api/auth/verify', 'POST', { link })).status,
+      200,
+    )
+    assert.equal(
+      (await request('/api/auth/verify', 'POST', { link })).status,
+      401,
+    )
+  } finally {
+    await new Promise((r) => smtp.close(r))
+  }
+})
+
+test('Slack 이벤트 서명, 동일 이벤트 중복, 한국시간 예약 슬롯', async () => {
+  process.env.SLACK_SIGNING_SECRET = 'local-test-signing-key'
+  const ts = String(Math.floor(Date.now() / 1000))
+  const body = JSON.stringify({
+    type: 'event_callback',
+    event_id: 'test-event',
+    event: { type: 'message', text: '지출 검증' },
+  })
+  const signature =
+    'v0=' +
+    createHmac('sha256', process.env.SLACK_SIGNING_SECRET)
+      .update('v0:' + ts + ':' + body)
+      .digest('hex')
+  async function post(sig) {
+    return fetch(base + '/api/slack/events', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-slack-request-timestamp': ts,
+        'x-slack-signature': sig,
+      },
+      body,
+    })
+  }
+  assert.equal((await post('')).status, 401)
+  assert.equal((await post(signature)).status, 200)
+  assert.equal((await post(signature)).status, 200)
+  assert.equal(
+    (await pool.query("select * from slack_jobs where id='test-event'"))
+      .rowCount,
+    1,
+  )
+  await pool.query("update slack_jobs set done=true where id='test-event'")
+  const { tick } = await import('../jobs.ts')
+  const monday = new Date('2026-12-14T00:01:00Z')
+  // No external Slack call when this fixture has no webhook or bot credentials.
+  await tick(monday).catch(() => {})
+  await tick(monday).catch(() => {})
+  await tick(new Date('2026-12-13T00:00:00Z')).catch(() => {})
+  const kinds = (
+    await pool.query(
+      "select id from slack_jobs where kind in ('nag','digest') order by id",
+    )
+  ).rows.map((r) => r.id)
+  assert.deepEqual(kinds, [
+    'digest2026-12-13T09',
+    'digest2026-12-14T09',
+    'nag2026-12-14T09',
+  ])
+})
+
+test('데이터·파일 이관 미리보기와 재실행 및 누락 감지', async () => {
+  const { transfer } = await import('../transfer.ts')
+  const fs = await import('node:fs/promises')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const dir = await fs.mkdtemp(join(tmpdir(), 'erp-fixture-'))
+  try {
+    const tables = {}
+    for (const [table, cols] of Object.entries({
+      members: 'uid,email,name,role,created_at',
+      google_identities: 'subject,uid',
+      allowed_emails: 'email,note,created_at',
+      docs: 'collection,id,data,updated_at,updated_by',
+    })) {
+      const fields = cols
+        .split(',')
+        .map((c) =>
+          c.endsWith('_at')
+            ? 'to_char(' +
+              c +
+              ' at time zone \'UTC\',\'YYYY-MM-DD"T"HH24:MI:SS.US"Z"\') as ' +
+              c
+            : c,
+        )
+      tables[table] = (
+        await pool.query('select ' + fields.join(',') + ' from ' + table)
+      ).rows
+    }
+    const bytes = Buffer.from('증빙 원본'),
+      sha256 = digest(bytes)
+    const file = {
+      path: 'old/example',
+      bytes: bytes.length,
+      sha256,
+      owner_uid: tables.members[0].uid,
+      content_type: 'text/plain',
+    }
+    tables.docs.push({
+      collection: 'docs',
+      id: 'imported',
+      updated_by: file.owner_uid,
+      updated_at: '2026-12-12T00:00:00.000Z',
+      data: { attachments: [{ p: file.path, n: 'old.txt' }] },
+    })
+    const snapshot = { format: 1, tables, files: [file] }
+    await fs.mkdir(join(dir, 'objects'))
+    await fs.writeFile(join(dir, 'manifest.json'), JSON.stringify(snapshot))
+    await fs.writeFile(join(dir, 'objects', sha256), bytes)
+    await transfer(dir, 'preview')
+    assert.equal(
+      (await pool.query("select 1 from docs where id='imported'")).rowCount,
+      0,
+    )
+    await transfer(dir, 'apply')
+    await transfer(dir, 'apply')
+    await transfer(dir, 'verify')
+    await fs.writeFile(
+      join(dir, 'manifest.json'),
+      JSON.stringify({ ...snapshot, files: [] }),
+    )
+    await assert.rejects(transfer(dir, 'verify'), /Missing evidence/)
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('Google OIDC 콜백 상태·검증 메일·기존 UID 유지', async () => {
+  const oidc = await import('openid-client')
+  const { generateKeyPairSync, sign } = await import('node:crypto')
+  const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 })
+  const provider = new oidc.Configuration(
+    {
+      issuer: 'https://issuer.example.test',
+      authorization_endpoint: 'https://issuer.example.test/auth',
+      token_endpoint: 'https://issuer.example.test/token',
+    },
+    'local-client',
+    'secret',
+  )
+  let verified = true
+  provider[oidc.customFetch] = async (_url, options) => {
+    assert.ok(new URLSearchParams(options.body.toString()).get('code_verifier'))
+    const now = Math.floor(Date.now() / 1000)
+    const claims = {
+      sub: 'subject',
+      iss: 'https://issuer.example.test',
+      aud: 'local-client',
+      exp: now + 60,
+      iat: now,
+      email,
+      email_verified: verified,
+    }
+    const body = [{ alg: 'RS256' }, claims]
+      .map((obj) => Buffer.from(JSON.stringify(obj)).toString('base64url'))
+      .join('.')
+    const jwt =
+      body +
+      '.' +
+      sign('RSA-SHA256', Buffer.from(body), privateKey).toString('base64url')
+    return Response.json({
+      token_type: 'Bearer',
+      access_token: 'opaque',
+      expires_in: 60,
+      id_token: jwt,
+    })
+  }
+  const oauth = createApp({ googleProvider: async () => provider }).listen(
+    0,
+    '127.0.0.1',
+  )
+  await new Promise((r) => oauth.once('listening', r))
+  const host = 'http://127.0.0.1:' + oauth.address().port
+  try {
+    async function flow() {
+      const start = await fetch(host + '/api/auth/google', {
+        redirect: 'manual',
+      })
+      const location = new URL(start.headers.get('location')),
+        state = location.searchParams.get('state')
+      assert.equal(location.searchParams.get('code_challenge_method'), 'S256')
+      return fetch(
+        host + '/api/auth/google/callback?code=sample&state=' + state,
+        {
+          redirect: 'manual',
+          headers: { cookie: start.headers.get('set-cookie').split(';')[0] },
+        },
+      )
+    }
+    const response = await flow()
+    assert.equal(response.status, 302)
+    const session = response.headers
+      .getSetCookie()
+      .find((c) => c.startsWith('erp_session='))
+      .split(';')[0]
+    const current = await (
+      await fetch(host + '/api/session', { headers: { cookie: session } })
+    ).json()
+    assert.equal(
+      current.user.id,
+      (await pool.query('select uid from members where email=$1', [email]))
+        .rows[0].uid,
+    )
+    verified = false
+    assert.equal((await flow()).status, 403)
+  } finally {
+    oauth.closeAllConnections()
+    await new Promise((r) => oauth.close(r))
+  }
+})
+
+test('서명된 Slack 영수증이 기존 사용자 지출결의서와 증빙으로 한 번 이관됨', async () => {
+  const { receiptToExpense } = await import('../slack.ts')
+  const orig = globalThis.fetch,
+    oldToken = process.env.SLACK_BOT_TOKEN
+  process.env.SLACK_BOT_TOKEN = 'local-only'
+  await pool.query(
+    "insert into docs(collection,id,data) values('config','slack',$1) on conflict(collection,id) do update set data=excluded.data",
+    [{ cmdCh: 'receipts' }],
+  )
+  const messages = []
+  globalThis.fetch = async (url, options) => {
+    const u = new URL(url)
+    if (u.hostname === 'files.slack.com') return new Response('receipt bytes')
+    if (u.hostname === 'slack.com') {
+      if (u.pathname.endsWith('/users.info'))
+        return Response.json({ ok: true, user: { profile: { email } } })
+      if (u.pathname.endsWith('/conversations.info'))
+        return Response.json({ ok: true, channel: { name: 'receipts' } })
+      if (u.pathname.endsWith('/chat.postMessage')) messages.push(options.body)
+      return Response.json({ ok: true })
+    }
+    return orig(url, options)
+  }
+  try {
+    const event = {
+      user: 'U0',
+      channel: 'C0',
+      text: '지출 테스트상점 12500 급식',
+      ts: '1000',
+      files: [
+        {
+          url_private: 'https://files.slack.com/file',
+          filetype: 'png',
+          name: 'receipt.png',
+          mimetype: 'image/png',
+        },
+      ],
+    }
+    await receiptToExpense(event, 'receipt-sample')
+    await receiptToExpense(event, 'receipt-sample')
+    const { rows } = await pool.query(
+      "select data from docs where collection='docs' and data->'fromSlack'->>'eventId'='receipt-sample'",
+    )
+    assert.equal(rows.length, 1)
+    assert.equal(rows[0].data.items[0].price, 12500)
+    assert.equal(messages.length, 1)
+    const { rows: files } = await pool.query(
+      "select * from evidence where content_type='image/png'",
+    )
+    assert.equal(files.length, 1)
+    assert.equal(files[0].owner_uid, rows[0].data.drafter)
+  } finally {
+    globalThis.fetch = orig
+    if (oldToken) process.env.SLACK_BOT_TOKEN = oldToken
+    else delete process.env.SLACK_BOT_TOKEN
+  }
+})
+
+test('15 MiB 한도와 증빙 삭제 권한', async () => {
+  const url = base + '/api/evidence/size-test'
+  const upload = (size) =>
+    fetch(url, {
+      method: 'PUT',
+      headers: {
+        cookie: 'erp_session=team',
+        'content-type': 'application/octet-stream',
+      },
+      body: Buffer.alloc(size),
+    })
+  const accepted = await upload(15 * 1024 * 1024)
+  assert.equal(accepted.status, 201)
+  assert.equal((await upload(15 * 1024 * 1024 + 1)).status, 413)
+  const path = encodeURIComponent((await accepted.json()).path)
+  assert.equal(
+    (
+      await request('/api/evidence?path=' + path, 'DELETE', undefined, {
+        cookie: 'erp_session=acct1',
+      })
+    ).status,
+    403,
+  )
+  const signed = await (
+    await request('/api/evidence?path=' + path, 'GET', undefined, {
+      cookie: 'erp_session=team',
+    })
+  ).json()
+  assert.equal(new URL(signed.url).searchParams.get('X-Amz-Expires'), '600')
+})
+
+test('SSE 재연결 뒤 다른 브라우저의 문서 수정·삭제 반영', async () => {
+  const { chromium } = await import('playwright')
+  const { existsSync } = await import('node:fs')
+  const chrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
+  const browser = await chromium.launch({
+    executablePath: existsSync(chrome) ? chrome : undefined,
+  })
+  try {
+    const ctx = await browser.newContext()
+    await ctx.addCookies([{ name: 'erp_session', value: 'team', url: base }])
+    const page = await ctx.newPage()
+    await page.goto(base, { waitUntil: 'domcontentloaded' })
+    await page.evaluate(async () => {
+      window.seen = []
+      window.erpClient
+        .channel('test')
+        .on('changes', {}, (e) =>
+          window.seen.push([e.eventType, (e.new || e.old).id]),
+        )
+        .subscribe()
+      await window.erpClient
+        .from('docs')
+        .select('id,data')
+        .eq('collection', 'people')
+    })
+    const writer = { cookie: 'erp_session=acct2' }
+    const path = '/api/docs/people/live-test'
+    const saved = await request(
+      path,
+      'PUT',
+      { data: { name: 'first' } },
+      writer,
+    )
+    assert.equal(saved.status, 200)
+    await page.waitForFunction(() =>
+      window.seen.some((e) => e[1] === 'live-test'),
+    )
+    await ctx.setOffline(true)
+    const updated = await request(
+      path,
+      'PUT',
+      { data: { name: 'second' }, version: (await saved.json()).version },
+      writer,
+    )
+    assert.equal(updated.status, 200)
+    assert.equal(
+      (
+        await request(
+          path,
+          'DELETE',
+          { version: (await updated.json()).version },
+          writer,
+        )
+      ).status,
+      204,
+    )
+    await ctx.setOffline(false)
+    await page.waitForFunction(
+      () => window.seen.some((e) => e[0] === 'DELETE' && e[1] === 'live-test'),
+      null,
+      { timeout: 12000 },
+    )
+  } finally {
+    await browser.close()
+  }
+})
+
+test('지급 후 수입 및 장부 동시 기록·재시도·삭제', async () => {
+  const path = '/api/receipts/show/r1',
+    data = { on: '2026-12-12', amt: 1000, bank: 'main-bank' }
+  const acct = { cookie: 'erp_session=acct1' }
+  assert.equal(
+    (await request(path, 'PUT', data, { cookie: 'erp_session=team' })).status,
+    403,
+  )
+  assert.equal(
+    (await request(path, 'PUT', { ...data, bank: 'missing' }, acct)).status,
+    400,
+  )
+  for (const result of await Promise.all([
+    request(path, 'PUT', data, acct),
+    request(path, 'PUT', data, acct),
+  ]))
+    assert.equal(result.status, 204)
+  const rows = () =>
+    pool.query(
+      "select * from docs where collection='ledger' and data->>'src'='rev:show:r1'",
+    )
+  assert.equal((await rows()).rowCount, 1)
+  assert.equal((await request(path, 'DELETE', undefined, acct)).status, 204)
+  assert.equal((await rows()).rowCount, 0)
+})
+
+test('원본 형식 내보내기와 독립 DB·버킷 복원 대조', async () => {
+  const { extract } = await import('../transfer.ts')
+  const { mkdtemp, readFile, rm } = await import('node:fs/promises')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const { execFile } = await import('node:child_process')
+  const { promisify } = await import('node:util')
+  const run = promisify(execFile)
+  const root = await mkdtemp(join(tmpdir(), 'mb-erp-transfer-')),
+    dir = join(root, 'snapshot')
+  try {
+    await pool.query(
+      "create schema auth; create schema storage; create view auth.users as select uid as id from members; create view auth.identities as select uid as user_id,subject as provider_id,jsonb_build_object('sub',subject) as identity_data,'google'::text as provider from google_identities; create table storage.objects(name text,owner uuid,owner_id text,metadata jsonb,bucket_id text)",
+    )
+    await pool.query(
+      "insert into storage.objects select path,owner_uid,null,jsonb_build_object('size',bytes,'mimetype',content_type),'evidence' from evidence",
+    )
+    process.env.SOURCE_DATABASE_URL = process.env.DATABASE_URL
+    process.env.SOURCE_STORAGE_ORIGIN = 'https://snapshot.example.test'
+    const s3 = new S3Client({
+      endpoint: process.env.S3_ENDPOINT,
+      forcePathStyle: true,
+    })
+    const { GetObjectCommand } = await import('@aws-sdk/client-s3')
+    await extract(dir, async (url) => {
+      const key = decodeURIComponent(
+        url.pathname.slice('/storage/v1/object/authenticated/evidence/'.length),
+      )
+      const object = await s3.send(
+        new GetObjectCommand({ Bucket: process.env.EVIDENCE_BUCKET, Key: key }),
+      )
+      return new Response(await object.Body.transformToByteArray())
+    })
+    const snapshot = JSON.parse(
+      await readFile(join(dir, 'manifest.json'), 'utf8'),
+    )
+    assert.ok(
+      snapshot.tables.members.length &&
+        snapshot.tables.docs.length &&
+        snapshot.files.length,
+    )
+    await pool.query('create database erp_restore')
+    const url = new URL(process.env.DATABASE_URL)
+    url.pathname = '/erp_restore'
+    const env = {
+      ...process.env,
+      DATABASE_URL: String(url),
+      EVIDENCE_BUCKET: 'erp-restored',
+    }
+    await s3.send(new CreateBucketCommand({ Bucket: env.EVIDENCE_BUCKET }))
+    await run(process.execPath, ['server/index.ts', 'migrate'], { env })
+    for (const mode of ['preview', 'apply', 'apply', 'verify'])
+      await run(process.execPath, ['server/transfer.ts', mode, dir], { env })
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})

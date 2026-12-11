@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { sb } from '../services/supabase'
+import { sb } from '../services/client'
 import { isDemo, demoMembers } from '../services/demo'
 import { useCollection, useDoc } from './useCollection'
 import type { Role } from '../features/settle/progress'

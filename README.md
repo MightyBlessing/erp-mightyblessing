@@ -1,52 +1,10 @@
 # 마이티블레싱 업무관리시스템
 
-마이티블레싱 내부 결재·정산 시스템. 단일 HTML 페이지 하나로 돌아간다.
+내부 전자결재·행사 정산·회계 ERP입니다. 이 브랜치는 React 화면과 기존 공문 화면을 같은 ERP 서버의 PostgreSQL·비공개 객체 저장소에 연결합니다.
 
-**운영 링크** — https://erp-mightyblessing-i7xj.vercel.app
-저장소는 Supabase. 로그인은 회사 Google 계정, 또는 메일 링크.
-어느 쪽이든 `@mightyblessing.com` 주소만 들어온다 (`allowed_emails` 에 넣은 외부 주소는 예외).
-
-Google 로그인을 켜려면 Google Cloud Console 에서 OAuth 클라이언트를 만들고
-승인된 리디렉션 URI 에 `https://<프로젝트>.supabase.co/auth/v1/callback` 을 넣은 뒤,
-Supabase → Authentication → Providers → Google 에 클라이언트 ID·보안 비밀을 넣는다.
-Workspace 라면 동의 화면을 '내부'로 두면 심사가 필요 없고 회사 계정만 쓸 수 있다.
-
-메일 링크는 통수 제한이 있다. Supabase 기본 발송기는 시간당 몇 통이라
-사람이 여럿이면 금방 막힌다. 커스텀 SMTP 를 붙여야 메일 본문도 고칠 수 있고
-(6자리 숫자 `{{ .Token }}` 를 넣으려면 필요하다) 통수도 풀린다.
-
-## 구성
-
-| 파일 | 용도 |
-|---|---|
-| `erp.html` | 원본. 여기만 고친다 |
-| `index.html` | 배포본. `erp.html`을 doctype·charset으로 감싼 것. Vercel이 이걸 띄운다 |
-| `build.sh` | `erp.html` → `index.html` 생성 |
-| `config.js` | Supabase 주소와 publishable 키. 공개돼도 되는 값만 넣는다 |
-| `supabase/schema.sql` | 테이블·RLS·실시간. 최초 1회 |
-| `supabase/domain-guard.sql` | 도메인 제한 |
-| `supabase/profiles-guard.sql` | 남의 프로필 사진을 못 바꾸게 |
-| `supabase/storage.sql` | 증빙 보관함(`evidence` 버킷) |
-
-SQL 파일은 Supabase 대시보드 → SQL Editor 에 **내용을 붙여넣어** 실행한다.
-파일 경로를 붙여넣으면 `syntax error at or near "~/"` 가 난다.
-
-`erp.html`을 고친 뒤 반드시 `sh build.sh`를 돌려 `index.html`을 다시 만든다. 안 하면 Vercel 쪽만 옛 버전이 남고, **charset이 빠져 한글이 깨진다.**
-
-## 저장소 세 갈래
-
-화면은 하나인데 뒤가 셋이다. `db.collection(n).doc(id)` 라는 같은 모양 뒤에 숨겨 둔다.
-
-| | 언제 | 데이터 |
-|---|---|---|
-| Supabase | `config.js`가 채워져 있을 때 (= 운영) | `docs` 테이블 한 장, 실시간 동기화 |
-| Claude Artifact | `window.claude`가 있을 때 | 아티팩트의 `db` |
-| 데모 | 둘 다 아닐 때 | localStorage. 하단에 주황색 띠가 뜬다 |
-
-**데모 모드 예시 데이터에 실제 회사 데이터를 넣지 않는다.**
-
-권한은 `members.role` 로 정한다 — `member` / `accounting` / `ceo` / `admin`.
-`admin` 만 역할 지정과 로고·직인 교체를 할 수 있다 (RLS가 `config` 컬렉션을 막는다).
+- [개발 검증·배포·복구](DEPLOY.md)
+- [이전 요구사항과 인수 기준](docs/aws-migration-plan.md)
+- [팀원과 AI의 작업 방식](AGENTS.md)
 
 ## 모듈
 

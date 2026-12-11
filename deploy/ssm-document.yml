@@ -1,0 +1,17 @@
+schemaVersion: '2.2'
+description: Deploy an immutable ERP release
+parameters:
+  Digest:
+    type: String
+    allowedPattern: '^sha256:[0-9a-f]{64}$'
+    interpolationType: ENV_VAR
+  Revision:
+    type: String
+    allowedPattern: '^[0-9a-f]{40}$'
+    interpolationType: ENV_VAR
+mainSteps:
+  - action: aws:runShellScript
+    name: release
+    inputs:
+      runCommand:
+        - '/etc/mb-erp/release.sh "$SSM_Digest" "$SSM_Revision"'

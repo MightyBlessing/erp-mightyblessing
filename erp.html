@@ -823,7 +823,7 @@ try{
         return S.sb.storage.from(EV_BUCKET).upload(path,blob,{contentType:type,upsert:false})
           .then(function(r){
             if(r.error) throw r.error;
-            return {p:path,n:name,t:type,s:blob.size,by:S.me.id||'',at:nowISO()};
+            return {p:r.data.path,n:name,t:type,s:blob.size,by:S.me.id||'',at:nowISO()};
           });
       },
       url:function(m){
@@ -909,9 +909,9 @@ try{
         var raw=String((e&&(e.message||e.error||e.code))||e||'');
         var msg=raw;
         if(/bucket not found|no such bucket/i.test(raw))
-          msg='증빙 보관함(evidence)이 없습니다. supabase/storage.sql 을 한 번 실행해 주세요.';
+          msg='증빙 보관함(evidence)이 없습니다. 서버의 증빙 버킷 설정 을 한 번 실행해 주세요.';
         else if(/row-level security|violates|policy|unauthorized|not authorized|403/i.test(raw))
-          msg='보관함에 올릴 권한이 없습니다. supabase/storage.sql 을 다시 실행해 주세요. (받은 내용: '+raw+')';
+          msg='보관함에 올릴 권한이 없습니다. 서버의 증빙 버킷 설정 을 다시 실행해 주세요. (받은 내용: '+raw+')';
         else if(/payload too large|413|exceeded the maximum/i.test(raw))
           msg='파일이 보관함 한도를 넘었습니다.';
         else if(/jwt|token|expired/i.test(raw))
@@ -1301,7 +1301,7 @@ try{
     return n;
   }
   function progress(ev){
-    var list=apprOf(ev.id),acc=accountingUids(),ceo=ceoUids();
+    var list=apprOf(ev.id).filter(function(a){return !ev.approvalRound||a.round===ev.approvalRound;}),acc=accountingUids(),ceo=ceoUids();
     var okAcc=acc.filter(function(u){return list.some(function(a){return a.kind==='accounting'&&a.uid===u;});});
     var okCeo=list.filter(function(a){return a.kind==='ceo';});
     var confirms=list.filter(function(a){return a.kind==='confirm';});
@@ -2932,8 +2932,8 @@ try{
     return '<span class="seal">직인<br>미등록</span>';
   }
 
-  var PDF_LIB=['https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js',
-               'https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js'];
+  var PDF_LIB=['/old/html2canvas.min.js',
+               '/old/jspdf.umd.min.js'];
 
   /* PDF 와 인쇄는 #printroot 라는 칸 하나를 같이 쓴다. PDF 는 장을
      한 장씩 차례로 찍느라 몇 초가 걸리는데, 그 사이에 누가 인쇄를
@@ -3637,6 +3637,9 @@ try{
     if(amt<=0) return errbar('받은 금액을 넣어주세요');
     var rid='r'+Date.now().toString(36)+Math.random().toString(36).slice(2,5);
     var row={id:rid,on:on,amt:amt,bank:S.rcvBank||'',memo:(S.rcvMemo||'').trim(),by:S.me.id||'',at:nowISO()};
+    if(S.sb) return window.erpClient.receipt(ev.id,rid,row).then(function(){
+      S.rcvOpen=false; S.rcvOn=''; S.rcvAmt=''; S.rcvMemo=''; flash('받은 수입을 적었습니다'); render();
+    }).catch(function(e){errbar(e.message);});
     var next=((ev.rcvs)||[]).concat([row]);
     S.db.doc('events/'+ev.id).update({rcvs:next,updatedAt:nowISO()}).then(function(){
       S.rcvOpen=false; S.rcvOn=''; S.rcvAmt=''; S.rcvMemo='';
@@ -3653,6 +3656,9 @@ try{
   }
   function delRcv(ev,rid){
     if(!S.db||!ev) return;
+    if(S.sb) return window.erpClient.receipt(ev.id,rid).then(function(){
+      S.rcvDel=null; flash('지웠습니다'); render();
+    }).catch(function(e){errbar(e.message);});
     var next=((ev.rcvs)||[]).filter(function(r){ return r.id!==rid; });
     S.db.doc('events/'+ev.id).update({rcvs:next,updatedAt:nowISO()}).then(function(){
       S.rcvDel=null;
@@ -5454,7 +5460,8 @@ try{
     if(keepSched) body.pay.schedOn=keepSched;
     body.updatedAt=nowISO();
     var bank=S.payBank||'';
-    S.db.doc('docs/'+d.id).set(body).then(function(){
+    var payment=S.sb?window.erpClient.pay('docs',d.id,{on:on,bank:bank,memo:S.payMemo||''}):S.db.doc('docs/'+d.id).set(body);
+    payment.then(function(){
       S.confirmPay=null; S.payMemo=''; S.payOn=''; S.payBank='';
       notify(d.drafter, '「'+docLabel(d)+'」 '+won(expTotal(d))+' 지급이 끝났습니다', d.id);
       slackSay('paid', {what:docLabel(d), sub:ymdKo(on)+' 이체 완료 · 처리 '+(S.me.name||''),
@@ -5463,7 +5470,7 @@ try{
               ['통장', bankName(bank)||'—'],
               (keepSched&&keepSched!==on)?['예정 대비', '예정 '+keepSched+' → 실제 '+on]:['',''] ],
         link:appLink('docs',d.id), cta:'문서 보기'});
-      if(!bank){ flash('지급 완료로 기록했습니다'); return render(); }
+      if(S.sb||!bank){ flash('지급 완료로 기록했습니다'); return render(); }
       var ev=d.eventId?S.events[d.eventId]:null;
       postLed('doc:'+d.id,{
         on:on, dir:'out', amt:expTotal(d), bank:bank,
@@ -6208,22 +6215,8 @@ try{
             성공·실패가 진짜로 돌아온다.
      함수가 아직 안 올라간 집에서도 알림은 가야 하므로, 새 길이 막히면
      옛 길로 보낸다. */
-  function fnUrl(){
-    var c=window.MB_SUPABASE;
-    return (c&&c.url)?String(c.url).replace(/\/+$/,'')+'/functions/v1/erp-slack':'';
-  }
-  function sbToken(){
-    if(!S.sb||!S.sb.auth||!S.sb.auth.getSession) return Promise.resolve('');
-    return S.sb.auth.getSession().then(function(r){
-      return (r&&r.data&&r.data.session&&r.data.session.access_token)||'';
-    }).catch(function(){ return ''; });
-  }
-  function hookPost(text,hook){
-    if(!hook) return Promise.resolve(false);
-    return fetch(hook,{method:'POST',mode:'no-cors',
-      headers:{'Content-Type':'application/json'},body:JSON.stringify({text:text})})
-      .then(function(){ return true; }).catch(function(){ return false; });
-  }
+  function fnUrl(){ return '/api/slack'; }
+  function hookPost(text){ return slackPost(text,false,'',''); }
   /* 결재는 당사자 일이다. 채널에 다 뿌리면 남의 일이 하루 종일 흘러가고,
      그러다 자기 차례도 같이 흘려보낸다. 당사자에게 쪽지로 보낸다. */
   function mailOf(uid){
@@ -6231,17 +6224,9 @@ try{
     return (m&&m.email)||'';
   }
   function slackPost(text,money,hook,to){
-    var url=fnUrl();
-    if(!url) return hookPost(text,hook);
-    return sbToken().then(function(tok){
-      if(!tok) return hookPost(text,hook);
-      return fetch(url,{method:'POST',
-        headers:{'Content-Type':'application/json','Authorization':'Bearer '+tok},
-        body:JSON.stringify({action:'notify',text:text,money:!!money,to:to||''})})
-        .then(function(r){ return r.json().catch(function(){ return {ok:r.ok}; }); })
-        .then(function(j){ return (j&&j.ok)?true:hookPost(text,hook); })
-        .catch(function(){ return hookPost(text,hook); });
-    });
+    return fetch(fnUrl(),{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({action:'notify',text:text,money:!!money,to:to||''})})
+      .then(function(r){return r.json();}).then(function(r){return !!r.ok;}).catch(function(){return false;});
   }
   /* 채널 이름을 손으로 받아 적게 하면 오타가 난다. 오타는 조용히 안 걸린다 —
      「행사 없음」으로 들어와 버린다. 한 번 불러다 고르게 한다. */
@@ -6250,10 +6235,9 @@ try{
     if(chLoading||S.slackChs!==null) return;
     var url=fnUrl(); if(!url){ S.slackChs=[]; return; }
     chLoading=true;
-    sbToken().then(function(tok){
-      if(!tok){ S.slackChs=[]; chLoading=false; return; }
+    Promise.resolve().then(function(){
       return fetch(url,{method:'POST',
-        headers:{'Content-Type':'application/json','Authorization':'Bearer '+tok},
+        headers:{'Content-Type':'application/json'},
         body:JSON.stringify({action:'channels'})})
         .then(function(r){ return r.json(); })
         .then(function(j){
@@ -6341,16 +6325,7 @@ try{
         '<p class="hint" style="margin:0 0 12px">'+
           '소통과 진행은 슬랙에서 하고, <b>공식 기록만 여기 남깁니다.</b> '+
           'ERP에서 일이 생기면 슬랙으로 알리고, 알림에는 그 문서로 바로 가는 링크가 붙습니다.</p>'+
-        '<div class="field"><label for="slHook">들어오는 웹후크 주소</label>'+
-          '<input id="slHook" type="url" value="'+esc(sl.hook||'')+'" placeholder="https://hooks.slack.com/services/..."'+
-          (canCfg?'':' disabled')+'></div>'+
-        '<p class="hint" style="margin:-4px 0 14px">슬랙 → 앱 → Incoming Webhooks 에서 채널을 고르고 받은 주소입니다. '+
-          '<b>이 주소를 아는 사람은 그 채널에 글을 쓸 수 있으니</b> 공개된 곳에 두지 마세요.</p>'+
-        '<div class="field"><label for="slHook2">돈 알림만 따로 받을 주소 (선택)</label>'+
-          '<input id="slHook2" type="url" value="'+esc(sl.hook2||'')+'" placeholder="비워두면 위 채널로 같이 갑니다"'+
-          (canCfg?'':' disabled')+'></div>'+
-        '<p class="hint" style="margin:-4px 0 14px">여기를 채우면 <b>지급 예정 · 지급 완료 · 정산 완료</b>는 이 채널로 갑니다. '+
-          '결재는 위 채널로 갑니다. 돈 이야기를 따로 두고 싶을 때 쓰세요.</p>'+
+        '<p>알림 채널의 웹후크는 ERP 서버에서 관리합니다.</p>'+
         '<div class="field"><label for="slCmd">지출 올리는 채널</label>'+
           '<input id="slCmd" list="slackchs" autocomplete="off" value="'+esc(sl.cmdCh||'')+'"'+
           ' placeholder="#erp-지출"'+(canCfg?'':' disabled')+'>'+
@@ -7424,9 +7399,10 @@ try{
       });
       var net=wh?(gross-txTot):gross;
       ev.status='paid'; ev.paidOn=on;
-      S.db.doc('events/'+ev.id).update({status:'paid',paidOn:on,updatedAt:nowISO()})
+      var payment=S.sb?window.erpClient.pay('events',ev.id,{on:on,bank:bank,withheld:wh}):S.db.doc('events/'+ev.id).update({status:'paid',paidOn:on,updatedAt:nowISO()});
+      payment
         .then(function(){
-          S.payOn=''; S.payBank=''; logApproval(ev,'paid');
+          S.payOn=''; S.payBank=''; if(!S.sb) logApproval(ev,'paid');
           slackSay('settled', {what:ev.name||'행사', sub:ymdKo(on)+' 이체 완료 · '+(ev.members||[]).length+'명',
             rows:[['사례비 총액', won(gross)],
                   wh?['원천세 공제', '−'+won(txTot)]
@@ -7434,7 +7410,7 @@ try{
                   ['실제 이체', won(net)],
                   ['통장', bankName(bank)||'—']],
             link:appLink('settle',ev.id), cta:'정산표 보기'});
-          if(!bank){ flash(on+' 지급으로 기록했습니다'); return render(); }
+          if(S.sb||!bank){ flash(on+' 지급으로 기록했습니다'); return render(); }
           return postLed('ev:'+ev.id,{
             on:on, dir:'out', amt:net, bank:bank,
             ev:ev.id,
@@ -7454,6 +7430,7 @@ try{
     if(kind==='reject'){
       ev.status='draft'; logApproval(ev,'reject');
       settleSay('no',ev,[ev.createdBy],(S.me.name||'')+' 님이 돌려보냈습니다','다시 고치러 가기');
+      if(S.sb) return;
       return writeStatus(ev,null);
     }
     logApproval(ev,kind,skipNote);
@@ -7729,8 +7706,6 @@ try{
      config.js에 url·anonKey가 채워져 있으면 이쪽으로 간다.
      문서는 docs 테이블(collection/id/jsonb) 한 장에 모두 들어간다.
      이름·관리자 여부는 members 테이블에서 읽는다. */
-  var SB_LIB='https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.58.0/dist/umd/supabase.js';
-
   function loadScript(src){
     return new Promise(function(res,rej){
       var s=document.createElement('script'); s.src=src;
@@ -7739,8 +7714,7 @@ try{
     });
   }
   function sbConfigured(){
-    var c=window.MB_SUPABASE;
-    return !!(c&&c.url&&c.anonKey);
+    return !!window.erpClient;
   }
 
   function sbStore(sb){
@@ -8024,25 +7998,12 @@ try{
     return m;
   }
 
-  function startSupabase(){
+  function startErp(){
     S.loading=true; render();
     /* 주소에 붙어 온 오류는 라이브러리가 읽기 전에 먼저 챙겨 둔다. */
     var urlErr=urlAuthError();
-    loadScript(SB_LIB).then(function(){
-      var sb=window.supabase.createClient(window.MB_SUPABASE.url, window.MB_SUPABASE.anonKey, {
-        auth:{
-          persistSession:true,      /* 로그인 상태를 이 브라우저에 보관한다 */
-          autoRefreshToken:true,    /* 만료 전에 조용히 갱신한다 */
-          detectSessionInUrl:true,  /* 메일 링크로 들어왔을 때 주소에서 토큰을 읽는다 */
-          /* 기본값인 pkce 는 링크를 '요청한 그 브라우저'에만 로그인된다.
-             요청할 때 만든 비밀값이 그 브라우저에만 남기 때문이다.
-             메일 앱이 다른 브라우저를 열면 그대로 실패한다.
-             implicit 는 링크 안에 토큰이 들어 있어 어느 브라우저에서 눌러도 들어온다. */
-          flowType:'implicit'
-          /* storageKey 는 건드리지 않는다. 이름을 바꾸면 이미 로그인한 사람의
-             세션을 못 찾아 전원 다시 로그인하게 된다. */
-        }
-      });
+    Promise.resolve().then(function(){
+      var sb=window.erpClient;
       S.sb=sb;
       /* 들어온 적이 있어야 '나갔다'가 말이 된다. 처음부터 세션이 없을 때도
          SIGNED_OUT 이 올라오는데, 거기서 새로고침하면 끝없이 돈다. */
@@ -8071,7 +8032,7 @@ try{
         });
       });
     }).catch(function(e){
-      S.loading=false; S.fatal='슈파베이스 라이브러리를 불러오지 못했습니다. 인터넷 연결을 확인해 주세요.'; render();
+      S.loading=false; S.fatal='ERP 연결 파일을 불러오지 못했습니다. 인터넷 연결을 확인해 주세요.'; render();
     });
   }
 
@@ -8082,7 +8043,8 @@ try{
     hashNav();          /* 주소에 적힌 자리가 있으면 그쪽이 이긴다 */
     renderNav();
     syncHistory();
-    if(sbConfigured()) return startSupabase();
+    if(sbConfigured()) return startErp();
+    if(location.pathname.startsWith('/old/')){ S.fatal='ERP 연결 파일을 불러오지 못했습니다'; S.loading=false; return render(); }
     var tries=0;
     (function wait(){
       if(window.claude&&typeof window.claude.use==='function')return start(window.claude);

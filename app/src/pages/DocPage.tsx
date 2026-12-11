@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useAuth } from '../services/auth'
 import { useCollection, useDoc } from '../hooks/useCollection'
@@ -67,6 +67,7 @@ export function DocPage({ edit = false }: { edit?: boolean }) {
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
   const [memo, setMemo] = useState('')
+  const draftBase = useRef<Doc | undefined>(undefined)
   const [draft, setDraft] = useState<Partial<Doc> | null>(null)
   /* PDF 만드는 중에는 단추를 잠근다. 두 번 누르면 찍던 종이가
      사라져서 만들다 만다. */
@@ -131,6 +132,7 @@ export function DocPage({ edit = false }: { edit?: boolean }) {
    *  임시저장은 제자리에 남는다 — 긴 서식을 쓰다가 한 번 저장하려고
    *  화면이 닫히면, 다시 「고치기」를 눌러 들어와야 한다. */
   async function save(send: boolean) {
+    if (draft && draftBase.current && draftBase.current !== d) throw new Error('편집 중 문서가 변경됐습니다. 변경 내용을 복사한 뒤 다시 열어주세요.')
     const body = { ...d!, ...cur } as Doc
     const miss = send ? missingFields(body) : []
     if (miss.length) {
@@ -296,7 +298,7 @@ export function DocPage({ edit = false }: { edit?: boolean }) {
               <DocEdit
                 doc={cur as Doc}
                 events={events}
-                onChange={(p) => setDraft({ ...cur, ...p })}
+                onChange={(p) => { if (!draft) draftBase.current = d; setDraft({ ...cur, ...p }) }}
               />
               {/* 긴 서식에서는 맨 아래까지 내려가야 저장할 수 있으면 안 된다.
                   단추 줄은 화면 아래에 붙어 따라온다 — 수빈님 시안 3쪽. */}

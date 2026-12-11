@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Navigate, useSearchParams } from 'react-router-dom'
-import { sb, isConfigured } from '../services/supabase'
+import { sb, isConfigured } from '../services/client'
 import { useAuth } from '../services/auth'
 import logo from '../assets/logo.png'
 
@@ -61,7 +61,7 @@ export function LoginPage() {
         <div className="card">
           <div className="empty">
             <strong>설정이 없습니다</strong>
-            VITE_SUPABASE_URL 과 VITE_SUPABASE_ANON_KEY 를 넣어주세요.
+            ERP 연결 파일을 불러오지 못했습니다. 페이지를 다시 열어주세요.
           </div>
         </div>
       </div>

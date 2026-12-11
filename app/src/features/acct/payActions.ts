@@ -1,3 +1,4 @@
+import { serverPayment } from '../../services/payment'
 /* 지급 처리가 바꾸는 것들. 화면에서 떼어 놓아야 「무엇이 저장되는가」를
    테스트로 묶어둘 수 있다 — 돈이 나간 기록이라 되돌릴 수 없다. */
 
@@ -45,6 +46,8 @@ export interface PayOpts {
  *  통장을 고르면 장부에도 한 줄 들어간다 — 안 고르면 안 들어가고,
  *  그 사실을 화면에서 말해준다. */
 export async function payExpense(d: Doc, o: PayOpts): Promise<{ ledger: boolean }> {
+  const payment = serverPayment('docs', d.id, {on:o.on,bank:o.bank,memo:o.memo})
+  if (payment) return payment
   if (docStatus(d) !== 'approved') {
     throw new Error('승인이 끝난 문서만 지급 처리할 수 있습니다')
   }

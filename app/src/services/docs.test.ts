@@ -3,7 +3,7 @@
 
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 
-vi.mock('./supabase', () => ({ sb: null }))
+vi.mock('./client', () => ({ sb: null }))
 vi.mock('./demo', () => ({
   isDemo: true,
   DEMO_UID: 'u1',

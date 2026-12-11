@@ -6,8 +6,8 @@ import {
   useState,
   type ReactNode,
 } from 'react'
-import type { Session } from '@supabase/supabase-js'
-import { sb, isConfigured } from './supabase'
+import type { Session } from './client'
+import { sb, isConfigured } from './client'
 import { isDemo, DEMO_UID, demoMembers } from './demo'
 import type { Member } from '../types/db'
 
@@ -40,7 +40,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     void sb.auth.getSession().then(({ data }) => {
       if (!alive) return
-      setSession(data.session)
+      setSession(data?.session ?? null)
       setReady(true)
     })
 

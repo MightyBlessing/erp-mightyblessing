@@ -1,3 +1,4 @@
+import { serverPayment } from '../../services/payment'
 import { put, patch, newId } from '../../services/docs'
 import { compute, memberDays, num } from './compute'
 import { INC_RATE, LOC_RATE } from './compute'
@@ -94,6 +95,7 @@ export async function submitSettle(ev: MbEvent) {
  *  누가 언제 돌려보냈는지가 남아야 한다. */
 export async function rejectSettle(ev: MbEvent, uid: string, note = '') {
   await logApproval(ev.id, 'reject', uid, note)
+  if (typeof window !== 'undefined' && 'erpClient' in window && import.meta.env.VITE_DEMO !== '1') return
   await patch<MbEvent>('events', ev.id, {
     status: 'draft',
     updatedAt: nowISO(),
@@ -114,6 +116,8 @@ export async function markPaid(
     ledger: Map<string, LedgerRow>
   },
 ) {
+  const payment = serverPayment('events', ev.id, {on:opts.on,bank:opts.bank,withheld:opts.withheld})
+  if (payment) { await payment; return }
   if (!/^\d{4}-\d{2}-\d{2}$/.test(opts.on)) {
     throw new Error('이체일을 넣어주세요')
   }

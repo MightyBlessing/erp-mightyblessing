@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+scratch=$(mktemp -d)
+db_id=''
+s3_id=''
+cleanup() {
+  if [[ -n "${image_tag:-}" ]]; then docker image rm "$image_tag" >/dev/null || true; fi
+  if [[ -n "$db_id" ]]; then docker rm -f "$db_id" >/dev/null; fi
+  if [[ -n "$s3_id" ]]; then docker rm -f "$s3_id" >/dev/null; fi
+  rm -rf "$scratch"
+}
+trap cleanup EXIT
+npm ci --prefix app --no-audit
+npm ci --prefix server --no-audit
+npm --prefix app run lint
+npm --prefix app test
+./scripts/build-web
+node server/test/mcp-smoke.ts
+db_id=$(docker run -d --rm -p 127.0.0.1::5432 -e POSTGRES_PASSWORD=localtest -e POSTGRES_DB=erp_verify postgres:17-alpine)
+s3_id=$(docker run -d --rm -p 127.0.0.1::9000 -e MINIO_ROOT_USER=erpverify -e MINIO_ROOT_PASSWORD=local-test-only minio/minio:RELEASE.2025-09-07T16-13-09Z server /data)
+db_port=$(docker port "$db_id" 5432/tcp)
+s3_port=$(docker port "$s3_id" 9000/tcp)
+export DATABASE_URL="postgresql://postgres:localtest@${db_port}/erp_verify" S3_ENDPOINT="http://${s3_port}"
+export AWS_ACCESS_KEY_ID=erpverify AWS_SECRET_ACCESS_KEY=local-test-only AWS_REGION=us-east-1
+export AUTH_SECRET=local-integration-only-not-production-32 APP_ORIGIN=http://localhost EVIDENCE_BUCKET=erp-test
+export MCP_TOKENS=testtoken=tester@mightyblessing.com
+for i in {1..60}; do
+  if docker exec "$db_id" pg_isready -h 127.0.0.1 -U postgres >/dev/null && curl -fsS "$S3_ENDPOINT/minio/health/ready" >/dev/null; then break; fi
+  sleep 1
+done
+if [[ ! -x "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" ]]; then
+  (cd server && ./node_modules/.bin/playwright install --with-deps chromium)
+fi
+node --test --test-timeout=30000 server/test/deploy.test.ts
+node --test --test-timeout=60000 server/test/integration.test.ts
+platform=${ERP_VERIFY_PLATFORM:-linux/amd64}
+image_tag="mb-erp-verify:local-$$"
+docker build --platform "$platform" --tag "$image_tag" .
+ERP_PLATFORM="$platform" ./scripts/test-image "$image_tag"

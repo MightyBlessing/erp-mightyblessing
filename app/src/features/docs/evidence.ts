@@ -84,11 +84,11 @@ export function attLines(added: EvFile[]): { t: string }[] {
  *  무엇을 해야 하는지로 바꿔서 보여준다. */
 export function uploadError(raw: string): string {
   if (/bucket not found|no such bucket/i.test(raw)) {
-    return '증빙 보관함(evidence)이 없습니다. supabase/storage.sql 을 한 번 실행해 주세요.'
+    return '증빙 보관함(evidence)이 없습니다. 서버의 증빙 버킷 설정을 확인해 주세요.'
   }
   if (/row-level security|violates|policy|unauthorized|not authorized|403/i.test(raw)) {
     return (
-      '보관함에 올릴 권한이 없습니다. supabase/storage.sql 을 다시 실행해 주세요. (받은 내용: ' +
+      '보관함에 올릴 권한이 없습니다. ERP 로그인과 증빙 권한을 확인해 주세요. (받은 내용: ' +
       raw +
       ')'
     )

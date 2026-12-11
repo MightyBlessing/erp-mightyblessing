@@ -1,4 +1,4 @@
-import { sb } from './supabase'
+import { sb } from './client'
 import { isDemo, demoData } from './demo'
 import type { Collection } from '../types/db'
 
@@ -210,7 +210,7 @@ export async function put<T extends object>(
     fire(col)
     return
   }
-  if (!sb) throw new Error('슈파베이스 설정이 없습니다')
+  if (!sb) throw new Error('ERP 서버 연결을 확인해 주세요')
   const before = cache.get(col)?.get(id) ?? null
   withRow(col, id, { ...(data as object), id } as Row)
   fire(col)
@@ -244,7 +244,7 @@ export async function remove(col: Collection, id: string): Promise<void> {
     fire(col)
     return
   }
-  if (!sb) throw new Error('슈파베이스 설정이 없습니다')
+  if (!sb) throw new Error('ERP 서버 연결을 확인해 주세요')
   const before = cache.get(col)?.get(id) ?? null
   withRow(col, id, null)
   fire(col)

@@ -1,11 +1,5 @@
-/* ─── 증빙 보관함 ───
-   파일 자체는 Supabase 보관함에 들어간다. 비공개 버킷이라 주소를
-   알아도 로그인 없이는 못 열고, 열 때마다 10분짜리 서명 주소를
-   그때그때 만들어 쓴다 (supabase/storage.sql).
-
-   체험 모드에는 보관함이 없다. 브라우저 안에만 담아 둔다. */
-
-import { sb } from './supabase'
+/* ERP API가 비공개 S3 증빙에 10분간 유효한 열람 주소를 발급한다. */
+import { sb } from './client'
 import { isDemo } from './demo'
 import type { EvFile } from '../features/docs/evidence'
 
@@ -55,11 +49,11 @@ export function fileBackend(): FileBackend {
         Math.random().toString(36).slice(2, 8) +
         '.' +
         extOf(name)
-      const { error } = await client.storage
+      const { data, error } = await client.storage
         .from(EV_BUCKET)
         .upload(path, blob, { contentType: type, upsert: false })
       if (error) throw error
-      return { p: path, n: name, t: type, s: blob.size, by, at: nowISO() }
+      return { p: data!.path, n: name, t: type, s: blob.size, by, at: nowISO() }
     },
     async url(m) {
       if (!m.p) return m.u ?? ''
@@ -71,7 +65,8 @@ export function fileBackend(): FileBackend {
     },
     async del(m) {
       if (!m.p) return
-      await client.storage.from(EV_BUCKET).remove([m.p])
+      const { error } = await client.storage.from(EV_BUCKET).remove([m.p])
+      if (error) throw error
     },
   }
 }

@@ -1,59 +1,45 @@
-# 배포
+# ERP 개발과 배포
 
-`main` 에 올리면 버셀이 알아서 짓고 올린다. 대시보드는 안 건드린다.
+운영 전환 목표 주소는 `https://erp.mightyblessing.com`이다. AWS 전환 전까지 기존 운영 서비스는 기존 배포본을 사용한다.
 
-## 왜 설정을 전부 `vercel.json` 에 적는가
+## 개발 검증
 
-버셀 설정 화면에서 손으로 맞춰 두면 그 손길이 저장소 어디에도 안 적혀
-있다. 다음에 누가 새로 배포하거나 프로젝트를 다시 만들 때, 왜 화면이
-안 뜨는지 알아낼 방법이 없다. 그래서 설치·빌드·내보낼 폴더를 전부
-파일에 적는다. 프로젝트의 루트 폴더는 저장소 루트 그대로 둔다.
+Node 24, npm, Docker, bash, curl, jq를 준비하고 저장소 루트에서 `./scripts/verify`를 실행한다. 임시 PostgreSQL·MinIO 컨테이너는 임의의 루프백 포트에서만 열리고 종료 시 제거된다. 팀원 요청부터 배포까지의 작업 방식은 [AI 작업 지침](AGENTS.md)에 있다.
 
-> **`vercel.json` 에는 주석을 달 수 없다.** 버셀은 이 파일을 스키마로
-> 검사해서 모르는 칸이 하나라도 있으면 **배포 자체를 거절한다**.
-> `"$comment"` 를 넣었다가 "Deployment failed" 만 뜨고 아무 설명도 없이
-> 한참 헤맸다. 설명은 전부 이 파일에 적는다.
+로컬 이미지는 `docker build -t mb-erp:local .`로 만들고, 호스트와 같은 아키텍처를 지정해 `ERP_PLATFORM=linux/amd64 ./scripts/test-image mb-erp:local`로 제한된 컨테이너의 기동, 버전, 신·구 웹 및 자원 상한을 검사한다. ARM 이미지에는 `linux/arm64`를 지정한다.
 
-## 무엇이 어디로 가나
+## 최초 AWS 준비
 
-| 주소 | 내용 |
+- ERP 전용 PostgreSQL 데이터베이스를 만들고 마이그레이션 계정만 해당 스키마의 DDL을 실행하도록 한다. 실행 계정에는 ERP 스키마 USAGE와 업무 테이블 DML·시퀀스 사용 권한을 준다. 실행 계정의 DB 연결 수·statement timeout과 웹/작업자의 풀 총합을 피크 측정에 맞춘다. GrapeTree 테이블 접근이 차단됐는지 검증한다. TLS 검증용 RDS CA를 Node trust store에 연결한다.
+- ERP 전용 비공개 S3 버킷과 ECR 저장소를 만든다. 이관 계정에는 대상 버킷 목록 조회 권한도 부여한다. 런타임은 ERP 버킷의 파일 읽기·쓰기·삭제 범위만 갖는다. 공유 호스트의 IMDS와 Docker 소켓, 다른 서비스 볼륨에 컨테이너가 접근할 수 없도록 호스트에서 확인한다. ERP 런타임에는 별도 IAM 자격을 주입한다.
+- 호스트의 root 소유 `/etc/mb-erp/`에 `deploy/compose.yml`과 `deploy/release.sh`를 설치한다. `runtime.env`와 `migrate.env`는 각각 역할에 맞는 DB URL을 갖는 0600 파일이다. 런타임 설정은 아래 표를 따른다.
+- `limits.env`에는 셸에서 읽을 수 있는 형식으로 `AWS_REGION`, `ERP_REPOSITORY`, `ERP_CPUS`, `ERP_MEMORY`, `ERP_WORKER_CPUS`, `ERP_WORKER_MEMORY`, `ERP_BLUE_PORT`, `ERP_GREEN_PORT`, `ERP_MIN_FREE_MB`를 둔다. 두 버전이 겹칠 때와 이관 컨테이너가 뜰 때를 포함해 정한다. 파일 경로·포트·자원 한도는 배포 이미지에서 변경할 수 없어야 한다.
+- 호스트에 Docker Compose v2, AWS CLI, bash, flock, curl, jq와 Nginx가 필요하다. `deploy/nginx.conf.example`를 ERP 전용 가상 호스트에 적용하고 TLS 인증서를 연결한다. 최초 upstream 파일에는 `server 127.0.0.1:1 down;` 한 줄을 둔다. 다른 서비스의 upstream을 수정하지 않는다.
+- `deploy/ssm-document.yml`을 고정 SSM 문서로 등록한다. GitHub OIDC 배포 역할의 신뢰 조건은 이 저장소의 `production` 환경으로, GitHub 환경의 배포 가능 브랜치는 `main`으로 한정한다. 해당 역할에 ERP ECR 및 지정 호스트·SSM 문서의 실행·상태 확인 권한을 준다.
+- GitHub 저장소 변수는 `ERP_AWS_REGION`, `ERP_PLATFORM`, `ERP_ECR_REPOSITORY`, `ERP_INSTANCE_ID`, `ERP_DEPLOY_ROLE`, `ERP_SSM_DOCUMENT`다. `main`에는 PR 필수, 승인 0명, 필수 검사 `verify`를 설정한다. `ERP_PRODUCTION_ENABLED`는 전환 승인과 검증이 끝났을 때만 저장소 변수로 `true`를 지정한다.
+
+| 런타임 변수 | 값 |
 |---|---|
-| `/` | 새 앱 (`app/`, React + Vite). `app/dist` 를 그대로 내보낸다. |
-| `/old/` | 기존 ERP (`erp.html` → `build.sh` → `index.html`). |
+| APP_ORIGIN, APP_BASE_URL | 운영 시 `https://erp.mightyblessing.com`. Google에 `/api/auth/google/callback`을 등록한다. |
+| DATABASE_URL, DB_POOL_SIZE | ERP 역할 전용 PostgreSQL 연결 정보 및 서비스별 최대 연결 수 |
+| AUTH_SECRET | 임의 생성한 32자 이상 비밀값 |
+| GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET | Google OAuth 클라이언트 |
+| SMTP_URL, MAIL_FROM | 이메일 링크·인증 코드 발송용 SMTP와 인증된 발신 주소 |
+| EVIDENCE_BUCKET, AWS_REGION | 증빙 버킷과 리전. S3_ENDPOINT는 로컬 S3 호환 테스트용이다. |
+| SLACK_BOT_TOKEN, SLACK_SIGNING_SECRET, SLACK_WEBHOOK_URL, SLACK_WEBHOOK_MONEY | Slack 앱 자격과 알림 채널. 마지막 항목은 선택이다. 슬래시 명령과 이벤트 URL은 `/api/slack/events`다. |
+| MCP_TOKENS | 사용자별 토큰과 기존 명부 메일의 매핑. 클라이언트는 `/api/mcp`에 Bearer 인증으로 연결한다. |
 
-`/old/` 를 같이 올리는 이유: 새 앱에서 안 되는 게 나와도 **공문 뽑을
-데가 있어야 한다**. 둘은 같은 슈파베이스를 본다 — `docs` 테이블의
-`collection / id / data(jsonb)` 계약이 같아서, 한쪽에서 고친 게 다른
-쪽에도 그대로 보인다.
+## 이관과 검증
 
-`rewrites` 는 주소마다 화면이 따로 있는 새 앱을 위한 것이다. 어떤
-주소로 들어와도 `index.html` 을 주고 나머지는 브라우저에서 고른다.
-이게 없으면 `/settle/ev_123` 을 새 탭에서 열 때 404 가 난다.
-`assets/` 와 `old/` 는 진짜 파일이라 비켜 간다.
+쓰기 동결, 이관 시점, 전환 중 Slack 이벤트 보관, OAuth·도메인·메일 링크 변경은 [전환 계획서](docs/aws-migration-plan.md)를 따른다. 명부·문서·파일이 들어 있는 스냅샷 디렉터리는 저장소 밖의 접근 제한된 암호화 볼륨을 사용한다. Slack 웹후크는 별도 런타임 비밀값으로 등록한다.
 
-## 열쇠
+1. 기존 소스의 읽기 전용 DB 연결 `SOURCE_DATABASE_URL`, Storage 주소 `SOURCE_STORAGE_ORIGIN`, 서버 전용 읽기 자격 `SOURCE_STORAGE_KEY`를 설정한다. `node server/transfer.ts export /private/path/to/new-snapshot`은 새 디렉터리에 JSON과 체크섬별 파일을 기록한다.
+2. `node server/transfer.ts preview /private/path/to/new-snapshot`으로 수량·파일·참조를 검사한다. 대상 DB에 `node server/index.ts migrate`로 스키마를 준비한다.
+3. 대상 ERP DB·버킷 자격으로 `node server/transfer.ts apply /private/path/to/new-snapshot`을 실행한다. 동일한 자료는 다시 실행할 수 있다. 기존 대상 행이 다르면 중단한다. `verify` 모드로 행·파일 원본·소유자를 다시 대조한다.
+4. 독립된 복구 DB와 비공개 버킷에 동일한 스냅샷을 복원해 비교한다. 원 단위 금액과 결재 이력을 확인하고 신·구 화면에서 기존 문서·직인·증빙을 열어 본다. 실사용자 데이터로 자동화 검사를 실행하거나 로그에 원문을 남기지 않는다.
 
-`app/.env.production` 에 들어 있다. 값은 `config.js` 에 이미 있는 것과
-같다 — `anonKey` 는 Publishable 키이고, 브라우저에 그대로 실리라고
-만들어진 공개 키다. 막는 건 이 키가 아니라 **RLS** 다.
+## 전환과 복구
 
-Secret 키(`sb_secret_…` / `service_role`)는 RLS 를 전부 무시한다.
-저장소에도, 버셀 설정에도, 어디에도 넣지 않는다.
+ERP 변경을 처음 병합하기 전에 기존 Vercel 운영이 마지막 정상 버전에 고정됐는지 확인한다. 최초 전환 검수에서는 검토된 digest를 호스트에 배포하고 새 도메인의 인증·쿠키·링크·MCP·예약을 확인한다. 운영 쓰기와 스케줄러를 새 ERP 한 곳에만 허용한다.
 
-## 배포가 안 됐을 때
-
-버셀 대시보드를 못 볼 때도 깃허브에서 결과는 볼 수 있다:
-
-```bash
-gh api repos/MightyBlessing/erp-mightyblessing/commits/main/status --jq '.statuses[] | {state, description, target_url}'
-```
-
-`target_url` 이 **project-configuration 문서**를 가리키면 `vercel.json`
-이 스키마에 안 맞는다는 뜻이다 (모르는 칸이 들어갔거나 오타).
-빌드 자체가 깨진 거라면 대시보드의 빌드 기록을 봐야 한다.
-
-빌드가 되는지는 깨끗한 복사본에서 그대로 돌려 보면 된다:
-
-```bash
-rm -rf /tmp/cibuild && mkdir /tmp/cibuild && git archive HEAD | tar -x -C /tmp/cibuild && cd /tmp/cibuild && npm --prefix app ci && npm --prefix app run build
-```
+운영 활성화 후에는 `main` 병합이 배포를 시작한다. GitHub 실패 로그와 `/api/health`의 `release`를 함께 확인한다. `/etc/mb-erp/releases.log`의 이전 정상 SHA와 digest로 GitHub의 ERP release 수동 실행을 선택하면 그 이미지를 다시 적용한다. 앱 복구 시 현재 RDS와 파일을 유지한다. DB 복구가 필요하면 별도 RDS 복구 인스턴스에서 ERP 데이터만 회수한다. 큰 스키마 삭제는 구 이미지의 복구 기간 이후에 시행한다.

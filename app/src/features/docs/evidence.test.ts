@@ -100,7 +100,7 @@ describe('나머지', () => {
   })
 
   it('보관함이 거절하면 무엇을 해야 하는지로 바꿔 말한다', () => {
-    expect(uploadError('Bucket not found')).toContain('storage.sql')
+    expect(uploadError('Bucket not found')).toContain('버킷 설정')
     expect(uploadError('new row violates row-level security policy')).toContain('권한')
     expect(uploadError('JWT expired')).toContain('로그인이 만료')
     expect(uploadError('그냥 실패')).toBe('그냥 실패')

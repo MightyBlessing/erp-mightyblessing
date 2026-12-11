@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+set -euo pipefail
+image=${1:?an ERP image is required}
+platform=${ERP_PLATFORM:-linux/amd64}
+network=$(docker network create "mb-erp-verify-$(date +%s)-$$")
+db=''
+web=''
+cleanup() {
+  if [[ -n "$web" ]]; then docker rm -f "$web" >/dev/null; fi
+  if [[ -n "$db" ]]; then docker rm -f "$db" >/dev/null; fi
+  docker network rm "$network" >/dev/null
+}
+trap cleanup EXIT
+db=$(docker run --rm -d --network "$network" --network-alias db -e POSTGRES_DB=erp_verify -e POSTGRES_PASSWORD=localtest postgres:17-alpine)
+for i in {1..45}; do
+  if docker exec "$db" pg_isready -h 127.0.0.1 >/dev/null; then break; fi
+  sleep 1
+done
+options=(--platform "$platform" --network "$network" --read-only --cap-drop ALL --security-opt no-new-privileges --cpus 0.5 --memory 384m --memory-swap 384m --pids-limit 96 --tmpfs /tmp:size=32m -e DATABASE_URL=postgresql://postgres:localtest@db/erp_verify)
+docker run --rm "${options[@]}" "$image" node server/index.ts migrate
+web=$(docker run -d "${options[@]}" -p 127.0.0.1::8080 -e RELEASE_SHA=image-test "$image")
+address=$(docker port "$web" 8080/tcp)
+for i in {1..30}; do
+  if curl -fsS --max-time 3 "http://$address/api/health" 2>/dev/null | jq -e '.release=="image-test"' >/dev/null; then break; fi
+  sleep 1
+done
+curl -fsS "http://$address/api/health" | jq -e '.release=="image-test"'
+for route in / /old/ /erp-client.js /old/jspdf.umd.min.js; do curl -fsS -o /dev/null "http://$address$route"; done
+docker inspect "$web" | jq -e '.[0].HostConfig | (.Memory==402653184 and .NanoCpus==500000000 and .PidsLimit==96 and .ReadonlyRootfs==true)'

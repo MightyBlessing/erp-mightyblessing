@@ -13,7 +13,6 @@
     "demo": "VITE_DEMO=1 vite"
   },
   "dependencies": {
-    "@supabase/supabase-js": "^2.120.0",
     "html2canvas": "^1.4.1",
     "jspdf": "^4.2.1",
     "react": "^19.3.1",

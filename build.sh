@@ -13,7 +13,7 @@ if [ -z "$SRC" ]; then SRC="$DIR/erp.html"; fi
   echo '<meta charset="utf-8">'
   echo '<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">'
   echo '<style>:root{color-scheme:light}body{margin:0;font:14px system-ui}img{max-width:100%}[hidden]{display:none!important}</style>'
-  echo '<script src="config.js"></script>'
+  echo '<script src="/erp-client.js"></script>'
   echo '</head>'
   echo '<body>'
   cat "$SRC"

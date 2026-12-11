@@ -1,0 +1,37 @@
+x-app: &app
+  image: ${ERP_IMAGE:?}
+  env_file: /etc/mb-erp/runtime.env
+  read_only: true
+  tmpfs: ["/tmp:size=32m"]
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+  cpus: ${ERP_CPUS:?}
+  mem_limit: ${ERP_MEMORY:?}
+  memswap_limit: ${ERP_MEMORY:?}
+  pids_limit: 96
+  logging:
+    driver: json-file
+    options: {max-size: "8m", max-file: "3"}
+services:
+  web:
+    <<: *app
+    restart: unless-stopped
+    ports: ["127.0.0.1:${ERP_PORT:?}:8080"]
+    environment:
+      RELEASE_SHA: ${ERP_SHA:?}
+  worker:
+    <<: *app
+    restart: unless-stopped
+    cpus: ${ERP_WORKER_CPUS:?}
+    mem_limit: ${ERP_WORKER_MEMORY:?}
+    memswap_limit: ${ERP_WORKER_MEMORY:?}
+    command: ["node","server/index.ts","worker"]
+    healthcheck:
+      test: ["CMD", "node", "-e", "process.exit(Date.now()-Number(require('fs').readFileSync('/tmp/erp-worker-heartbeat')) < 60000 ? 0 : 1)"]
+      interval: 5s
+      timeout: 3s
+      retries: 6
+  migrate:
+    <<: *app
+    env_file: /etc/mb-erp/migrate.env
+    command: ["node","server/index.ts","migrate"]

@@ -7,6 +7,8 @@
    지울 때도 장부 줄을 같이 지운다 — 안 그러면 안 들어온 돈이
    통장에 남는다. (erp.html 의 addRcv / delRcv) */
 
+import { sb } from '../../services/client'
+import { isDemo } from '../../services/demo'
 import { patch, remove, newId } from '../../services/docs'
 import { ledIdBySrc, postLedger } from './actions'
 import type { LedgerRow, MbEvent, Rcv } from '../../types/db'
@@ -50,6 +52,7 @@ export async function addRcv(
     by: uid,
     at: new Date().toISOString(),
   }
+  if (sb && !isDemo) return sb.receipt(ev.id,row.id,row)
   await patch<MbEvent>('events', ev.id, {
     rcvs: [...(ev.rcvs ?? []), row],
     updatedAt: new Date().toISOString(),
@@ -79,6 +82,7 @@ export async function delRcv(
   rid: string,
   ledger: Map<string, LedgerRow>,
 ): Promise<void> {
+  if (sb && !isDemo) return sb.receipt(ev.id,rid)
   await patch<MbEvent>('events', ev.id, {
     rcvs: (ev.rcvs ?? []).filter((r) => r.id !== rid),
     updatedAt: new Date().toISOString(),

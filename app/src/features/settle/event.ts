@@ -65,6 +65,8 @@ export async function deleteEvent(
   if (bad) throw new Error(bad)
   /* 결재 기록을 남겨 두면 다음에 같은 id 가 생겼을 때 남의 승인이
      따라붙는다. 같이 지운다. */
-  for (const aid of approvalIds) await remove('approvals', aid)
+  if (import.meta.env.VITE_DEMO === '1' || typeof window === 'undefined' || !('erpClient' in window)) {
+    for (const aid of approvalIds) await remove('approvals', aid)
+  }
   await remove('events', ev.id)
 }

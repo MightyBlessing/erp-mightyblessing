@@ -1,0 +1,444 @@
+import { isDeepStrictEqual as equal } from 'node:util'
+import { createHash } from 'node:crypto'
+import { transaction } from './db.ts'
+import { compute, memberDays, num } from '../app/src/features/settle/compute.ts'
+import { docStatus, currentStep } from '../app/src/features/docs/doc.ts'
+export function requireValue(value, status = 403) {
+  if (!value)
+    throw Object.assign(new Error('요청을 처리할 수 없습니다'), { status })
+}
+const allowed = new Set([
+  'docs',
+  'profiles',
+  'config',
+  'events',
+  'approvals',
+  'ledger',
+  'banks',
+  'people',
+  'budgets',
+  'withholding',
+  'notifs',
+  'adv',
+])
+const iso = () => new Date().toISOString()
+const different = (a, b) =>
+  [...new Set([...Object.keys(a), ...Object.keys(b)])].filter(
+    (k) => !equal(a[k], b[k]),
+  )
+async function read(db, col, id) {
+  return (
+    await db.query(
+      'select data,version from docs where collection=$1 and id=$2 for update',
+      [col, id],
+    )
+  ).rows[0]
+}
+async function write(db, col, id, data, uid) {
+  return (
+    await db.query(
+      'insert into docs(collection,id,data,updated_by) values($1,$2,$3,$4) on conflict(collection,id) do update set data=excluded.data,updated_by=excluded.updated_by,updated_at=now(),version=docs.version+1 returning version',
+      [col, id, data, uid],
+    )
+  ).rows[0]
+}
+async function roles(db) {
+  return (
+    (
+      await db.query(
+        "select data from docs where collection='config' and id='roles'",
+      )
+    ).rows[0]?.data.map || {}
+  )
+}
+async function approvals(db, id, ev, roleMap) {
+  const history = (
+    await db.query(
+      "select data from docs where collection='approvals' and data->>'eventId'=$1",
+      [id],
+    )
+  ).rows.map((r) => r.data)
+  const records = history.filter(
+    (a) => !ev.approvalRound || a.round === ev.approvalRound,
+  )
+  const accountants = Object.keys(roleMap).filter(
+    (u) => roleMap[u] === 'accounting',
+  )
+  const has = (kind, uid) =>
+    records.some((r) => r.kind === kind && r.uid === uid)
+  const pids = (ev.members || []).map((m) => m.pid).filter(Boolean)
+  const team = (
+    await db.query(
+      "select distinct m.uid from docs p join members m on m.uid::text=p.data->>'uid' where p.collection='people' and p.id=any($1::text[])",
+      [pids],
+    )
+  ).rows.map((r) => r.uid)
+  return {
+    acct:
+      accountants.length > 0 && accountants.every((u) => has('accounting', u)),
+    team,
+    confirmed:
+      !team.length ||
+      team.filter((u) => has('confirm', u)).length > team.length / 2,
+    ceo: records.some((r) => r.kind === 'ceo' && roleMap[r.uid] === 'ceo'),
+  }
+}
+function validateDoc(old, data, uid, admin, accountant) {
+  const changed = old ? different(old, data) : []
+  if (
+    old &&
+    changed.every((k) => ['pay', 'updatedAt'].includes(k)) &&
+    changed.includes('pay')
+  ) {
+    requireValue(
+      accountant &&
+        docStatus(old) === 'approved' &&
+        old.pay?.state !== 'paid' &&
+        data.pay?.state !== 'paid',
+    )
+    return
+  }
+  if (old) requireValue(equal(old.pay, data.pay))
+  else
+    requireValue(
+      !data.pay || ['pending', 'unpaid', undefined].includes(data.pay.state),
+    )
+  if (!old || docStatus(old) === 'draft') {
+    requireValue(
+      !old || old.drafter === uid || admin || (!old.drafter && old.fromSlack),
+    )
+    requireValue(
+      data.drafter === uid || admin || (old && old.drafter === data.drafter),
+    )
+    requireValue(
+      ['draft', 'submitted'].includes(data.status) &&
+        (data.steps || []).every((s) => s.state === 'pending'),
+    )
+    return
+  }
+  const i = currentStep(old)
+  requireValue(
+    ['submitted', 'progress'].includes(docStatus(old)) &&
+      i >= 0 &&
+      old.steps[i].uid === uid,
+  )
+  requireValue(old.drafter === data.drafter && old.status === data.status)
+  requireValue(
+    Array.isArray(data.steps) && data.steps.length === old.steps.length,
+  )
+  requireValue(
+    data.steps.every((s, j) =>
+      j === i
+        ? s.uid === uid && ['pending', 'approved', 'rejected'].includes(s.state)
+        : equal(s, old.steps[j]),
+    ),
+  )
+}
+export async function change(req, res) {
+  const { collection, id } = req.params,
+    member = req.member
+  requireValue(allowed.has(collection), 404)
+  const result = await transaction(async (db) => {
+    await db.query('select pg_advisory_xact_lock(hashtextextended($1,0))', [
+      JSON.stringify([collection, id]),
+    ])
+    const row = await read(db, collection, id),
+      old = row?.data,
+      data = req.body?.data
+    const roleMap = await roles(db),
+      role = roleMap[member.uid],
+      admin = member.role === 'admin',
+      acct = admin || role === 'accounting'
+    if (collection === 'config') requireValue(admin)
+    if (collection === 'profiles') requireValue(id === member.uid)
+    if (['ledger', 'banks'].includes(collection)) requireValue(acct)
+    if (req.method === 'DELETE') {
+      requireValue(String(row?.version) === String(req.body?.version), 409)
+      requireValue(
+        !['approvals'].includes(collection) &&
+          (collection !== 'docs' ||
+            (docStatus(old) === 'draft' &&
+              (old.drafter === member.uid || admin))) &&
+          (collection !== 'events' || old.status === 'draft'),
+      )
+      if (collection === 'events') {
+        requireValue(
+          !(
+            await db.query(
+              "select 1 from docs where collection='ledger' and data->>'ev'=$1 limit 1",
+              [id],
+            )
+          ).rowCount,
+          409,
+        )
+        await db.query(
+          "delete from docs where collection='approvals' and data->>'eventId'=$1",
+          [id],
+        )
+      }
+      await db.query('delete from docs where collection=$1 and id=$2', [
+        collection,
+        id,
+      ])
+      return null
+    }
+    requireValue(data && typeof data === 'object' && !Array.isArray(data), 400)
+    requireValue((row?.version ?? null) === (req.body.version ?? null), 409)
+    if (collection === 'docs') validateDoc(old, data, member.uid, admin, acct)
+    if (collection === 'config' && id === 'slack') {
+      delete data.hook
+      delete data.hook2
+    }
+    if (collection === 'events') {
+      if (old?.status === 'paid') requireValue(false)
+      requireValue(['draft', 'submitted', undefined].includes(data.status))
+      if (old && old.status === 'submitted') {
+        requireValue(
+          data.status === 'submitted' &&
+            different(old, data).every((k) => ['updatedAt'].includes(k)),
+        )
+      }
+      requireValue(equal(old?.approvalRound, data.approvalRound))
+      if (data.status === 'submitted' && old?.status !== 'submitted')
+        data.approvalRound = iso()
+    }
+    if (collection === 'approvals') {
+      const ev = (await read(db, 'events', data.eventId))?.data
+      requireValue(
+        ev?.status === 'submitted' &&
+          data.uid === member.uid &&
+          id === [data.eventId, data.kind, member.uid].join('__'),
+      )
+      const p = await approvals(db, data.eventId, ev, roleMap)
+      if (data.kind === 'submit')
+        requireValue(
+          !ev.createdBy ||
+            ev.createdBy === member.uid ||
+            admin ||
+            role === 'ceo',
+        )
+      else if (data.kind === 'accounting') requireValue(role === 'accounting')
+      else if (data.kind === 'confirm')
+        requireValue(p.acct && p.team.includes(member.uid))
+      else if (data.kind === 'ceo')
+        requireValue(
+          role === 'ceo' &&
+            p.acct &&
+            (p.confirmed || String(data.note || '').includes('사유:')),
+        )
+      else if (data.kind === 'reject') {
+        requireValue(role === 'ceo' || acct)
+        await write(
+          db,
+          'events',
+          data.eventId,
+          { ...ev, status: 'draft', updatedAt: iso() },
+          member.uid,
+        )
+      } else requireValue(false)
+      data.at = iso()
+      data.round = ev.approvalRound
+    }
+    if (collection === 'ledger' && data.src) {
+      await db.query('select pg_advisory_xact_lock(hashtextextended($1,0))', [
+        'ledger:' + data.src,
+      ])
+      const duplicate = await db.query(
+        "select id from docs where collection='ledger' and data->>'src'=$1 and id<>$2",
+        [data.src, id],
+      )
+      requireValue(!duplicate.rowCount, 409)
+    }
+    return write(db, collection, id, data, member.uid)
+  })
+  if (result) res.json(result)
+  else res.sendStatus(204)
+}
+export async function pay(req, res) {
+  const { collection, id } = req.params,
+    { on, bank = '', memo = '', withheld = false } = req.body
+  requireValue(
+    ['docs', 'events'].includes(collection) && /^\d{4}-\d{2}-\d{2}$/.test(on),
+    400,
+  )
+  const outcome = await transaction(async (db) => {
+    const m = req.member,
+      r = await roles(db)
+    requireValue(m.role === 'admin' || r[m.uid] === 'accounting')
+    const row = await read(db, collection, id)
+    requireValue(row, 404)
+    const d = row.data
+    if (d.pay?.state === 'paid' || d.status === 'paid')
+      return { ledger: !!d.payBank, repeated: true }
+    if (bank) requireValue(await read(db, 'banks', bank), 400)
+    let amount, party, item, biz, ev
+    if (collection === 'docs') {
+      requireValue(docStatus(d) === 'approved' && d.type === 'expense')
+      amount = (d.items || []).reduce(
+        (a, i) => a + num(i.qty) * num(i.price),
+        0,
+      )
+      d.pay = {
+        ...d.pay,
+        state: 'paid',
+        on,
+        by: m.uid,
+        at: iso(),
+        memo,
+        amount,
+      }
+      ev = d.eventId || ''
+      party = d.payee || ''
+      item = d.account || d.title || ''
+      biz = ev ? '다. 예배운영' : '가. 운영비'
+    } else {
+      const p = await approvals(db, id, d, r)
+      requireValue(d.status === 'submitted' && p.acct && p.ceo)
+      const c = compute(d)
+      const tax = (d.members || []).reduce((sum, member, i) => {
+        const gross = memberDays(member) * c.rate + num(c.alloc[i])
+        return sum + Math.floor(gross * 0.03) + Math.floor(gross * 0.003)
+      }, 0)
+      amount = c.payTotal - (withheld ? tax : 0)
+      ev = id
+      party = (d.members || []).length + '명'
+      item = '사례비'
+      biz = '다. 예배운영'
+      d.status = 'paid'
+      d.paidOn = on
+      await write(
+        db,
+        'approvals',
+        [id, 'paid', m.uid].join('__'),
+        { eventId: id, kind: 'paid', uid: m.uid, note: '지급 완료', at: iso() },
+        m.uid,
+      )
+    }
+    d.payBank = bank
+    d.updatedAt = iso()
+    await write(db, collection, id, d, m.uid)
+    if (bank) {
+      const src = (collection === 'docs' ? 'doc:' : 'ev:') + id
+      await db.query('select pg_advisory_xact_lock(hashtextextended($1,0))', [
+        'ledger:' + src,
+      ])
+      const present = (
+        await db.query(
+          "select id from docs where collection='ledger' and data->>'src'=$1",
+          [src],
+        )
+      ).rows[0]
+      await write(
+        db,
+        'ledger',
+        present?.id || createHash('sha256').update(src).digest('hex'),
+        {
+          src,
+          on,
+          dir: 'out',
+          amt: amount,
+          bank,
+          ev,
+          biz,
+          item,
+          party,
+          memo: d.subject || d.title || d.name,
+          way: '계좌이체',
+          note: memo,
+        },
+        m.uid,
+      )
+    }
+    return { ledger: !!bank }
+  })
+  res.json(outcome)
+}
+
+export async function receipt(req, res) {
+  const { id, rid } = req.params
+  const src = 'rev:' + id + ':' + rid
+  await transaction(async (db) => {
+    const row = await read(db, 'events', id)
+    requireValue(row, 404)
+    const ev = row.data,
+      receipts = ev.rcvs || []
+    const previous = receipts.find((r) => r.id === rid)
+    const adding = req.method === 'PUT'
+    const input = adding ? req.body : previous
+    if (!input) return
+    if (input.bank || previous?.bank) {
+      const map = await roles(db)
+      requireValue(
+        req.member.role === 'admin' || map[req.member.uid] === 'accounting',
+      )
+    }
+    await db.query('select pg_advisory_xact_lock(hashtextextended($1,0))', [
+      'ledger:' + src,
+    ])
+    if (adding) {
+      const { on, amt, bank = '', memo = '' } = input
+      requireValue(
+        /^\d{4}-\d{2}-\d{2}$/.test(on) && Number.isFinite(amt) && amt > 0,
+        400,
+      )
+      if (previous) {
+        requireValue(
+          previous.on === on &&
+            previous.amt === amt &&
+            previous.bank === bank &&
+            previous.memo === memo,
+          409,
+        )
+        return
+      }
+      if (bank) {
+        requireValue(await read(db, 'banks', bank), 400)
+        const existing = (
+          await db.query(
+            "select id from docs where collection='ledger' and data->>'src'=$1",
+            [src],
+          )
+        ).rows[0]
+        requireValue(!existing, 409)
+        await write(
+          db,
+          'ledger',
+          createHash('sha256').update(src).digest('hex'),
+          {
+            src,
+            on,
+            dir: 'in',
+            amt,
+            bank,
+            ev: id,
+            biz: '다. 예배운영',
+            item: '행사 수입',
+            party: (ev.name || '').slice(0, 40),
+            memo: (ev.name || '행사') + ' 수입' + (memo ? ' · ' + memo : ''),
+            way: '계좌이체',
+          },
+          req.member.uid,
+        )
+      }
+      receipts.push({
+        id: rid,
+        on,
+        amt,
+        bank,
+        memo,
+        by: req.member.uid,
+        at: iso(),
+      })
+    } else {
+      ev.rcvs = receipts.filter((r) => r.id !== rid)
+      await db.query(
+        "delete from docs where collection='ledger' and data->>'src'=$1",
+        [src],
+      )
+    }
+    if (adding) ev.rcvs = receipts
+    ev.updatedAt = iso()
+    await write(db, 'events', id, ev, req.member.uid)
+  })
+  res.sendStatus(204)
+}
