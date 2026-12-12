@@ -15,7 +15,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 export function usePendingEdit<T extends object>(
-  onFlush: (part: Partial<T>) => void,
+  onFlush: (part: Partial<T>) => Promise<void>,
   ms = 700,
 ) {
   const [pending, setPending] = useState<Partial<T>>({})
@@ -25,30 +25,47 @@ export function usePendingEdit<T extends object>(
   // 첫 입력 당시의 문서와 버전을 유지한다.
   const fnRef = useRef(onFlush)
 
-  const flush = useCallback(() => {
-    if (timer.current) {
-      clearTimeout(timer.current)
-      timer.current = null
-    }
-    const p = pendRef.current
-    if (!Object.keys(p).length) return
+  const saving = useRef<Promise<void> | null>(null)
+  const failed = useRef<unknown>(null)
+  const flush = useCallback(async function save(): Promise<void> {
+    if (timer.current) clearTimeout(timer.current)
+    timer.current = null
+    while (saving.current) await saving.current
+    if (failed.current) throw failed.current
+    const part = pendRef.current
+    if (!Object.keys(part).length) return
     pendRef.current = {}
     setPending({})
-    fnRef.current(p)
+    saving.current = fnRef.current(part)
+    try {
+      await saving.current
+    } catch (error) {
+      failed.current = error
+      throw error
+    } finally {
+      saving.current = null
+    }
+    if (Object.keys(pendRef.current).length) await save()
   }, [])
+
+  // 자동 저장 오류는 화면에 표시하고, 상신 시에는 호출자에게도 전달한다.
+  const autoSave = useCallback(() => {
+    void flush().catch(() => {})
+  }, [flush])
 
   const edit = useCallback(
     (part: Partial<T>) => {
-      if (!timer.current) fnRef.current = onFlush
+      failed.current = null
+      if (!Object.keys(pendRef.current).length) fnRef.current = onFlush
       pendRef.current = { ...pendRef.current, ...part }
       setPending(pendRef.current)
       if (timer.current) clearTimeout(timer.current)
-      timer.current = setTimeout(flush, ms)
+      timer.current = setTimeout(autoSave, ms)
     },
-    [flush, ms, onFlush],
+    [autoSave, ms, onFlush],
   )
 
-  useEffect(() => () => flush(), [flush])
+  useEffect(() => autoSave, [autoSave])
 
   return { pending, edit, flush }
 }

@@ -193,3 +193,17 @@ describe('정산 계산 — 규칙이 살아 있는지', () => {
     expect(two.pool).toBe(none.pool - 300_000)
   })
 })
+
+describe('일급 입력 경계값', () => {
+  const members = [{ days: 1 }, { d2: 1 }, { d3: 1 }]
+  it('빈칸은 등급별 기본값을 쓰고 직접 입력한 0원은 보존한다', () => {
+    expect(compute({ members, rate: '', rate2: '', rate3: '' }).dayPay)
+      .toEqual([150000, 100000, 50000])
+    expect(compute({ members, rate: 0, rate2: '0', rate3: 0 }).dayPay)
+      .toEqual([0, 0, 0])
+  })
+  it('음수 일급이 있는 기존 정산에서도 음수 지급액이 나오지 않는다', () => {
+    expect(compute({ members, rate: -1, rate2: '-30000', rate3: -50000 }).dayPay)
+      .toEqual([0, 0, 0])
+  })
+})

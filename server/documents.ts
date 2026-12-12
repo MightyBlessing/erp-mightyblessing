@@ -2,7 +2,7 @@ import { METHODS } from '../app/src/features/docs/methods.ts'
 import { isDeepStrictEqual as equal } from 'node:util'
 import { createHash } from 'node:crypto'
 import { transaction } from './db.ts'
-import { compute, num } from '../app/src/features/settle/compute.ts'
+import { compute, num, validDayRate } from '../app/src/features/settle/compute.ts'
 import { docStatus, currentStep } from '../app/src/features/docs/doc.ts'
 export function requireValue(value, status = 403) {
   if (!value)
@@ -162,6 +162,10 @@ function validateDoc(old, data, uid, admin, accountant) {
     ),
   )
 }
+function validateRates(event) {
+  requireValue([event.rate, event.rate2, event.rate3].every(validDayRate), 400)
+}
+
 export async function change(req, res) {
   const { collection, id } = req.params,
     member = req.member
@@ -218,6 +222,7 @@ export async function change(req, res) {
       delete data.hook2
     }
     if (collection === 'events') {
+      validateRates(data)
       if (old?.status === 'paid') requireValue(false)
       requireValue(['draft', 'submitted', undefined].includes(data.status))
       if (old && old.status === 'submitted') {
@@ -322,6 +327,7 @@ export async function pay(req, res) {
     } else {
       const p = await approvals(db, id, d, r)
       requireValue(d.status === 'submitted' && p.acct && p.ceo)
+      validateRates(d)
       const c = compute(d)
       amount = c.payTotal - (withheld ? c.whTotal : 0)
       ev = id

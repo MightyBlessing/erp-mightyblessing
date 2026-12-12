@@ -50,7 +50,11 @@ function skipAsk(miss: string[], left: number): string {
   ].join('\n')
 }
 
-export function ApprovalPanel({ ev }: { ev: MbEvent }) {
+export function ApprovalPanel({ ev, flush, setSubmitting }: {
+  ev: MbEvent
+  flush: () => Promise<void>
+  setSubmitting: (value: boolean) => void
+}) {
   const { session, me } = useAuth()
   const uid = session?.user.id ?? ''
   const roles = useRoles()
@@ -216,7 +220,13 @@ export function ApprovalPanel({ ev }: { ev: MbEvent }) {
             onClick={() =>
               void run(async () => {
                 if (c.scaled && !window.confirm(scaleAsk(c))) return
-                await submitSettle(ev)
+                setSubmitting(true)
+                try {
+                  await flush()
+                  await submitSettle(ev)
+                } finally {
+                  setSubmitting(false)
+                }
                 tell(
                   'ask',
                   p.acc,

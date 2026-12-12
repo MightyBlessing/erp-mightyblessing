@@ -291,11 +291,17 @@ test('신·구 ERP에서 쿠키 세션 공유 및 직링크 새로고침', async
       .locator('select[data-f="d3"]')
       .selectOption('1', { timeout: 5000 })
     await page.locator('[data-fold="evset"]').click({ timeout: 5000 })
-    const gradeSaved = page.waitForResponse((response) => {
-      const req = response.request()
-      return req.method() === 'PUT' && req.url().endsWith('/events/grades') &&
-        Number(req.postDataJSON().data.rate2) === 120000
-    }, {timeout: 6000})
+    const gradeSaved = page.waitForResponse(
+      (response) => {
+        const req = response.request()
+        return (
+          req.method() === 'PUT' &&
+          req.url().endsWith('/events/grades') &&
+          Number(req.postDataJSON().data.rate2) === 120000
+        )
+      },
+      { timeout: 6000 },
+    )
     await page.locator('#rate2').fill('120000', { timeout: 5000 })
     assert.equal((await gradeSaved).status(), 200)
     await page.waitForFunction(
@@ -1014,6 +1020,147 @@ test('두 정산 화면의 동시 편집에서 먼저 저장한 금액 보존 �
       queries.filter((url) => url.endsWith('/events?id=race')).length,
       1,
     )
+  } finally {
+    await browser.close()
+  }
+})
+
+test('일급 입력 검증과 상신 후 변경 차단', async () => {
+  const writer = { cookie: 'erp_session=team' }
+  const path = '/api/docs/events/rate-guard'
+  for (const key of ['rate', 'rate2', 'rate3']) {
+    for (const value of [-1, '-100000', 0.5, 'abc']) {
+      assert.equal(
+        (
+          await request(
+            path,
+            'PUT',
+            { data: { status: 'draft', [key]: value } },
+            writer,
+          )
+        ).status,
+        400,
+      )
+    }
+  }
+  const data = { status: 'submitted', rate: 0, rate2: '', rate3: '50,000' }
+  const saved = await request(path, 'PUT', { data }, writer)
+  assert.equal(saved.status, 200)
+  const row = (
+    await (
+      await request('/api/docs/events?id=rate-guard', 'GET', undefined, writer)
+    ).json()
+  )[0]
+  assert.equal(
+    (
+      await request(
+        path,
+        'PUT',
+        { version: row.version, data: { ...row.data, rate: 1000 } },
+        writer,
+      )
+    ).status,
+    403,
+  )
+})
+
+test('신·구 정산표의 저장 대기, 실패 시 상신 차단, 단가 기본값, 잠금과 합계 열', async () => {
+  const { chromium } = await import('playwright')
+  const { existsSync } = await import('node:fs')
+  const chrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
+  const browser = await chromium.launch({
+    executablePath: existsSync(chrome) ? chrome : undefined,
+  })
+  try {
+    for (const legacy of [false, true]) {
+      for (const fail of [false, true]) {
+        const id = 'submit-' + legacy + '-' + fail
+        await pool.query(
+          "insert into docs(collection,id,data) values('events',$1,$2)",
+          [
+            id,
+            {
+              name: id,
+              status: 'draft',
+              mode: 'direct',
+              net: 2000000,
+              rate2: 120000,
+              members: [{ n: '팀원', d2: 1, fix: 0 }],
+            },
+          ],
+        )
+        const ctx = await browser.newContext()
+        await ctx.addCookies([
+          { name: 'erp_session', value: 'team', url: base },
+        ])
+        const page = await ctx.newPage()
+        page.setDefaultTimeout(4500)
+        const endpoint = base + '/api/docs/events/' + id
+        const writes = []
+        const gate = Promise.withResolvers()
+        await page.route(endpoint, async (route) => {
+          const data = route.request().postDataJSON().data
+          writes.push(data.status)
+          if (data.status === 'draft') {
+            await gate.promise
+            if (fail) return route.fulfill({ status: 500, body: 'test' })
+          }
+          await route.continue()
+        })
+        await page.goto(base + (legacy ? '/old/#settle/' : '/settle/') + id, {
+          waitUntil: 'domcontentloaded',
+        })
+        const config = legacy
+          ? page.locator('[data-fold="evset"]')
+          : page.getByRole('button', { name: '계산 설정' })
+        await config.click()
+        const field = page.locator(legacy ? '#rate2' : '#evRate2')
+        const submit = page
+          .locator(legacy ? '[data-act="submit"]' : 'button')
+          .filter({ hasText: legacy ? '상신' : '결재 올리기' })
+        const total = page
+          .locator('tfoot tr')
+          .filter({ hasText: '합계 · 참가' })
+        assert.equal(
+          await total.locator('td').first().getAttribute('colspan'),
+          '7',
+        )
+        await field.fill('-1')
+        assert.equal(await field.inputValue(), '120000')
+        const saving = page.waitForRequest(endpoint)
+        await field.fill('')
+        // 실패 시나리오는 자동저장이 이미 진행 중일 때 상신한다.
+        if (fail) await saving
+        await submit.click()
+        await saving
+        assert.deepEqual(writes, ['draft'])
+        gate.resolve()
+        if (fail) {
+          await page
+            .getByText(/저장에 실패|요청 실패/)
+            .first()
+            .waitFor()
+          assert.deepEqual(writes, ['draft'])
+        } else {
+          await page
+            .getByText('상신한 정산은 돌려보낸 뒤 수정할 수 있습니다.')
+            .waitFor()
+          assert.deepEqual(writes, ['draft', 'submitted'])
+          assert.ok(await field.isDisabled())
+          assert.ok(await page.locator('select.dsel').first().isDisabled())
+          assert.equal(await total.locator('td').nth(1).innerText(), '100,000')
+        }
+        const stored = (
+          await pool.query(
+            "select data from docs where collection='events' and id=$1",
+            [id],
+          )
+        ).rows[0].data
+        assert.equal(stored.status, fail ? 'draft' : 'submitted')
+        assert.equal(stored.rate2 ?? '', fail ? 120000 : '')
+        await ctx.close()
+      }
+    }
   } finally {
     await browser.close()
   }

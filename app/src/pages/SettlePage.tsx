@@ -14,7 +14,7 @@ import { usePendingEdit } from '../hooks/usePendingEdit'
 import { sb } from '../services/client'
 import { patch } from '../services/docs'
 import { paths } from '../routes/paths'
-import { compute } from '../features/settle/compute'
+import { compute, validDayRate } from '../features/settle/compute'
 import { progress, type ApprovalRec } from '../features/settle/progress'
 import { confirmUidsOf } from '../features/settle/confirm'
 import { ApprovalPanel } from '../features/settle/ApprovalPanel'
@@ -82,12 +82,16 @@ export function SettlePage() {
   /* 치는 동안은 손에 들고 있다가 700ms 뒤에 한 번만 보낸다.
      글자마다 보내면 왕복이 수십 번이고, 엇갈려 도착하면 옛 글자가
      새 글자를 덮어쓴다. */
+  const [submitting, setSubmitting] = useState(false)
   const editVersion = id ? sb?.version('events', id) : undefined
   const { pending, edit, flush } = usePendingEdit<MbEvent>((part) => {
-    void patch<MbEvent>('events', id!, {
+    return patch<MbEvent>('events', id!, {
       ...part,
       updatedAt: new Date().toISOString(),
-    }, editVersion).catch((error) => setErr(error.message))
+    }, editVersion).catch((error) => {
+      setErr(error.message)
+      throw error
+    })
   })
 
   if (!ev) {
@@ -118,9 +122,18 @@ export function SettlePage() {
     approvals: apprRows.filter((a) => a.eventId === ev.id),
     confirmUids: confirmUidsOf(cur, people, members),
   })
-  /* 지급이 끝난 정산은 못 고친다. 이미 돈이 나갔고 신고도 그 숫자로
-     들어갔다 — 여기서 바뀌면 장부와 신고가 어긋난다. */
-  const ro = p.status === 'paid'
+  const paid = p.status === 'paid'
+  const locked = paid || ev.status === 'submitted'
+  const ro = locked || submitting
+
+  function changeRate(key: 'rate' | 'rate2' | 'rate3', input: HTMLInputElement) {
+    if (input.validity.badInput || !validDayRate(input.value)) {
+      setErr('일급은 0원 이상의 정수로 입력해 주세요.')
+      return
+    }
+    setErr('')
+    edit({ [key]: input.value === '' ? undefined : Number(input.value) })
+  }
   const ms = cur.members ?? []
 
   function setMember(i: number, part: Partial<EventMember>) {
@@ -250,9 +263,9 @@ export function SettlePage() {
         ) : null}
       </div>
 
-      {ro ? (
+      {locked ? (
         <div className="note n-info" style={{ margin: '0 0 14px' }}>
-          지급 완료된 정산이라 수정할 수 없습니다.
+          {paid ? '지급 완료된 정산이라 수정할 수 없습니다.' : '상신한 정산은 돌려보낸 뒤 수정할 수 있습니다.'}
         </div>
       ) : null}
       {err ? (
@@ -395,7 +408,7 @@ export function SettlePage() {
           <section className="card">
             <h2 style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               <span style={{ flex: 1 }}>받은 수입</span>
-              {!ro && !rcvOpen ? (
+              {!paid && !rcvOpen ? (
                 <button className="btn primary sm" onClick={() => setRcvOpen(true)}>
                   수입 받음
                 </button>
@@ -410,7 +423,7 @@ export function SettlePage() {
                       <th>받은 날</th>
                       <th>내역</th>
                       <th className="num">금액</th>
-                      {ro ? null : <th />}
+                      {paid ? null : <th />}
                     </tr>
                   </thead>
                   <tbody>
@@ -429,7 +442,7 @@ export function SettlePage() {
                           </div>
                         </td>
                         <td className="num">{won(r.amt)}</td>
-                        {ro ? null : (
+                        {paid ? null : (
                           <td style={{ width: 110, whiteSpace: 'nowrap' }}>
                             {rcvDel === r.id ? (
                               <>
@@ -438,7 +451,7 @@ export function SettlePage() {
                                   disabled={busy}
                                   onClick={() =>
                                     void run(async () => {
-                                      flush()
+                                      await flush()
                                       await delRcv(ev!, r.id, ledger)
                                       setRcvDel(null)
                                     })
@@ -467,7 +480,7 @@ export function SettlePage() {
                       <th>합계</th>
                       <th />
                       <th className="num">{won(got)}</th>
-                      {ro ? null : <th />}
+                      {paid ? null : <th />}
                     </tr>
                   </tbody>
                 </table>
@@ -503,7 +516,7 @@ export function SettlePage() {
               </p>
             )}
 
-            {!ro && rcvOpen ? (
+            {!paid && rcvOpen ? (
               <div
                 style={{
                   borderTop: '1px solid var(--line)',
@@ -565,7 +578,7 @@ export function SettlePage() {
                     disabled={busy}
                     onClick={() =>
                       void run(async () => {
-                        flush()
+                        await flush()
                         await addRcv(
                           ev!,
                           {
@@ -655,7 +668,8 @@ export function SettlePage() {
                   placeholder="150000"
                   value={cur.rate ?? ''}
                   disabled={ro}
-                  onChange={(e) => edit({ rate: Number(e.target.value) })}
+                  min={0}
+                  onChange={(e) => changeRate('rate', e.currentTarget)}
                 />
                 <span style={{ fontSize: 11, color: 'var(--muted)', marginTop: 3, lineHeight: 1.4 }}>{GRADE_HINT[0]}</span>
               </div>
@@ -668,7 +682,8 @@ export function SettlePage() {
                   placeholder="100000"
                   value={cur.rate2 ?? ''}
                   disabled={ro}
-                  onChange={(e) => edit({ rate2: Number(e.target.value) })}
+                  min={0}
+                  onChange={(e) => changeRate('rate2', e.currentTarget)}
                 />
                 <span style={{ fontSize: 11, color: 'var(--muted)', marginTop: 3, lineHeight: 1.4 }}>{GRADE_HINT[1]}</span>
               </div>
@@ -681,7 +696,8 @@ export function SettlePage() {
                   placeholder="50000"
                   value={cur.rate3 ?? ''}
                   disabled={ro}
-                  onChange={(e) => edit({ rate3: Number(e.target.value) })}
+                  min={0}
+                  onChange={(e) => changeRate('rate3', e.currentTarget)}
                 />
                 <span style={{ fontSize: 11, color: 'var(--muted)', marginTop: 3, lineHeight: 1.4 }}>{GRADE_HINT[2]}</span>
               </div>
@@ -963,7 +979,7 @@ export function SettlePage() {
                 </tbody>
                 <tfoot>
                   <tr>
-                    <td colSpan={5}>합계 · 참가 {c.workedCount}일</td>
+                    <td colSpan={7}>합계 · 참가 {c.workedCount}일</td>
                     <td className="num">{c.dayTotal.toLocaleString('ko-KR')}</td>
                     <td className="num">{c.prepTotal.toLocaleString('ko-KR')}</td>
                     <td className="num">{c.payTotal.toLocaleString('ko-KR')}</td>
@@ -1038,7 +1054,7 @@ export function SettlePage() {
         </div>
 
         <aside className="stack evside">
-          <ApprovalPanel ev={ev} />
+          <ApprovalPanel ev={cur} flush={flush} setSubmitting={setSubmitting} />
         </aside>
       </div>
     </div>

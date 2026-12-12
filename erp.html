@@ -1178,9 +1178,19 @@ try{
   /* 원천세 — 소득세 3% + 지방소득세 0.3%. 계산보다 위에 둔다. */
   var INC_RATE=0.03, LOC_RATE=0.003, WH_RATE=INC_RATE+LOC_RATE;
 
+  function validDayRate(v){
+    if(v==null||v==='')return true;
+    if(typeof v==='string'){
+      if(!/^(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)$/.test(v))return false;
+      v=Number(v.replace(/,/g,''));
+    }
+    return Number.isSafeInteger(v)&&v>=0;
+  }
   function compute(ev){
     var net=ev.mode==='calc'?(num(ev.rev)-num(ev.opex)-num(ev.tax)):num(ev.net);
-    var rate=num(ev.rate,150000),rate2=num(ev.rate2,100000),rate3=num(ev.rate3,50000),
+    var rate=validDayRate(ev.rate)?num(ev.rate,150000):0,
+        rate2=validDayRate(ev.rate2)?num(ev.rate2,100000):0,
+        rate3=validDayRate(ev.rate3)?num(ev.rate3,50000):0,
         rates=[rate,rate2,rate3],
         ratio=num(ev.ratio,50)/100,cap=num(ev.cap,300000),unit=num(ev.unit,10000)||1;
     var ms=ev.members||[];
@@ -1548,9 +1558,10 @@ try{
   }
 
   /* ============ 저장 ============ */
-  var saveTimer=null,saving=false,dirty=null,dirtyKind=null,dirtyVersion;
+  var saveTimer=null,saving=null,submittingId=null,failedEvent=null,dirty=null,dirtyKind=null,dirtyVersion;
   function touch(kind,id){
     if(S.sb && (dirty!==id || dirtyKind!==kind)) dirtyVersion=window.erpClient.version(kind==='doc'?'docs':'events',id);
+    if(kind==='ev'&&failedEvent===id)failedEvent=null;
     dirty=id; dirtyKind=kind;
     if(saveTimer)clearTimeout(saveTimer);
     saveTimer=setTimeout(flush,700);
@@ -1696,11 +1707,12 @@ try{
   }
 
   function flush(){
-    if(saving||!dirty||!S.db)return;
+    if(saving)return saving;
+    if(!dirty||!S.db)return;
+    clearTimeout(saveTimer);
     var kind=dirtyKind,id=dirty; dirty=null; dirtyKind=null;
     var src=kind==='doc'?S.docs[id]:S.events[id];
     if(!src)return;
-    saving=true;
     var body=clone(src); delete body.id; body.updatedAt=nowISO();
     /* 결재가 도는 중이었다면 무엇이 바뀌었는지 떠내어 문서에 붙인다. */
     if(kind==='doc'&&S.editBase[id]){
@@ -1719,9 +1731,13 @@ try{
       }
       S.editBase['ev:'+id]=clone(body);
     }
-    S.db.doc((kind==='doc'?'docs/':'events/')+id).set(body,dirtyVersion)
-      .catch(function(e){errbar('저장 실패 '+e.message);})
-      .then(function(){saving=false; if(dirty)flush();});
+    saving=S.db.doc((kind==='doc'?'docs/':'events/')+id).set(body,dirtyVersion)
+      .catch(function(e){
+        if(kind==='ev') failedEvent=id;
+        errbar('저장 실패 '+e.message);
+      })
+      .then(function(){saving=null; if(dirty)return flush();});
+    return saving;
   }
 
   /* ============ 렌더 ============ */
@@ -5029,7 +5045,7 @@ try{
     /* 고치기 전 모습을 한 벌 떠둔다. 한 번만 떠둔다 — 다시 그릴 때마다
        떠내면 방금 친 글자가 「원래 그랬던 것」이 되어 이력이 빈다. */
     if(ev&&ev.id&&!S.editBase['ev:'+ev.id]) S.editBase['ev:'+ev.id]=clone(ev);
-    var c=compute(ev),p=progress(ev),ro=!writable()||p.status==='paid',dis=ro?' disabled':'';
+    var c=compute(ev),p=progress(ev),ro=!writable()||p.status==='paid'||ev.status==='submitted'||submittingId===ev.id,dis=ro?' disabled':'';
     var rows=(ev.members||[]).map(function(m,i){
       var day=c.dayPay[i],prep=c.alloc[i],pay=day+prep;
       return '<tr class="'+(pay===0?'off':'')+'">'+
@@ -5093,6 +5109,7 @@ try{
       '<div class="actions" style="margin-bottom:14px"><button class="btn sm" id="back">← 목록</button>'+
         '<span class="pill p-'+p.status+'" style="align-self:center">'+SET_STATUS[p.status]+'</span>'+
         '<span style="flex:1"></span>'+delCtl+'</div>'+
+      (ev.status==='submitted'?'<div class="note n-info">상신한 정산은 돌려보낸 뒤 수정할 수 있습니다.</div>':'')+
       (ro&&p.status==='paid'?'<div class="note n-info" style="margin:0 0 14px">지급 완료된 정산이라 수정할 수 없습니다.</div>':'')+
       '<div class="evcols"><div class="stack" style="min-width:0">'+
         '<section class="card"><h2>행사</h2>'+
@@ -5149,7 +5166,7 @@ try{
           '<th style="text-align:center" title="예외적 지원 · '+won(c.rate3)+'&#10;'+GRADE_HINT[2]+'">예외<br>일수<br><span class="gradefee">'+manShort(c.rate3)+'</span></th>'+
           '<th>비고</th>'+
           '<th class="num">당일 일급</th><th class="num">준비 사례비</th><th class="num">지급액</th><th></th></tr></thead>'+
-          '<tbody>'+rows+'</tbody><tfoot><tr><td colspan="5">합계 · 참가 '+c.workedCount+'일</td>'+
+          '<tbody>'+rows+'</tbody><tfoot><tr><td colspan="7">합계 · 참가 '+c.workedCount+'일</td>'+
           '<td class="num">'+c.dayTotal.toLocaleString('ko-KR')+'</td><td class="num">'+c.prepTotal.toLocaleString('ko-KR')+'</td>'+
           '<td class="num">'+c.payTotal.toLocaleString('ko-KR')+'</td><td></td></tr></tfoot></table></div>'+
           ptLegend+
@@ -7134,6 +7151,10 @@ try{
       return;
     }
     var fmap={evName:'name',evDate:'date',evPlace:'place',evSlack:'slackCh',net:'net',rev:'rev',opex:'opex',tax:'tax',rate:'rate',rate2:'rate2',rate3:'rate3',ratio:'ratio',cap:'cap',unit:'unit'};
+    if(['rate','rate2','rate3'].indexOf(t.id)>=0 && (t.validity.badInput||!validDayRate(t.value))){
+      t.value=ev[t.id]==null?'':ev[t.id];
+      return errbar('일급은 0원 이상의 정수로 입력해 주세요.');
+    }
     if(fmap[t.id]){ ev[fmap[t.id]]=t.value; touch('ev',ev.id); softNumbers(ev); }
    }catch(err){ errbar('입력 처리 중 '+(err&&err.message||err)); }
   });
@@ -7388,7 +7409,7 @@ try{
     }).catch(function(e){ errbar('장부 넣기 실패 '+(e&&e.code||'')); });
   }
 
-  function settleAct(ev,kind){
+  async function settleAct(ev,kind){
     if(kind==='ledfix') return ledFix(ev);
     if(!S.db||!S.me.id)return;
     /* 확인 없이 넣는 경우도 결재는 같은 ノceoハ다. 다른 건 기록에 남는 한 줄뿐이다.
@@ -7417,12 +7438,23 @@ try{
       return;
     }
     if(kind==='submit'){
-      var cc0=compute(ev);
-      if(cc0.over) return errbar('예산을 '+won(cc0.prepTotal-cc0.pool)+' 넘었습니다. 사례비를 줄이거나 예산을 고쳐주세요');
-      ev.status='submitted';
-      settleSay('ask',ev,accountingUids(),
-        (nameOf(ev.createdBy)||S.me.name||'')+' 님이 정산을 올렸습니다','결재하러 가기');
-      return writeStatus(ev,'submit');
+      if(submittingId)return;
+      submittingId=ev.id;
+      render();
+      try{
+        await flush();
+        if(failedEvent===ev.id) return errbar('저장에 실패했습니다. 변경 내용을 확인하고 다시 저장해 주세요.');
+        var current=S.events[ev.id];
+        if(!current||(current.status||'draft')!=='draft')return;
+        var cc0=compute(current);
+        if(cc0.over)return errbar('예산을 '+won(cc0.prepTotal-cc0.pool)+' 넘었습니다. 사례비를 줄이거나 예산을 고쳐주세요');
+        await S.db.doc('events/'+ev.id).update({status:'submitted',updatedAt:nowISO()});
+        logApproval(current,'submit');
+        settleSay('ask',current,accountingUids(),
+          (nameOf(current.createdBy)||S.me.name||'')+' 님이 정산을 올렸습니다','결재하러 가기');
+      }catch(e){errbar('상신 실패 '+e.message);}
+      finally{submittingId=null;render();}
+      return;
     }
     if(kind==='paid'){
       var on=payOnPick();

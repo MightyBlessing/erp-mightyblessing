@@ -128,15 +128,22 @@ export function memberFix(m: CalcMember | null | undefined): number | null {
   return Math.max(0, num(m.fix, 0))
 }
 
+export function validDayRate(value: unknown): boolean {
+  if (value == null || value === '') return true
+  if (typeof value === 'string' && !/^(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)$/.test(value)) return false
+  const amount = typeof value === 'string' ? Number(value.replaceAll(',', '')) : value
+  return typeof amount === 'number' && Number.isSafeInteger(amount) && amount >= 0
+}
+
 export function compute(ev: CalcEvent): Calc {
   const net =
     ev.mode === 'calc'
       ? num(ev.rev) - num(ev.opex) - num(ev.tax)
       : num(ev.net)
 
-  const rate = num(ev.rate, 150000)
-  const rate2 = num(ev.rate2, 100000)
-  const rate3 = num(ev.rate3, 50000)
+  const rate = validDayRate(ev.rate) ? num(ev.rate, 150000) : 0
+  const rate2 = validDayRate(ev.rate2) ? num(ev.rate2, 100000) : 0
+  const rate3 = validDayRate(ev.rate3) ? num(ev.rate3, 50000) : 0
   const rates: [number, number, number] = [rate, rate2, rate3]
   const ratio = num(ev.ratio, 50) / 100
   const cap = num(ev.cap, 300000)
