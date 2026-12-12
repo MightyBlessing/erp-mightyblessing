@@ -3,27 +3,47 @@ set -euo pipefail
 image=${1:?an ERP image is required}
 platform=${ERP_PLATFORM:-linux/amd64}
 network=$(docker network create "mb-erp-verify-$(date +%s)-$$")
-db=''
-web=''
+db='' web='' worker='' storage=''
 cleanup() {
-  if [[ -n "$web" ]]; then docker rm -f "$web" >/dev/null; fi
-  if [[ -n "$db" ]]; then docker rm -f "$db" >/dev/null; fi
+  for id in "$worker" "$web" "$storage" "$db"; do
+    if [[ -n "$id" ]]; then docker rm -f "$id" >/dev/null || true; fi
+  done
   docker network rm "$network" >/dev/null
 }
 trap cleanup EXIT
 db=$(docker run --rm -d --network "$network" --network-alias db -e POSTGRES_DB=erp_verify -e POSTGRES_PASSWORD=localtest postgres:17-alpine)
 for i in {1..45}; do
-  if docker exec "$db" pg_isready -h 127.0.0.1 >/dev/null; then break; fi
+  if docker exec "$db" pg_isready -h 127.0.0.1 -U postgres >/dev/null; then break; fi
   sleep 1
 done
-options=(--platform "$platform" --network "$network" --read-only --cap-drop ALL --security-opt no-new-privileges --cpus 0.5 --memory 384m --memory-swap 384m --pids-limit 96 --tmpfs /tmp:size=32m -e DATABASE_URL=postgresql://postgres:localtest@db/erp_verify)
-docker run --rm "${options[@]}" "$image" node server/index.ts migrate
-web=$(docker run -d "${options[@]}" -p 127.0.0.1::8080 -e RELEASE_SHA=image-test "$image")
+options=(--platform "$platform" --network "$network" --read-only --cap-drop ALL --security-opt no-new-privileges --pids-limit 96 --tmpfs /tmp:size=32m -e AWS_REGION=us-east-1 -e AWS_EC2_METADATA_DISABLED=true)
+options+=(--cpuset-cpus "${ERP_TEST_CPU:-1}" --cpu-shares 128)
+limits=(--cpus 0.3 --memory 256m --memory-swap 256m)
+docker run --rm "${options[@]}" "${limits[@]}" -e DB_POOL_SIZE=1 -e DATABASE_URL=postgresql://postgres:localtest@db/erp_verify "$image" node server/index.ts migrate
+docker exec -i "$db" psql -U postgres -d erp_verify -v ON_ERROR_STOP=1 <<'SQL'
+CREATE ROLE erp_runtime LOGIN PASSWORD 'localtest' CONNECTION LIMIT 5;
+GRANT USAGE ON SCHEMA public TO erp_runtime;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO erp_runtime;
+GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO erp_runtime;
+SQL
+options+=(-e DATABASE_URL=postgresql://erp_runtime:localtest@db/erp_verify)
+if [[ ${ERP_LOAD_SECONDS:-0} -gt 0 ]]; then
+  storage=$(docker run --rm -d --network "$network" --network-alias s3 -e MINIO_ROOT_USER=erpverify -e MINIO_ROOT_PASSWORD=local-test-only minio/minio:RELEASE.2025-09-07T16-13-09Z server /data)
+  options+=(-e AWS_ACCESS_KEY_ID=erpverify -e AWS_SECRET_ACCESS_KEY=local-test-only -e S3_ENDPOINT=http://s3:9000 -e EVIDENCE_BUCKET=erp-test -e MCP_TOKENS=testtoken=user1@example.test)
+fi
+web=$(docker run -d "${options[@]}" "${limits[@]}" -e DB_POOL_SIZE=3 -p 127.0.0.1::8080 -e RELEASE_SHA=image-test "$image")
 address=$(docker port "$web" 8080/tcp)
-for i in {1..30}; do
-  if curl -fsS --max-time 3 "http://$address/api/health" 2>/dev/null | jq -e '.release=="image-test"' >/dev/null; then break; fi
+worker=$(docker run -d "${options[@]}" --cpus 0.1 --memory 128m --memory-swap 128m -e DB_POOL_SIZE=1 "$image" node server/index.ts worker)
+for i in {1..45}; do
+  if curl -fsS --max-time 3 "http://$address/api/health" 2>/dev/null | jq -e '.release=="image-test"' >/dev/null && docker exec "$worker" test -s /tmp/erp-worker-heartbeat; then break; fi
   sleep 1
 done
 curl -fsS "http://$address/api/health" | jq -e '.release=="image-test"'
 for route in / /old/ /erp-client.js /old/jspdf.umd.min.js; do curl -fsS -o /dev/null "http://$address$route"; done
-docker inspect "$web" | jq -e '.[0].HostConfig | (.Memory==402653184 and .NanoCpus==500000000 and .PidsLimit==96 and .ReadonlyRootfs==true)'
+docker inspect "$web" "$worker" | jq -e 'all(.[]; .HostConfig | .PidsLimit==96 and .ReadonlyRootfs and .MemorySwap==.Memory) and (.[0].HostConfig | .Memory==268435456 and .NanoCpus==300000000) and (.[1].HostConfig | .Memory==134217728 and .NanoCpus==100000000)'
+docker inspect "$web" "$worker" | jq -e --arg cpu "${ERP_TEST_CPU:-1}" 'all(.[]; .HostConfig.CpusetCpus==$cpu and .HostConfig.CpuShares==128)'
+docker exec "$worker" test -s /tmp/erp-worker-heartbeat
+if [[ ${ERP_LOAD_SECONDS:-0} -gt 0 ]]; then
+  node server/test/load.ts "$address" "$db" "$web" "$worker"
+fi
+docker inspect "$web" "$worker" | jq -e 'all(.[]; .State.Running and (.State.OOMKilled|not) and .RestartCount==0)'

@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+image=${1:?local ERP image required}
+export ERP_PLATFORM=${ERP_PLATFORM:-linux/arm64}
+first=${ERP_FIRST_CPU:-0}
+export ERP_TEST_CPU=$((first+1))
+scratch=$(mktemp -d)
+network=$(docker network create --internal "mb-erp-neighbour-$$")
+mock=''
+cleanup() {
+  if [[ -n "$mock" ]]; then docker rm -f "$mock" >/dev/null; fi
+  docker network rm "$network" >/dev/null
+  rm -rf "$scratch"
+}
+trap cleanup EXIT
+args=(--network "$network" --platform "$ERP_PLATFORM" -v "$PWD/server/test/shared-load.ts:/shared.ts:ro")
+mock=$(docker run -d --rm "${args[@]}" --network-alias neighbour --cpuset-cpus "$first,$ERP_TEST_CPU" --memory 256m "$image" node /shared.ts serve)
+sleep 2
+replay(){
+  docker run --rm "${args[@]}" "$image" node /shared.ts measure | tee "$scratch/$1"
+}
+for trial in 1 2 3; do
+  echo "trial $trial baseline"
+  replay "baseline-$trial"
+  echo "trial $trial with ERP"
+  ERP_LOAD_SECONDS=630 ERP_SHARED_TEST=1 ./scripts/test-image "$image" > "$scratch/load-$trial" 2>&1 &
+  job=$!
+  for i in {1..90}; do
+    if grep -q '"samples":1,' "$scratch/load-$trial"; then break; fi
+    if ! kill -0 "$job" 2>/dev/null; then cat "$scratch/load-$trial"; exit 1; fi
+    sleep 1
+  done
+  grep -q '"samples":1,' "$scratch/load-$trial"
+  replay "combined-$trial"
+  wait "$job" || { tail -40 "$scratch/load-$trial"; exit 1; }
+  tail -2 "$scratch/load-$trial"
+done
+node --input-type=module - "$scratch" <<'JS'
+import fs from 'node:fs'
+import assert from 'node:assert/strict'
+const read=(mode,i)=>JSON.parse(fs.readFileSync(process.argv[2]+'/'+mode+'-'+i))
+for(const k of [0,1]){
+ const change=[1,2,3].map(i=>read('combined',i)[k].p95/read('baseline',i)[k].p95-1)
+ console.log({scale:k+1,change})
+ assert.ok(change.every(x=>x<=0.1))
+}
+JS

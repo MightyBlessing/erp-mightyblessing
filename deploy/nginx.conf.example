@@ -1,5 +1,5 @@
 upstream mb_erp {
-    include /etc/mb-erp/upstream.conf;
+    server 127.0.0.1:4101;
 }
 server {
     listen 443 ssl;
@@ -7,7 +7,17 @@ server {
     ssl_certificate /etc/mb-erp/tls/fullchain.pem;
     ssl_certificate_key /etc/mb-erp/tls/privkey.pem;
     client_max_body_size 16m;
+    error_page 502 504 =503 @maintenance;
+    location @maintenance {
+        add_header Retry-After 10 always;
+        return 503 "ERP maintenance. Please retry shortly.";
+    }
+    location = /api/health {
+        proxy_pass http://mb_erp;
+    }
     location / {
+        if (-f /etc/mb-erp/control/paused) { return 503; }
+        error_page 502 503 504 = @maintenance;
         proxy_http_version 1.1;
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-Proto https;

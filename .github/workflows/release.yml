@@ -57,15 +57,21 @@ jobs:
             [[ "$revision" =~ ^[0-9a-f]{40}$ && "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
           else
             [[ "$(git ls-remote origin refs/heads/main | cut -f1)" == "$GITHUB_SHA" ]] || exit 0
-          digest=$(jq -er '."containerimage.digest"' /tmp/erp-image.json)
+            digest=$(jq -er '."containerimage.digest"' /tmp/erp-image.json)
           fi
           docker pull --platform "$ERP_PLATFORM" "$ERP_REPOSITORY@$digest"
           ./scripts/test-image "$ERP_REPOSITORY@$digest"
+          if [[ "$GITHUB_EVENT_NAME" == push && "$(git ls-remote origin refs/heads/main | cut -f1)" != "$revision" ]]; then
+            echo "Superseded by newer main"
+            exit 0
+          fi
           params=$(jq -nc --arg d "$digest" --arg s "$revision" '{Digest:[$d],Revision:[$s]}')
           id=$(aws ssm send-command --instance-ids "$INSTANCE_ID" --document-name "$SSM_DOCUMENT" --parameters "$params" --query Command.CommandId --output text)
           for i in {1..120}; do
             state=$(aws ssm get-command-invocation --command-id "$id" --instance-id "$INSTANCE_ID" --query Status --output text 2>/dev/null || true)
-            case "$state" in Success) exit 0;; Failed|TimedOut|Cancelled|Cancelling) echo "$state"; exit 1;; esac
+            case "$state" in Success|Failed|TimedOut|Cancelled|Cancelling) break;; esac
             sleep 5
           done
-          exit 1
+          live=$(curl --max-time 8 -fsS https://erp.mightyblessing.com/api/health | jq -er 'select(.paused == false) | .release' || echo unavailable)
+          echo "SSM=$state requested=$revision serving=$live" >> "$GITHUB_STEP_SUMMARY"
+          [[ "$state" == Success && "$live" == "$revision" ]]

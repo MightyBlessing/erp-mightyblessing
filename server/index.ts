@@ -1,4 +1,5 @@
-import { writeFile } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { writeFile, unlink } from 'node:fs/promises'
 import { registerChanges } from './changes.ts'
 import { change, pay, receipt, requireValue } from './documents.ts'
 import { slackEvents, slackNotifications, tick } from './jobs.ts'
@@ -10,9 +11,33 @@ import { identity, registerAuth } from './auth.ts'
 import { registerFiles } from './files.ts'
 import { registerMcp } from './mcp.ts'
 
+const paused = () => existsSync('/run/erp-control/paused')
 export function createApp(options = {}) {
   const app = express()
   app.disable('x-powered-by')
+  let pending = 0
+  app.use((req, res, next) => {
+    if (req.path === '/api/health') return next()
+    if (
+      paused() &&
+      !(
+        req.method === 'GET' &&
+        ['/', '/old/', '/erp-client.js', '/old/jspdf.umd.min.js'].includes(
+          req.path,
+        )
+      )
+    )
+      return res.set('Retry-After', '10').sendStatus(503)
+    if (req.path !== '/api/changes') {
+      pending++
+      res.once('close', () => {
+        // A disconnected client may still have work in a transaction.
+        if (res.writableFinished) pending--
+        else setTimeout(() => pending--, 60000).unref()
+      })
+    }
+    next()
+  })
   slackEvents(app)
   app.use('/api', (req, res, next) => {
     res.set('Cache-Control', 'no-store')
@@ -36,7 +61,12 @@ export function createApp(options = {}) {
       .then((r) => {
         if (!r.rowCount) throw new Error('missing schema')
       })
-    res.json({ status: 'ok', release: process.env.RELEASE_SHA || 'local' })
+    res.json({
+      status: 'ok',
+      pending,
+      paused: paused(),
+      release: process.env.RELEASE_SHA || 'local',
+    })
   })
   registerAuth(app, options.googleProvider)
   registerMcp(app)
@@ -121,7 +151,13 @@ if (
   } else if (process.argv[2] === 'worker') {
     for (;;) {
       try {
-        await tick()
+        await writeFile('/tmp/erp-worker-busy', '1')
+        try {
+          if (paused()) await pool.query('select 1')
+          else await tick()
+        } finally {
+          await unlink('/tmp/erp-worker-busy')
+        }
         await writeFile('/tmp/erp-worker-heartbeat', String(Date.now()))
       } catch (error) {
         console.error('ERP worker', error.name)

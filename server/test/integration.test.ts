@@ -422,6 +422,9 @@ test('Slack 이벤트 서명, 동일 이벤트 중복, 한국시간 예약 슬�
   await tick(monday).catch(() => {})
   await tick(monday).catch(() => {})
   await tick(new Date('2026-12-13T00:00:00Z')).catch(() => {})
+  await tick(new Date('2026-12-14T10:00:00Z')).catch(() => {})
+  await tick(new Date('2026-12-14T10:59:59Z')).catch(() => {})
+  await tick(new Date('2026-12-14T11:00:00Z')).catch(() => {})
   const kinds = (
     await pool.query(
       "select id from slack_jobs where kind in ('nag','digest') order by id",
@@ -431,6 +434,7 @@ test('Slack 이벤트 서명, 동일 이벤트 중복, 한국시간 예약 슬�
     'digest2026-12-13T09',
     'digest2026-12-14T09',
     'nag2026-12-14T09',
+    'nag2026-12-14T19',
   ])
 })
 

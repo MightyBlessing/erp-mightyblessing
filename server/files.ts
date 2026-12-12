@@ -30,16 +30,34 @@ export async function storeEvidence(Key, Body, ContentType, owner) {
   }
 }
 export function registerFiles(app) {
+  let uploads = 0
   app.put(
     '/api/evidence/:docId',
-    express.raw({ type: () => true, limit: 15728640 }),
+    (req, res, next) => {
+      if (uploads >= 2)
+        return res.set('Retry-After', '3').status(429).json({
+          error: '다른 증빙을 업로드 중입니다. 잠시 후 다시 시도해 주세요.',
+        })
+      uploads++
+      express.raw({ type: () => true, limit: 15728640 })(req, res, (err) => {
+        if (err) {
+          uploads--
+          next(err)
+        } else next()
+      })
+    },
     async (req, res) => {
-      if (!Buffer.isBuffer(req.body) || !req.body.length)
-        return res.sendStatus(400)
-      const Key = encodeURIComponent(req.params.docId) + '/' + randomUUID()
-      const ContentType = req.get('Content-Type') || 'application/octet-stream'
-      await storeEvidence(Key, req.body, ContentType, req.member.uid)
-      res.status(201).json({ path: Key })
+      try {
+        if (!Buffer.isBuffer(req.body) || !req.body.length)
+          return res.sendStatus(400)
+        const Key = encodeURIComponent(req.params.docId) + '/' + randomUUID()
+        const ContentType =
+          req.get('Content-Type') || 'application/octet-stream'
+        await storeEvidence(Key, req.body, ContentType, req.member.uid)
+        res.status(201).json({ path: Key })
+      } finally {
+        uploads--
+      }
     },
   )
   app.get('/api/evidence', async (req, res) => {

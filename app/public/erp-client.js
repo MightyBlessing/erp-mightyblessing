@@ -20,6 +20,10 @@ window.erpClient = (() => {
           : { 'Content-Type': 'application/json' },
       body: body instanceof Blob ? body : JSON.stringify(body),
     })
+    if (response.status === 503)
+      throw new Error('ERP 업데이트 중입니다. 잠시 후 다시 시도해 주세요.')
+    if (response.status === 429 && path.startsWith('evidence/'))
+      throw new Error('다른 증빙을 업로드 중입니다. 3초 후 다시 시도해 주세요.')
     if (!response.ok)
       throw new Error(
         response.status === 409

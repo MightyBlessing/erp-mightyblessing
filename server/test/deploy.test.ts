@@ -1,95 +1,168 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, writeFile, readFile, mkdir, rm } from 'node:fs/promises'
+import {
+  mkdtemp,
+  writeFile,
+  readFile,
+  mkdir,
+  rm,
+  access,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
 
-test('배포 스크립트의 용량·마이그레이션·웹·작업자 실패 복구 및 연속 배포', async () => {
+test('공유 서버 자원과 행사 배포 제외 구간의 경계값', () => {
+  const r = spawnSync(
+    'python3',
+    [
+      '-B',
+      '-c',
+      `
+from capacity import check_limits, windows
+from pathlib import Path
+from tempfile import TemporaryDirectory
+def blocked(fn,*args):
+    try: fn(*args)
+    except SystemExit: return
+    raise AssertionError(args)
+check_limits(6144,2048,384,384,59.9)
+check_limits(4096,0,768,0,0)
+for vals in [(6143,2048,900,0,0),(4095,0,900,0,0),(8192,0,383,600,0),(8192,0,767,0,0),(8192,0,900,0,60)]:
+    blocked(check_limits,*vals)
+with TemporaryDirectory() as d:
+    p=Path(d)/'blackouts'
+    p.write_text('1000 2000')
+    windows(759,p)
+    blocked(windows,760,p)
+    blocked(windows,1500,p)
+    windows(2000,p)
+`,
+    ],
+    { cwd: 'deploy', encoding: 'utf8' },
+  )
+  assert.equal(r.status, 0, r.stderr)
+})
+
+test('순차 교체, 자원 부족, 실패 복구와 최초 설치 잠금', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'erp-release-'))
+  const file = (name) => join(dir, name)
   try {
-    const bin = join(dir, 'bin')
+    const bin = file('bin')
     await mkdir(bin)
-    async function fake(name, body) {
-      await writeFile(join(bin, name), '#!/bin/bash\n' + body + '\n', {
-        mode: 0o700,
-      })
-    }
+    const fake = async (name, body) =>
+      writeFile(join(bin, name), '#!/bin/bash\n' + body + '\n', { mode: 0o700 })
     await fake('flock', 'exit 0')
     await fake('sleep', 'exit 0')
     await fake('aws', 'echo fake')
     await fake(
-      'df',
-      'printf "Available\\n%s\\n" "$FREE" | awk \'{print "x x x " $1}\'',
+      'python3',
+      `echo "$*" >> calls
+ [[ "$FAIL" != "$2" ]]`,
     )
     await fake(
       'docker',
-      `echo "$*" >> calls
-      case "$*" in
-        "login "*) cat >/dev/null;;
-        "image inspect "*) echo "$ERP_SHA";;
-        *" run --rm --no-deps migrate") [[ "$FAIL" != migrate ]];;
-        *"--wait-timeout 60 --no-deps worker") [[ "$FAIL" != worker ]];;
-      esac`,
+      `echo "$ERP_SHA $*" >> calls
+ case "$*" in
+ login*) cat >/dev/null;;
+ "image inspect "*) if [[ "$*" == *"$OLD_DIGEST" ]]; then echo "$OLD"; else echo "$ERP_SHA"; fi;;
+ "inspect "*) echo "example/erp@$OLD_DIGEST";;
+ *" ps -q web"|*" ps -q worker") echo "$CID";;
+ *" run --rm --no-deps migrate") [[ "$FAIL" != migrate ]];;
+ *" up -d --no-deps web") echo "$ERP_SHA" > serving; [[ "$ERP_SHA" == "$OLD" || "$FAIL" != web ]];;
+ *"--no-deps worker") [[ "$ERP_SHA" == "$OLD" || "$FAIL" != worker ]];;
+ esac`,
     )
     await fake(
       'curl',
-      'echo "$*" >> routes; [[ "$FAIL" != health ]] || exit 1; echo "{\\"release\\":\\"$ERP_SHA\\"}"',
+      `echo "$*" >> routes
+ live=$(cat serving)
+ if [[ "$live" != "$OLD" ]]; then
+   [[ "$FAIL" != health ]] || exit 1
+   [[ "$FAIL" != public || "$*" != *https* ]] || exit 1
+   if [[ "$FAIL" == sha ]]; then live=bad; fi
+ fi
+ paused=false; if [[ -e control/paused ]]; then paused=true; fi
+ echo '{"release":"'"$live"'","paused":'"$paused"',"pending":0}' `,
     )
-    await fake('nginx', 'exit 0')
-    await fake('systemctl', 'exit 0')
     await writeFile(
-      join(dir, 'limits.env'),
-      'ERP_MIN_FREE_MB=512\nERP_REPOSITORY=example/erp\nAWS_REGION=test\nERP_BLUE_PORT=4101\nERP_GREEN_PORT=4102\n',
+      file('limits.env'),
+      'ERP_REPOSITORY=example/erp\nAWS_REGION=test\n',
     )
-    const previous = 'server 127.0.0.1:4101;\n'
-    await writeFile(join(dir, 'upstream.conf'), previous)
-    const run = (fail = '', free = '1024') =>
+    const old = 'b'.repeat(40),
+      oldDigest = 'sha256:' + 'a'.repeat(64)
+    const run = (fail = '', first = false) =>
       spawnSync(
         '/bin/bash',
         [
           resolve('deploy/release.sh'),
-          'sha256:' + 'a'.repeat(64),
-          'b'.repeat(40),
+          first ? oldDigest : 'sha256:' + 'c'.repeat(64),
+          first ? old : 'd'.repeat(40),
         ],
         {
           env: {
             ...process.env,
             PATH: bin + ':' + process.env.PATH,
             ERP_DEPLOY_DIR: dir,
-            ERP_DOCKER_ROOT: dir,
             FAIL: fail,
-            FREE: free,
+            OLD: old,
+            OLD_DIGEST: oldDigest,
+            CID: 'e'.repeat(64),
           },
           encoding: 'utf8',
+          timeout: 15000,
         },
       )
-    await writeFile(join(dir, 'upstream.conf'), 'server 127.0.0.1:1 down;\n')
-    const bootstrap = run()
-    assert.equal(bootstrap.status, 0, bootstrap.stderr)
+    const boot = run('', true)
+    assert.equal(boot.status, 0, boot.stderr)
+    await access(file('control/paused'))
     assert.match(
-      await readFile(join(dir, 'routes'), 'utf8'),
+      await readFile(file('routes'), 'utf8'),
       /--resolve erp\.mightyblessing\.com:443:127\.0\.0\.1/,
     )
-    await writeFile(join(dir, 'routes'), '')
-    const full = run('', '32')
-    assert.notEqual(full.status, 0, full.stderr)
-    for (const failure of ['migrate', 'health', 'worker']) {
-      assert.notEqual(run(failure).status, 0)
-      assert.equal(await readFile(join(dir, 'upstream.conf'), 'utf8'), previous)
+    await rm(file('bootstrap'))
+    await rm(file('control/paused'))
+    for (const fail of [
+      'before',
+      'after',
+      'start',
+      'migrate',
+      'web',
+      'health',
+      'sha',
+      'worker',
+      'public',
+    ]) {
+      await writeFile(file('calls'), '')
+      const r = run(fail)
+      assert.equal(r.status, 1, fail + ' ' + r.stderr)
+      assert.equal((await readFile(file('serving'), 'utf8')).trim(), old)
+      assert.equal(
+        (await readFile(file('current'), 'utf8')).trim(),
+        oldDigest + ' ' + old,
+      )
+      await assert.rejects(access(file('control/paused')))
+      const calls = await readFile(file('calls'), 'utf8')
+      if (['before', 'after'].includes(fail))
+        assert.doesNotMatch(calls, / stop /)
+      else assert.match(calls, /Restored|b{40} compose .* up -d --no-deps web/)
     }
+    await writeFile(file('switching'), '')
+    await writeFile(file('control/paused'), '')
+    assert.equal(run().status, 1)
+    await assert.rejects(access(file('switching')))
+    await writeFile(file('calls'), '')
     const success = run()
     assert.equal(success.status, 0, success.stderr)
+    const calls = await readFile(file('calls'), 'utf8')
+    assert.match(
+      calls,
+      /stop -t 30 worker web[^]*migrate[^]*up -d --no-deps web[^]*--no-deps worker/,
+    )
     assert.equal(
-      await readFile(join(dir, 'upstream.conf'), 'utf8'),
-      'server 127.0.0.1:4102;\n',
+      (await readFile(file('serving'), 'utf8')).trim(),
+      'd'.repeat(40),
     )
-    assert.doesNotMatch(
-      await readFile(join(dir, 'routes'), 'utf8'),
-      /--resolve/,
-    )
-    assert.equal(run().status, 0)
-    assert.equal(await readFile(join(dir, 'upstream.conf'), 'utf8'), previous)
   } finally {
     await rm(dir, { recursive: true, force: true })
   }

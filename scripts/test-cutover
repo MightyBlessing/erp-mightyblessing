@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+# Exercise the host release script with real disposable Compose containers.
+# Only the registry, host preflight, TLS endpoint and deployment lock are simulated.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export TEST_IMAGE=${1:?local image required}
+export TEST_PROJECT="mb-erp-test-$$"
+export ERP_DEPLOY_DIR=$(mktemp -d)
+export TEST_PORT=$(node -e 'const s=require("net").createServer().listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})')
+export ENGINE=$(command -v docker)
+export HTTP=$(command -v curl)
+dir=$ERP_DEPLOY_DIR
+mkdir "$dir/bin"
+export ERP_IMAGE="$TEST_IMAGE" ERP_SHA=initial ERP_PORT="$TEST_PORT"
+export ERP_CPUS=0.3 ERP_MEMORY=256m ERP_WORKER_CPUS=0.1 ERP_WORKER_MEMORY=128m
+cleanup(){
+  "$ENGINE" compose -f "$dir/compose.yml" -p "$TEST_PROJECT" down --volumes >/dev/null
+  rm -rf "$dir"
+}
+sed -e 's!/etc/mb-erp/!./!g' -e '/^    restart:/d' deploy/compose.yml > "$dir/compose.yml"
+cat >> "$dir/compose.yml" <<'YAML'
+  db:
+    image: postgres:17-alpine
+    environment: {POSTGRES_PASSWORD: localtest, POSTGRES_DB: erp_verify}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -h 127.0.0.1"]
+      interval: 1s
+      retries: 30
+YAML
+printf 'DATABASE_URL=postgresql://postgres:localtest@db/erp_verify\n' > "$dir/runtime.env"
+cp "$dir/runtime.env" "$dir/migrate.env"
+printf 'ERP_REPOSITORY=mock/erp\nAWS_REGION=test\n' > "$dir/limits.env"
+sed -e 's/ERP_PORT=4101/ERP_PORT="$TEST_PORT"/' -e 's/ps -q)/ps -q web worker)/' deploy/release.sh > "$dir/release.sh"
+touch "$dir/capacity.py"
+for name in aws flock; do printf '#!/bin/bash\nexit 0\n' > "$dir/bin/$name"; done
+cat > "$dir/bin/docker" <<'SH'
+#!/bin/bash
+set -eu
+case $1 in
+ login) cat >/dev/null;;
+ pull) exit 0;;
+ image) if [[ "$*" == *"$A"* ]]; then echo "$REV_A"; else echo "$REV_B"; fi;;
+ inspect) echo "mock/erp@$(cut -d' ' -f1 current)";;
+ exec) exec "$ENGINE" "$@";;
+ compose)
+  [[ $5 == mb-erp ]]
+  shift 5
+  export ERP_IMAGE="$TEST_IMAGE"
+  exec "$ENGINE" compose -f compose.yml -p "$TEST_PROJECT" "$@";;
+ *) exit 1;;
+esac
+SH
+cat > "$dir/bin/curl" <<'SH'
+#!/bin/bash
+if [[ "$*" == *https://erp.mightyblessing.com* ]]; then
+  if [[ "$ERP_SHA" == "$REV_B" && -e inject-failure ]]; then exit 1; fi
+  exec "$HTTP" -fsS "http://127.0.0.1:$TEST_PORT/api/health"
+fi
+[[ "$*" == *"http://127.0.0.1:$TEST_PORT/"* ]] || exit 1
+exec "$HTTP" "$@"
+SH
+chmod +x "$dir/bin/"*
+trap cleanup EXIT
+docker compose -f "$dir/compose.yml" -p "$TEST_PROJECT" up -d --wait db
+export A=sha256:$(printf '%064d' 1) B=sha256:$(printf '%064d' 2)
+export REV_A=$(printf '%040d' 1) REV_B=$(printf '%040d' 2)
+release(){ PATH="$dir/bin:$PATH" bash "$dir/release.sh" "$@"; }
+check(){ for i in {1..20}; do curl -fsS "http://127.0.0.1:$TEST_PORT/api/health" | jq -e --arg sha "$1" --argjson paused "$2" '.release==$sha and .paused==$paused' && return 0; sleep 0.25; done; return 1; }
+release "$A" "$REV_A"
+check "$REV_A" true
+rm "$dir/bootstrap" "$dir/control/paused"
+check "$REV_A" false
+touch "$dir/inject-failure"
+start=$SECONDS
+if release "$B" "$REV_B"; then exit 1; fi
+check "$REV_A" false
+echo "recovery seconds=$((SECONDS-start))"
+(( SECONDS-start <= 180 ))
+rm "$dir/inject-failure"
+start=$SECONDS
+release "$B" "$REV_B"
+check "$REV_B" false
+echo "cutover seconds=$((SECONDS-start))"
+(( SECONDS-start <= 60 ))

@@ -4,17 +4,30 @@
 
 ## 개발 검증
 
-Node 24, npm, Docker, bash, curl, jq를 준비하고 저장소 루트에서 `./scripts/verify`를 실행한다. 임시 PostgreSQL·MinIO 컨테이너는 임의의 루프백 포트에서만 열리고 종료 시 제거된다. 팀원 요청부터 배포까지의 작업 방식은 [AI 작업 지침](AGENTS.md)에 있다.
+Node 24, npm, Python 3, Docker Compose v2, bash, curl, jq를 준비하고 저장소 루트에서 `./scripts/verify`를 실행한다. 임시 PostgreSQL·MinIO 컨테이너는 임의의 루프백 포트에서만 열리고 종료 시 제거된다. 팀원 요청부터 배포까지의 작업 방식은 [AI 작업 지침](AGENTS.md)에 있다.
 
-로컬 이미지는 `docker build -t mb-erp:local .`로 만들고, 호스트와 같은 아키텍처를 지정해 `ERP_PLATFORM=linux/amd64 ./scripts/test-image mb-erp:local`로 제한된 컨테이너의 기동, 버전, 신·구 웹 및 자원 상한을 검사한다. ARM 이미지에는 `linux/arm64`를 지정한다.
+로컬 이미지는 `docker build -t mb-erp:local .`로 만들고, 호스트와 같은 아키텍처를 지정해 `ERP_PLATFORM=linux/amd64 ./scripts/test-image mb-erp:local`로 제한된 컨테이너의 기동, 버전, 신·구 웹 및 자원 상한을 검사한다. ARM 이미지에는 `linux/arm64`를 지정한다. `./scripts/verify`는 회귀 검사와 짧은 부하 검사를 수행한다. 장시간 시험은 아래 명령으로 별도 실행한다.
+
+```bash
+export ERP_PLATFORM=linux/arm64
+docker build --platform "$ERP_PLATFORM" -t mb-erp:local .
+./scripts/test-cutover mb-erp:local
+ERP_LOAD_SECONDS=7200 ./scripts/test-image mb-erp:local
+./scripts/test-shared mb-erp:local
+```
+
+교체 시험은 임시 Compose 프로젝트에서 외부 레지스트리, 호스트 용량 검사, TLS 경로를 모의 처리한다. 공유 부하는 같은 두 CPU에서 가상 이웃 서비스의 5분 6,913건과 13,826건을 단독·ERP 동시 조건으로 세 차례씩 비교한다. 실제 GrapeTree와 운영 RDS의 응답 보장은 별도 검증 대상이다.
 
 ## 최초 AWS 준비
 
-- ERP 전용 PostgreSQL 데이터베이스를 만들고 마이그레이션 계정만 해당 스키마의 DDL을 실행하도록 한다. 실행 계정에는 ERP 스키마 USAGE와 업무 테이블 DML·시퀀스 사용 권한을 준다. 실행 계정의 DB 연결 수·statement timeout과 웹/작업자의 풀 총합을 피크 측정에 맞춘다. GrapeTree 테이블 접근이 차단됐는지 검증한다. TLS 검증용 RDS CA를 Node trust store에 연결한다.
+- ERP 전용 PostgreSQL 데이터베이스를 만들고 마이그레이션 계정만 해당 스키마의 DDL을 실행하도록 한다. 실행 계정에는 ERP 스키마 USAGE와 업무 테이블 DML·시퀀스 사용 권한을 준다. ERP 실행 역할의 CONNECTION LIMIT은 5로 지정한다. 웹 풀 3개, 실시간 LISTEN 1개, 워커 풀 1개다. 쿼리 제한 10초와 연결 대기 5초를 확인한다. GrapeTree 테이블 접근이 차단됐는지 검증한다. TLS 검증용 RDS CA를 Node trust store에 연결한다.
 - ERP 전용 비공개 S3 버킷과 ECR 저장소를 만든다. 이관 계정에는 대상 버킷 목록 조회 권한도 부여한다. 런타임은 ERP 버킷의 파일 읽기·쓰기·삭제 범위만 갖는다. 공유 호스트의 IMDS와 Docker 소켓, 다른 서비스 볼륨에 컨테이너가 접근할 수 없도록 호스트에서 확인한다. ERP 런타임에는 별도 IAM 자격을 주입한다.
-- 호스트의 root 소유 `/etc/mb-erp/`에 `deploy/compose.yml`과 `deploy/release.sh`를 설치한다. `runtime.env`와 `migrate.env`는 각각 역할에 맞는 DB URL을 갖는 0600 파일이다. 런타임 설정은 아래 표를 따른다.
-- `limits.env`에는 셸에서 읽을 수 있는 형식으로 `AWS_REGION`, `ERP_REPOSITORY`, `ERP_CPUS`, `ERP_MEMORY`, `ERP_WORKER_CPUS`, `ERP_WORKER_MEMORY`, `ERP_BLUE_PORT`, `ERP_GREEN_PORT`, `ERP_MIN_FREE_MB`를 둔다. 두 버전이 겹칠 때와 이관 컨테이너가 뜰 때를 포함해 정한다. 파일 경로·포트·자원 한도는 배포 이미지에서 변경할 수 없어야 한다.
-- 호스트에 Docker Compose v2, AWS CLI, bash, flock, curl, jq와 Nginx가 필요하다. `deploy/nginx.conf.example`를 ERP 전용 가상 호스트에 적용하고 TLS 인증서를 연결한다. 최초 upstream 파일에는 `server 127.0.0.1:1 down;` 한 줄을 둔다. 다른 서비스의 upstream을 수정하지 않는다.
+- 호스트의 root 소유 `/etc/mb-erp/`에 `deploy/compose.yml`, `deploy/capacity.py`, `deploy/release.sh`를 설치한다. `runtime.env`와 `migrate.env`는 각각 역할에 맞는 DB URL을 갖는 0600 파일이다. 런타임 설정은 아래 표를 따른다.
+- root만 수정 가능한 `limits.env`에는 `AWS_REGION`, `ERP_REPOSITORY`를 둔다. Docker 데이터 경로가 다르면 `ERP_DOCKER_ROOT`를 지정한다. 다운로드·해제 여유분 `ERP_PULL_RESERVE_MIB`는 기본 2048이며 실제 릴리스 크기에 맞춰 올린다. 추가로 4096 MiB를 남긴다. 2 vCPU 프론트에서 논리 CPU 1번이 사용 가능한지 확인한다. ERP는 해당 CPU에 묶이고 CPU shares는 128이다. 웹 0.3 CPU·256 MiB, 워커 0.1 CPU·128 MiB 한도는 호스트 스크립트가 지정한다.
+- 호스트에 Linux cgroup v2, Python 3, Docker Compose v2, AWS CLI, bash, flock, curl, jq와 Nginx가 필요하다. `deploy/nginx.conf.example`를 ERP 전용 가상 호스트에 적용하고 TLS 인증서를 연결한다. 로컬 4101 포트와 `mb-erp` 프로젝트가 비어 있는지 확인한다. nginx가 점검 파일 경로를 확인할 수 있도록 디렉터리 탐색 권한을 부여하고 비밀 파일은 0600으로 유지한다. 다른 서비스의 upstream을 수정하지 않는다.
+- 호스트 디렉터리에 `hold` 파일이 있으면 신규 배포를 막는다. `blackouts`는 행사별로 시작과 종료 시각을 공백으로 구분한 Unix 초 단위 한 줄씩 기록한다. 운영자가 행사·문자 발송 일정을 등록한다. 시작 4분 전부터 배포가 차단된다. 차단 사유가 해소된 뒤 해당 버전을 다시 배포한다.
+- 내려받기 전후 각각 60초 동안 5초마다 검사한다. 평균 CPU 60% 이상, 가용 메모리 384 MiB 미만, ERP 회수 가능 메모리를 더해 768 MiB 미만이면 중지 전에 취소한다. 정지 후에는 실제 768 MiB를 다시 요구한다. 구·신 버전을 겹쳐 올리지 않는다.
+
 - `deploy/ssm-document.yml`을 고정 SSM 문서로 등록한다. GitHub OIDC 배포 역할의 신뢰 조건은 이 저장소의 `production` 환경으로, GitHub 환경의 배포 가능 브랜치는 `main`으로 한정한다. 해당 역할에 ERP ECR 및 지정 호스트·SSM 문서의 실행·상태 확인 권한을 준다.
 - GitHub 저장소 변수는 `ERP_AWS_REGION`, `ERP_PLATFORM`, `ERP_ECR_REPOSITORY`, `ERP_INSTANCE_ID`, `ERP_DEPLOY_ROLE`, `ERP_SSM_DOCUMENT`다. `main`에는 PR 필수, 승인 0명, 필수 검사 `verify`를 설정한다. `ERP_PRODUCTION_ENABLED`는 전환 승인과 검증이 끝났을 때만 저장소 변수로 `true`를 지정한다.
 
@@ -40,6 +53,8 @@ Node 24, npm, Docker, bash, curl, jq를 준비하고 저장소 루트에서 `./s
 
 ## 전환과 복구
 
-ERP 변경을 처음 병합하기 전에 기존 Vercel 운영이 마지막 정상 버전에 고정됐는지 확인한다. 최초 설치 시 upstream이 비어 있거나 down이면 호스트의 127.0.0.1에서 ERP 도메인과 실제 인증서로 HTTPS 응답을 검증한다. 이때 작업자가 시작되므로 기존 예약 작업과 Slack 입력을 먼저 중지한다. DNS 연결 후 외부에서 `https://erp.mightyblessing.com/api/health`의 release가 배포 SHA와 같은지 확인한 뒤 쓰기를 개방한다. 이후 자동배포는 공개 DNS 경로로 검증한다. 최초 전환 검수에서는 검토된 digest를 호스트에 배포하고 새 도메인의 인증·쿠키·링크·MCP·예약을 확인한다. 운영 쓰기와 스케줄러를 새 ERP 한 곳에만 허용한다.
+ERP 변경을 처음 병합하기 전에 기존 Vercel 운영이 마지막 정상 버전에 고정됐는지 확인한다. 최초 설치는 `bootstrap`과 `control/paused`를 유지하고 워커가 DB 연결만 검사한다. 호스트에서 로컬 TLS와 배포 SHA를 확인한다. DNS 전환 후 외부 `/api/health`가 대상 SHA 및 `paused=true`를 반환하는지 확인한다. 원본 대조, 이전 쓰기·예약 중단, 새 연동 검수와 전환 승인을 마친 뒤 운영자가 두 파일을 해제한다. 외부에서 `paused=false`와 로그인·예약·증빙을 확인한 뒤 자동배포를 활성화한다.
+
+일상 배포에서는 진행 중 작업이 30초 안에 끝나지 않으면 교체를 보류한다. `current`에는 정상 digest와 SHA가 기록된다. `switching`이 남은 경우 다음 실행은 복구부터 시도하고 실패 상태로 종료한다. 복구 이미지가 없거나 자원이 모자라면 점검 상태를 유지한다. 최초 설치 실패로 직전 버전이 없으면 원인을 해소하고 ERP 컨테이너 정지와 쓰기 미개방을 확인한 뒤 운영자가 `switching`을 해제하고 재시도한다. 공용 DB나 Docker 전체를 초기화하지 않는다.
 
 운영 활성화 후에는 `main` 병합이 배포를 시작한다. GitHub 실패 로그와 `/api/health`의 `release`를 함께 확인한다. `/etc/mb-erp/releases.log`의 이전 정상 SHA와 digest로 GitHub의 ERP release 수동 실행을 선택하면 그 이미지를 다시 적용한다. 앱 복구 시 현재 RDS와 파일을 유지한다. DB 복구가 필요하면 별도 RDS 복구 인스턴스에서 ERP 데이터만 회수한다. 큰 스키마 삭제는 구 이미지의 복구 기간 이후에 시행한다.
