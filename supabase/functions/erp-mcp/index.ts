@@ -65,12 +65,32 @@ function num(v: unknown, dflt = 0): number {
   return Number.isFinite(n) ? n : dflt;
 }
 
+/* 일급은 하루마다 등급이 다르다 (2026-12-11 규정안).
+   정상 15만 · 부분 10만 · 예외적 지원 5만. 셋업일과 당일을 각각
+   산정하므로 한 사람이 정상 1일 + 부분 1일 일 수 있다.
+   app/src/features/settle/compute.ts 와 같은 계산이다. */
+function memberGrades(m: Member | null | undefined): [number, number, number] {
+  if (!m) return [0, 0, 0];
+  const g = (v: unknown) => Math.max(0, num(v, 0));
+  const full = m.days !== undefined && m.days !== null && m.days !== ""
+    ? g(m.days)
+    : m.w
+    ? 1
+    : 0;
+  return [full, g(m.d2), g(m.d3)];
+}
+
 function memberDays(m: Member | null | undefined): number {
-  if (!m) return 0;
-  if (m.days !== undefined && m.days !== null && m.days !== "") {
-    return Math.max(0, num(m.days, 0));
-  }
-  return m.w ? 1 : 0;
+  const [a, b, c] = memberGrades(m);
+  return a + b + c;
+}
+
+function memberDayPay(
+  m: Member | null | undefined,
+  rates: [number, number, number],
+): number {
+  const [a, b, c] = memberGrades(m);
+  return a * rates[0] + b * rates[1] + c * rates[2];
 }
 
 function memberFix(m: Member | null | undefined): number | null {
@@ -83,6 +103,7 @@ function memberFix(m: Member | null | undefined): number | null {
 
 interface Calc {
   net: number; rate: number; ratio: number; cap: number;
+  rate2: number; rate3: number; dayPay: number[];
   workedCount: number; dayTotal: number; fundBase: number;
   whBudget: number; payBudget: number; whTotal: number; costTotal: number;
   pool: number; days: number[]; alloc: number[]; capped: boolean[];
@@ -97,14 +118,18 @@ function compute(ev: Record<string, unknown>): Calc {
     : num(ev.net);
 
   const rate = num(ev.rate, 150000);
+  const rate2 = num(ev.rate2, 100000);
+  const rate3 = num(ev.rate3, 50000);
+  const rates: [number, number, number] = [rate, rate2, rate3];
   const ratio = num(ev.ratio, 50) / 100;
   const cap = num(ev.cap, 300000);
   const unit = num(ev.unit, 10000) || 1;
 
   const ms = (ev.members as Member[]) ?? [];
   const dayList = ms.map(memberDays);
+  const dayPay = ms.map((m) => memberDayPay(m, rates));
   const workedCount = dayList.reduce((a, b) => a + b, 0);
-  const dayTotal = rate * workedCount;
+  const dayTotal = dayPay.reduce((a, b) => a + b, 0);
   const fundBase = Math.round(net * ratio);
 
   /* 예산은 103.3% 로 짠다 — 마블은 원천세를 떼지 않고 전액 보내고
@@ -135,15 +160,15 @@ function compute(ev: Record<string, unknown>): Calc {
   const payTotal0 = dayTotal + prepTotal;
   let whTotal = 0;
   ms.forEach((_m, i) => {
-    const a = dayList[i] * rate + num(alloc[i], 0);
+    const a = dayPay[i] + num(alloc[i], 0);
     if (a <= 0) return;
     whTotal += Math.floor(a * INC_RATE) + Math.floor(a * LOC_RATE);
   });
 
   return {
-    net, rate, ratio, cap, workedCount, dayTotal, fundBase,
+    net, rate, rate2, rate3, ratio, cap, workedCount, dayTotal, fundBase,
     whBudget, payBudget, whTotal, costTotal: payTotal0 + whTotal,
-    pool, days: dayList, alloc, capped, anyCap: capped.some(Boolean),
+    pool, days: dayList, dayPay, alloc, capped, anyCap: capped.some(Boolean),
     want, wantTotal, scale, scaled, over: prepTotal > pool,
     prepTotal, leftover: pool - prepTotal, payTotal: dayTotal + prepTotal,
   };
@@ -284,7 +309,7 @@ function detail(id: string, d: Record<string, unknown>) {
       사례비재원: c.fundBase,
       "원천세몫(회사부담)": c.whBudget,
       나눠줄수있는돈: c.payBudget,
-      당일일급: c.rate,
+      "일급(정상·부분·예외)": `${c.rate} · ${c.rate2} · ${c.rate3}`,
       일수합: c.workedCount,
       당일일급합: c.dayTotal,
       준비사례비예산: c.pool,
@@ -302,10 +327,18 @@ function detail(id: string, d: Record<string, unknown>) {
       당일역할: String(m.r ?? ""),
       사전준비: String(m.p ?? ""),
       참가일수: c.days[i],
+      일급등급: (() => {
+        const [a, b, d] = memberGrades(ms[i]);
+        const parts: string[] = [];
+        if (a) parts.push(`정상 ${a}일`);
+        if (b) parts.push(`부분 ${b}일`);
+        if (d) parts.push(`예외 ${d}일`);
+        return parts.join(" · ") || "참가 없음";
+      })(),
       적은금액: memberFix(m),
       실제사례비: c.alloc[i],
-      당일일급: c.days[i] * c.rate,
-      "지급액(세전)": c.days[i] * c.rate + c.alloc[i],
+      당일일급: c.dayPay[i],
+      "지급액(세전)": c.dayPay[i] + c.alloc[i],
       상한초과: c.capped[i],
       memo: String(m.memo ?? ""),
     })),
@@ -694,4 +727,4 @@ Deno.serve(async (req) => {
 
 /* 아래는 Deno 가 쓰지 않는다. 손으로 돌려보는 시험(test.ts)이
    계산과 이름 맞추기를 바깥에서 부를 수 있게 열어 둔 것이다. */
-export { compute, runTool, rpc, emailForToken, norm };
+export { compute, runTool, rpc, emailForToken, norm, memberGrades };

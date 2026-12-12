@@ -1,142 +1,13 @@
-const nowISO = () => new Date().toISOString()
-const won = (n: number) => Math.round(n || 0).toLocaleString('ko-KR') + '원'
-
-/* ═══════════ 계산 — app/src/features/settle/compute.ts 와 같아야 한다 ═══════════
-   저장하지 않는다. 「넣으면 어떻게 되는지」를 돌려주기 위해서만 쓴다.
-   저쪽을 고치면 여기도 고친다. 어긋나면 ERP 화면 숫자가 맞고 여기가 틀린 것이다. */
-
-const INC_RATE = 0.03
-const LOC_RATE = 0.003
-const WH_RATE = INC_RATE + LOC_RATE
-
+import {
+  compute,
+  memberFix,
+  memberGrades,
+  num,
+} from '../app/src/features/settle/compute.ts'
 type Member = Record<string, unknown>
 
-function num(v: unknown, dflt = 0): number {
-  if (v === undefined || v === null || v === '') return dflt
-  const n = Number(String(v).replace(/[^0-9.-]/g, ''))
-  return Number.isFinite(n) ? n : dflt
-}
-
-function memberDays(m: Member | null | undefined): number {
-  if (!m) return 0
-  if (m.days !== undefined && m.days !== null && m.days !== '') {
-    return Math.max(0, num(m.days, 0))
-  }
-  return m.w ? 1 : 0
-}
-
-function memberFix(m: Member | null | undefined): number | null {
-  if (!m) return null
-  if (m.fix === undefined || m.fix === null || String(m.fix).trim() === '') {
-    return null
-  }
-  return Math.max(0, num(m.fix, 0))
-}
-
-interface Calc {
-  net: number
-  rate: number
-  ratio: number
-  cap: number
-  workedCount: number
-  dayTotal: number
-  fundBase: number
-  whBudget: number
-  payBudget: number
-  whTotal: number
-  costTotal: number
-  pool: number
-  days: number[]
-  alloc: number[]
-  capped: boolean[]
-  anyCap: boolean
-  want: number[]
-  wantTotal: number
-  scale: number
-  scaled: boolean
-  over: boolean
-  prepTotal: number
-  leftover: number
-  payTotal: number
-}
-
-function compute(ev: Record<string, unknown>): Calc {
-  const net =
-    ev.mode === 'calc' ? num(ev.rev) - num(ev.opex) - num(ev.tax) : num(ev.net)
-
-  const rate = num(ev.rate, 150000)
-  const ratio = num(ev.ratio, 50) / 100
-  const cap = num(ev.cap, 300000)
-  const unit = num(ev.unit, 10000) || 1
-
-  const ms = (ev.members as Member[]) ?? []
-  const dayList = ms.map(memberDays)
-  const workedCount = dayList.reduce((a, b) => a + b, 0)
-  const dayTotal = rate * workedCount
-  const fundBase = Math.round(net * ratio)
-
-  /* 예산은 103.3% 로 짠다 — 마블은 원천세를 떼지 않고 전액 보내고
-     회사가 따로 신고한다. 그 3.3% 도 이 행사가 쓰는 돈이다. */
-  const whBudget = fundBase - Math.round(fundBase / (1 + WH_RATE))
-  const payBudget = fundBase - whBudget
-
-  let pool = payBudget - dayTotal
-  if (pool < 0) pool = 0
-
-  let alloc = ms.map((m) => {
-    const v = memberFix(m)
-    return v === null ? 0 : v
-  })
-
-  const want = alloc.slice()
-  const wantTotal = want.reduce((a, b) => a + b, 0)
-  let scale = 1
-  if (wantTotal > pool && wantTotal > 0) {
-    scale = pool / wantTotal
-    alloc = want.map((v) => Math.floor((v * scale) / unit) * unit)
-  }
-  const scaled = scale < 1
-
-  const capped = alloc.map((v) => v > cap)
-  const prepTotal = alloc.reduce((a, b) => a + b, 0)
-
-  const payTotal0 = dayTotal + prepTotal
-  let whTotal = 0
-  ms.forEach((_m, i) => {
-    const a = dayList[i] * rate + num(alloc[i], 0)
-    if (a <= 0) return
-    whTotal += Math.floor(a * INC_RATE) + Math.floor(a * LOC_RATE)
-  })
-
-  return {
-    net,
-    rate,
-    ratio,
-    cap,
-    workedCount,
-    dayTotal,
-    fundBase,
-    whBudget,
-    payBudget,
-    whTotal,
-    costTotal: payTotal0 + whTotal,
-    pool,
-    days: dayList,
-    alloc,
-    capped,
-    anyCap: capped.some(Boolean),
-    want,
-    wantTotal,
-    scale,
-    scaled,
-    over: prepTotal > pool,
-    prepTotal,
-    leftover: pool - prepTotal,
-    payTotal: dayTotal + prepTotal,
-  }
-}
-
-/* ═══════════ 데이터베이스 ═══════════ */
+const nowISO = () => new Date().toISOString()
+const won = (n: number) => Math.round(n || 0).toLocaleString('ko-KR') + '원'
 
 interface Who {
   uid: string
@@ -219,6 +90,7 @@ function detail(id: string, d: Record<string, unknown>) {
       '원천세몫(회사부담)': c.whBudget,
       나눠줄수있는돈: c.payBudget,
       당일일급: c.rate,
+      '일급(정상·부분·예외)': `${c.rate} · ${c.rate2} · ${c.rate3}`,
       일수합: c.workedCount,
       당일일급합: c.dayTotal,
       준비사례비예산: c.pool,
@@ -239,10 +111,17 @@ function detail(id: string, d: Record<string, unknown>) {
       당일역할: String(m.r ?? ''),
       사전준비: String(m.p ?? ''),
       참가일수: c.days[i],
+      일급등급:
+        c.dayGrades[i]
+          .map((days, index) =>
+            days ? ['정상', '부분', '예외'][index] + ' ' + days + '일' : '',
+          )
+          .filter(Boolean)
+          .join(' · ') || '참가 없음',
       적은금액: memberFix(m),
       실제사례비: c.alloc[i],
-      당일일급: c.days[i] * c.rate,
-      '지급액(세전)': c.days[i] * c.rate + c.alloc[i],
+      당일일급: c.dayPay[i],
+      '지급액(세전)': c.dayPay[i] + c.alloc[i],
       상한초과: c.capped[i],
       memo: String(m.memo ?? ''),
     })),
@@ -337,7 +216,7 @@ const TOOLS = [
               },
               days: {
                 type: 'number',
-                description: '참가일수. 안 넣으면 그대로 둔다',
+                description: '정상 참석 일수. 부분·예외 일수는 유지한다',
               },
               memo: { type: 'string', description: '비고. 왜 이 금액인지' },
             },
@@ -490,10 +369,10 @@ async function runTool(
       }
       if (one.days !== undefined && one.days !== null && one.days !== '') {
         const v = Math.max(0, num(one.days))
-        const old = memberDays(ms[i])
+        const [old] = memberGrades(ms[i])
         ms[i].days = v
         delete ms[i].w /* 옛 체크(w)가 남아 있으면 days 와 싸운다 */
-        if (old !== v) changes.push(`${who2} 참가일수 ${old} → ${v}일`)
+        if (old !== v) changes.push(`${who2} 정상 참석 일수 ${old} → ${v}일`)
       }
       if (one.memo !== undefined && one.memo !== null) {
         ms[i].memo = String(one.memo)

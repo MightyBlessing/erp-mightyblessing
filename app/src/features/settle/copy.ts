@@ -4,7 +4,7 @@
    공문과 메일에 이 표를 손으로 옮겨 적다가 숫자가 어긋나는 일이
    있었다. 탭으로 나눠 두면 한글·엑셀에 붙일 때 칸이 그대로 선다. */
 
-import { memberDays } from './compute'
+import { memberDays, memberDayPay } from './compute'
 import type { EventMember } from '../../types/db'
 
 export const TABLE_HEAD = [
@@ -20,6 +20,8 @@ export const TABLE_HEAD = [
 
 export interface TableNums {
   rate: number
+  rate2?: number
+  rate3?: number
   /** 사람마다 실제로 나갈 준비 사례비. 줄여서 주는 경우 이미 줄어든 값이다. */
   alloc: number[]
   workedCount: number
@@ -33,7 +35,7 @@ export interface TableNums {
  *  표에 보이는 것과 붙여 넣은 것이 다르면 그게 제일 나쁘다. */
 export function tableTsv(ms: EventMember[], c: TableNums): string {
   const body = ms.map((m, i) => {
-    const day = memberDays(m) * c.rate
+    const day = memberDayPay(m, [c.rate, c.rate2 ?? 100000, c.rate3 ?? 50000])
     const prep = c.alloc[i] ?? 0
     return [
       m.n ?? '',

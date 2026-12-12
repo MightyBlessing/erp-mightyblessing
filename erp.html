@@ -263,6 +263,7 @@ try{
   .row3{display:grid; grid-template-columns:1fr 1fr 1fr; gap:10px}
   @media(max-width:620px){ .row3{grid-template-columns:1fr} }
   .hint{font-size:11.5px; color:var(--muted); margin:-5px 0 11px}
+  .gradefee{font-size:11px; font-weight:400; color:var(--muted)}
 
   .seg{display:flex; border:1px solid var(--line); border-radius:6px; overflow:hidden}
   .seg button{flex:1; border:0; background:var(--paper); color:var(--muted); font-family:inherit;
@@ -755,6 +756,12 @@ try{
   var $=function(s,r){return (r||document).querySelector(s);};
   var app=$('#app');
   var won=function(n){return Math.round(n||0).toLocaleString('ko-KR')+'원';};
+  /* 단가를 칸 머리에 짧게. 150000 → 「15만」, 125000 → 「12.5만」. */
+  var manShort=function(n){n=Math.round(n||0);return n>=10000?(Math.round(n/1000)/10)+'만':won(n);};
+  /* 등급 기준은 2026-12-11 규정안 그대로. 고르는 자리에 같이 보여야 한다. */
+  var GRADE_HINT=['전체 일정 또는 업무상 정상 배정 일정 소화',
+    '불가피한 일부 일정 참석, 실질적인 업무 수행',
+    '부분 참석 인정이 어려운, 일부 보조·정리 업무 기여'];
   var esc=function(s){return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');};
   var clone=function(o){ try{ return JSON.parse(JSON.stringify(o||{})); }catch(e){ return {}; } };
   var num=function(v,d){var n=parseFloat(v);return isNaN(n)?(d||0):n;};
@@ -1173,11 +1180,17 @@ try{
 
   function compute(ev){
     var net=ev.mode==='calc'?(num(ev.rev)-num(ev.opex)-num(ev.tax)):num(ev.net);
-    var rate=num(ev.rate,150000),ratio=num(ev.ratio,50)/100,cap=num(ev.cap,300000),unit=num(ev.unit,10000)||1;
+    var rate=num(ev.rate,150000),rate2=num(ev.rate2,100000),rate3=num(ev.rate3,50000),
+        rates=[rate,rate2,rate3],
+        ratio=num(ev.ratio,50)/100,cap=num(ev.cap,300000),unit=num(ev.unit,10000)||1;
     var ms=ev.members||[];
     var dayList=ms.map(memberDays);
+    var gradeList=ms.map(memberGrades);
+    var dayPay=ms.map(function(m){return memberDayPay(m,rates);});
     var workedCount=dayList.reduce(function(a,b){return a+b;},0);   /* 사람 수가 아니라 일수의 합 */
-    var dayTotal=rate*workedCount, fundBase=Math.round(net*ratio);
+    /* 예전에는 rate × 총일수 하나로 끝났다. 등급이 생긴 뒤로는
+       사람마다 따로 세서 더한다 — 같은 하루도 값이 다르다. */
+    var dayTotal=dayPay.reduce(function(a,b){return a+b;},0), fundBase=Math.round(net*ratio);
     /* ─── 예산은 103.3% 로 짠다 ───
        「애초에 행사 예산에 인건비 세금으로 나갈 부분까지 카운트하여
        103.3% 로 예산을 짭니다」 — 김준철, 2026-12-04.
@@ -1237,13 +1250,13 @@ try{
        어긋난다 — 회계가 두 숫자를 맞춰 보는 자리가 생긴다. */
     var payTotal0=dayTotal+prepTotal, whTotal=0;
     ms.forEach(function(m,i){
-      var a=dayList[i]*rate+num(alloc[i],0);
+      var a=dayPay[i]+num(alloc[i],0);
       if(a<=0) return;
       whTotal+=Math.floor(a*INC_RATE)+Math.floor(a*LOC_RATE);
     });
-    return {net:net,rate:rate,ratio:ratio,cap:cap,workedCount:workedCount,dayTotal:dayTotal,fundBase:fundBase,
+    return {net:net,rate:rate,rate2:rate2,rate3:rate3,ratio:ratio,cap:cap,workedCount:workedCount,dayTotal:dayTotal,fundBase:fundBase,
       whBudget:whBudget,payBudget:payBudget,whTotal:whTotal,costTotal:payTotal0+whTotal,
-      pool:pool,days:dayList,fixed:ms.map(memberFix),
+      pool:pool,days:dayList,dayGrades:gradeList,dayPay:dayPay,fixed:ms.map(memberFix),
       alloc:alloc,capped:capped,anyCap:capped.some(Boolean),
       want:want,wantTotal:wantTotal,scale:scale,scaled:scaled,
       over:prepTotal>pool,prepTotal:prepTotal,
@@ -1296,7 +1309,7 @@ try{
   function payeeCount(ev){
     var c=compute(ev),n=0;
     ((ev&&ev.members)||[]).forEach(function(m,i){
-      if(memberDays(m)*c.rate+num(c.alloc[i])>0) n++;
+      if(c.dayPay[i]+num(c.alloc[i])>0) n++;
     });
     return n;
   }
@@ -1588,13 +1601,13 @@ try{
      중요하다. 회계가 승인한 뒤에 금액이 바뀌어도 회계는 몰랐다. */
   var EVF={name:'행사명', date:'일자', place:'장소', mode:'잔여액 산출',
     net:'잔여액', rev:'수입', opex:'운영비', tax:'세금',
-    rate:'당일 일급', ratio:'배정 비율', cap:'상한', unit:'배분 단위'};
-  var EVMONEY={net:1,rev:1,opex:1,tax:1,rate:1,ratio:1,cap:1,members:1};
+    rate:'정상 참석 일급', rate2:'부분 참석 일급', rate3:'예외적 지원 일급', ratio:'배정 비율', cap:'상한', unit:'배분 단위'};
+  var EVMONEY={net:1,rev:1,opex:1,tax:1,rate:1,rate2:1,rate3:1,ratio:1,cap:1,members:1};
   function evShow(k,v){
     if(v==null||v==='') return '비어 있음';
     if(k==='ratio') return String(v)+'%';
     if(k==='mode') return v==='direct'?'직접 입력':'수입 − 운영비 − 세금';
-    if({net:1,rev:1,opex:1,tax:1,rate:1,cap:1,unit:1}[k]) return won(num(v,0));
+    if({net:1,rev:1,opex:1,tax:1,rate:1,rate2:1,rate3:1,cap:1,unit:1}[k]) return won(num(v,0));
     return String(v);
   }
   /* 팀원은 줄마다 본다. 한 사람의 금액이 바뀐 걸 「팀원이 바뀌었습니다」
@@ -1608,7 +1621,7 @@ try{
       if(a&&!b){ out.push({k:'members', l:'팀원 삭제', from:String(a.n||''), to:'—'}); continue; }
       if(!a||!b) continue;
       var who=String(b.n||a.n||'').trim()||('팀원 '+(i+1));
-      [['fix','사례비'],['d','참가일수'],['p','사전 준비'],['r','당일 역할'],['memo','비고']]
+      [['fix','사례비'],['days','정상 일수'],['d2','부분 일수'],['d3','예외 일수'],['p','사전 준비'],['r','당일 역할'],['memo','비고']]
         .forEach(function(f){
           var x=a[f[0]], y=b[f[0]];
           if(String(x==null?'':x)===String(y==null?'':y)) return;
@@ -2811,7 +2824,7 @@ try{
     opt=opt||{};
     var off=folded(k,opt.open!==false);
     return '<section class="card">'+
-      '<h2 style="cursor:pointer;display:flex;align-items:center;gap:8px;margin-bottom:'+(off?'0':'14px')+'" data-fold="'+esc(k)+'">'+
+      '<h2 style="cursor:pointer;display:flex;align-items:center;gap:8px;margin-bottom:'+(off?'0':'14px')+'" data-fold="'+esc(k)+'" aria-expanded="'+(!off)+'">'+
         '<span style="display:inline-block;width:12px;transition:transform .12s;transform:rotate('+(off?'0':'90')+'deg);color:var(--muted)">▸</span>'+
         '<span style="white-space:nowrap">'+title+'</span>'+
         (opt.badge?'<span style="font-weight:400;font-size:12.5px;color:var(--muted)">'+opt.badge+'</span>':'')+
@@ -4639,7 +4652,7 @@ try{
         var on=evPaidOn(ev);
         if(ym&&String(on).slice(0,7)!==ym) return;
         if(!c) c=compute(ev);
-        var day=memberDays(m)*c.rate, prep=num(c.alloc[i],0);
+        var day=c.dayPay[i], prep=num(c.alloc[i],0);
         if(day+prep<=0) return;
         out.push({evId:k, evName:ev.name||'(이름 없음)', on:on,
                   day:day, prep:prep, amt:day+prep, capped:!!c.capped[i],
@@ -5018,7 +5031,7 @@ try{
     if(ev&&ev.id&&!S.editBase['ev:'+ev.id]) S.editBase['ev:'+ev.id]=clone(ev);
     var c=compute(ev),p=progress(ev),ro=!writable()||p.status==='paid',dis=ro?' disabled':'';
     var rows=(ev.members||[]).map(function(m,i){
-      var day=memberDays(m)*c.rate,prep=c.alloc[i],pay=day+prep;
+      var day=c.dayPay[i],prep=c.alloc[i],pay=day+prep;
       return '<tr class="'+(pay===0?'off':'')+'">'+
         '<td><input data-f="n" data-i="'+i+'" list="plist" value="'+esc(m.n)+'" '+
           'placeholder="이름 고르기" autocomplete="off" '+
@@ -5030,17 +5043,19 @@ try{
            글로 바꿔 그대로 남긴다. */
         '<td>'+workCell('p',m,i,dis,togText('prep',m))+'</td>'+
         '<td>'+workCell('r',m,i,dis,togText('day',m))+'</td>'+
-        '<td style="text-align:center"><select class="dsel" data-f="days" data-i="'+i+'"'+dis+'>'+
-          [0,1,2,3,4,5,6,7,8,9,10].map(function(n){
-            return '<option value="'+n+'"'+(memberDays(m)===n?' selected':'')+'>'+n+'</option>';
-          }).join('')+'</select></td>'+
+        ['days','d2','d3'].map(function(fl,gi){
+          return '<td style="text-align:center"><select class="dsel" data-f="'+fl+'" data-i="'+i+'"'+dis+'>'+
+            [0,1,2,3,4,5,6,7,8,9,10].map(function(n){
+              return '<option value="'+n+'"'+(c.dayGrades[i][gi]===n?' selected':'')+'>'+n+'</option>';
+            }).join('')+'</select></td>';
+        }).join('')+
         /* 11·7·3·0 은 기준이지 전부가 아니다. 역할이 그 넷에 안 떨어지는
            사람이 늘 있고, 고를 수만 있으면 억지로 가까운 칸에 밀어 넣게 된다.
            목록은 그대로 내려주되 손으로 쳐도 받는다. */
 
         '<td><input data-f="memo" data-i="'+i+'" value="'+esc(m.memo||'')+'" '+
           'placeholder="적을 게 있으면" style="min-width:120px;padding:4px 6px;font-size:12.5px"'+dis+'></td>'+
-        '<td class="num">'+(day?day.toLocaleString('ko-KR'):'—')+'</td>'+
+        '<td class="num day-pay">'+(day?day.toLocaleString('ko-KR'):'—')+'</td>'+
         '<td class="num'+(c.capped[i]?' capped':'')+'">'+
           (ro
             ? (prep?prep.toLocaleString('ko-KR'):'—')
@@ -5104,7 +5119,15 @@ try{
            안 보는 값들이 정산표보다 위에 앉아 있었다. 접어 두되 접힌
            줄에 지금 기준값을 적어, 열지 않고도 확인은 된다. */
         foldCard('evset','계산 설정',
-          '<div class="row2">'+fld('number','rate','당일 일급 (1인)',ev.rate,dis)+fld('number','ratio','배정 비율 (%)',ev.ratio,dis)+'</div>'+
+          /* 일급 세 단계. 값을 코드에 박지 않고 여기 둔다 — 재훈님이
+             12만 원 구간을 두자는 의견을 냈고 규정안에도 「추가 검토
+             사항」으로 남아 있다. */
+          '<div class="row3">'+fld('number','rate','정상 참석 일급',ev.rate,dis)+
+            fld('number','rate2','부분 참석 일급',ev.rate2,dis)+
+            fld('number','rate3','예외적 지원 일급',ev.rate3,dis)+'</div>'+
+          '<p class="hint" style="margin:-6px 0 10px">정상 '+GRADE_HINT[0]+' · 부분 '+GRADE_HINT[1]+
+            ' · 예외 '+GRADE_HINT[2]+'. 단순 방문(숙박 목적 방문 등, 실질적 업무 참여 없음)은 0원 — 어느 칸에도 넣지 않습니다.</p>'+
+          '<div class="row2">'+fld('number','ratio','배정 비율 (%)',ev.ratio,dis)+'</div>'+
           '<div class="row2">'+fld('number','cap','준비 사례비 1인 상한',ev.cap,dis)+
             '<div class="field"><label for="unit">배분 단위 (내림)</label><select id="unit"'+dis+'>'+
             [[10000,'10,000원'],[1000,'1,000원'],[1,'1원']].map(function(u){return '<option value="'+u[0]+'"'+(num(ev.unit,10000)===u[0]?' selected':'')+'>'+u[1]+'</option>';}).join('')+
@@ -5113,14 +5136,17 @@ try{
              누가 상한을 넘어 남는 돈이라는 게 생기지 않는다. */
           '<p class="hint" style="margin:-4px 0 0">여기 값들은 <b>예산을 가늠하는 기준</b>입니다. '+
             '준비 사례비는 정산표에서 사람마다 직접 적습니다.</p>',
-          {open:false, sum:'일급 '+won(num(ev.rate,150000))+' · '+num(ev.ratio,50)+'%'})+
+          {open:false, sum:'일급 '+won(num(ev.rate,150000))+'/'+won(num(ev.rate2,100000))+
+            '/'+won(num(ev.rate3,50000))+' · '+num(ev.ratio,50)+'%'})+
         foldCard('evchain','계산 과정',
           '<div class="chain">'+
           chain.map(function(r,i){return '<div'+(i===chain.length-1?' class="tot"':'')+'><span class="lab">'+r[0]+'</span><span>'+r[1]+'</span></div>';}).join('')+
           '</div>',
           {open:false, sum:chain.length?(chain[chain.length-1][0]+' '+chain[chain.length-1][1]):''})+
         '<section class="card"><h2>정산표</h2><div class="scroll"><table>'+
-          '<thead><tr><th>팀원</th><th>사전 준비 및 실제 기여</th><th>공연 당일 역할</th><th style="text-align:center">참가<br>일수</th>'+
+          '<thead><tr><th>팀원</th><th>사전 준비 및 실제 기여</th><th>공연 당일 역할</th><th style="text-align:center" title="정상 참석 · '+won(c.rate)+'&#10;'+GRADE_HINT[0]+'">정상<br>일수<br><span class="gradefee">'+manShort(c.rate)+'</span></th>'+
+          '<th style="text-align:center" title="부분 참석 · '+won(c.rate2)+'&#10;'+GRADE_HINT[1]+'">부분<br>일수<br><span class="gradefee">'+manShort(c.rate2)+'</span></th>'+
+          '<th style="text-align:center" title="예외적 지원 · '+won(c.rate3)+'&#10;'+GRADE_HINT[2]+'">예외<br>일수<br><span class="gradefee">'+manShort(c.rate3)+'</span></th>'+
           '<th>비고</th>'+
           '<th class="num">당일 일급</th><th class="num">준비 사례비</th><th class="num">지급액</th><th></th></tr></thead>'+
           '<tbody>'+rows+'</tbody><tfoot><tr><td colspan="5">합계 · 참가 '+c.workedCount+'일</td>'+
@@ -5132,7 +5158,7 @@ try{
           '<div class="base">'+[['정산 기준액',won(c.net)],['사례비 배정 비율',(c.ratio*100).toFixed(0)+'%'],
             ['사례비 예산 (원천세 포함)',won(c.fundBase)],
             ['지급 가능액 (예산 ÷ 1.033)',won(c.payBudget)],
-            ['1인당 당일 일급',won(c.rate)],
+            ['일급 (정상·부분·예외)',[c.rate,c.rate2,c.rate3].map(won).join(' · ')],
             /* 일급 합계를 안 보여주면 「예산 − 준비 사례비」만 눈에 남아
                잔액이 남는 것처럼 보인다. 실제로는 일급이 먼저 나갔다. */
             ['당일 일급 지급 ('+c.workedCount+'일)',won(c.dayTotal)],
@@ -5735,7 +5761,7 @@ try{
       var c=compute(ev);
       (ev.members||[]).forEach(function(m,i){
         /* 받은 돈 = 당일 일급(근무했으면) + 준비 사례비 */
-        var amt=(memberDays(m)*c.rate)+num(c.alloc[i],0);
+        var amt=(c.dayPay[i])+num(c.alloc[i],0);
         if(amt<=0) return;
         out.push({pid:m.pid||'', name:(m.pid&&personName(m.pid))||String(m.n||'').trim()||'(이름 없음)',
                   evId:k, evName:ev.name||'(이름 없음)', on:on, amount:amt, role:m.r||''});
@@ -6099,10 +6125,26 @@ try{
      숫자를 쓴다 — 지난 정산을 지금 규칙으로 다시 계산하면 안 된다. */
   /* 하루만 일하는 행사가 아니다. 설치·리허설·본공연으로 사흘을 붙어
      있으면 일급도 사흘치다. 체크 하나로는 그걸 못 적는다. */
+  /* ─── 일급은 하루마다 등급이 다르다 (2026-12-11 규정안) ───
+     「기본 일급 15만 원 · 전체 참석이 원칙. 10만 원은 부분 참석,
+     5만 원은 부분 참석 인정이 어려운 예외적 지원의 정산 기준이다.」
+     셋업일과 당일을 각각 산정하기 때문에 한 사람이 하루는 정상,
+     하루는 부분일 수 있다. 단순 방문(0원)은 어느 칸에도 안 넣는다.
+     새 앱(app/)과 글자 그대로 같은 계산이다 — 한 DB 를 같이 본다. */
+  function memberGrades(m){
+    if(!m) return [0,0,0];
+    function g(v){ return Math.max(0,num(v,0)); }
+    var full = (m.days!==undefined&&m.days!==null&&m.days!=='')
+      ? g(m.days)
+      : (m.w?1:0);      /* 옛 정산은 체크 하나 = 하루 */
+    return [full,g(m.d2),g(m.d3)];
+  }
   function memberDays(m){
-    if(!m) return 0;
-    if(m.days!==undefined&&m.days!==null&&m.days!=='') return Math.max(0,num(m.days,0));
-    return m.w?1:0;     /* 옛 정산은 체크 하나 = 하루 */
+    var g=memberGrades(m); return g[0]+g[1]+g[2];
+  }
+  function memberDayPay(m,rates){
+    var g=memberGrades(m);
+    return g[0]*rates[0]+g[1]*rates[1]+g[2]*rates[2];
   }
   /* 대표가 기여도를 보고 직접 정한 금액. 비어 있으면 계산에 맡긴다. */
   function memberFix(m){
@@ -6625,7 +6667,7 @@ try{
     if(t.id==='payBack'){ S.payWho=null; S.payYm=''; render(); goTop(); return; }
     if((el=t.closest('[data-fold]'))){
       var fk=el.dataset.fold;
-      S.fold[fk]=folded(fk,true);   /* 지금 접혀 있으면 펴고, 펴져 있으면 접는다 */
+      S.fold[fk]=el.getAttribute('aria-expanded')==='false';   /* 지금 접혀 있으면 펴고, 펴져 있으면 접는다 */
       render(); return;
     }
     /* ── 예산 ── */
@@ -7087,11 +7129,11 @@ try{
       }
       /* 일수와 금액은 표 전체(합계·계산 과정)를 바꾼다. 치는 동안에는
          줄 안의 숫자만 고치고, 손을 떼면(change) 통째로 다시 그린다. */
-      if(fl==='days'||fl==='fix'){ softNumbers(ev); return; }
+      if(['days','d2','d3','fix'].indexOf(fl)>=0){ softNumbers(ev); return; }
       if(fl==='w')render();
       return;
     }
-    var fmap={evName:'name',evDate:'date',evPlace:'place',evSlack:'slackCh',net:'net',rev:'rev',opex:'opex',tax:'tax',rate:'rate',ratio:'ratio',cap:'cap',unit:'unit'};
+    var fmap={evName:'name',evDate:'date',evPlace:'place',evSlack:'slackCh',net:'net',rev:'rev',opex:'opex',tax:'tax',rate:'rate',rate2:'rate2',rate3:'rate3',ratio:'ratio',cap:'cap',unit:'unit'};
     if(fmap[t.id]){ ev[fmap[t.id]]=t.value; touch('ev',ev.id); softNumbers(ev); }
    }catch(err){ errbar('입력 처리 중 '+(err&&err.message||err)); }
   });
@@ -7120,7 +7162,7 @@ try{
   document.addEventListener('change',function(e){
     var t=e.target;
     /* 일수·금액은 손을 떼는 순간 합계와 계산 과정까지 맞춰 준다. */
-    if(t.dataset&&(t.dataset.f==='days'||t.dataset.f==='fix')&&S.sel&&S.events[S.sel]){
+    if(t.dataset&&(['days','d2','d3','fix'].indexOf(t.dataset.f)>=0)&&S.sel&&S.events[S.sel]){
       return render();
     }
     if(t.id==='sealFile') return onSealFile(t.files&&t.files[0]);
@@ -7192,13 +7234,13 @@ try{
   }
 
   function softNumbers(ev){
-    var c=compute(ev),tb=document.querySelector('tbody'); if(!tb)return;
-    Array.prototype.forEach.call(tb.rows,function(tr,i){
-      var m=ev.members&&ev.members[i]; if(!m)return;
-      if(!tr.querySelector('[data-f="n"]')) return;   /* 정산표 줄이 아니다 */
-      var day=memberDays(m)*c.rate,prep=c.alloc[i]||0;
-      if(tr.cells[5])tr.cells[5].textContent=day?day.toLocaleString('ko-KR'):'—';
-      if(tr.cells[7])tr.cells[7].textContent=(day+prep).toLocaleString('ko-KR');
+    var c=compute(ev);
+    document.querySelectorAll('input[data-f="n"]').forEach(function(input){
+      var i=Number(input.dataset.i), tr=input.closest('tr');
+      if(!tr||!ev.members[i])return;
+      var day=c.dayPay[i],prep=c.alloc[i]||0;
+      tr.querySelector('.day-pay').textContent=day?day.toLocaleString('ko-KR'):'—';
+      tr.querySelector('.pay').textContent=(day+prep).toLocaleString('ko-KR');
     });
   }
 
@@ -7394,7 +7436,7 @@ try{
          지급명세서와 어긋난다 — 신고 서류와 통장 잔액이 안 맞는다. */
       var cc=compute(ev), txTot=0;
       (ev.members||[]).forEach(function(m,i){
-        var a=(memberDays(m)*cc.rate)+num(cc.alloc[i],0);
+        var a=(cc.dayPay[i])+num(cc.alloc[i],0);
         if(a<=0) return;
         var t=taxOf(a); txTot+=t.inc+t.loc;
       });
@@ -7493,14 +7535,14 @@ try{
     var L=[(ev.name||'')+' 팀 사례비 정산표',
       ['팀원','사전 준비 및 실제 기여','공연 당일 역할','참가일수','비고','당일 일급','준비 사례비','지급액'].join('\t')];
     (ev.members||[]).forEach(function(m,i){
-      var d=memberDays(m)*c.rate;
+      var d=c.dayPay[i];
       L.push([m.n, togText('prep',m)||m.p||'', togText('day',m)||m.r||'',
               memberDays(m), m.memo||'', d, c.alloc[i], d+c.alloc[i]].join('\t'));
     });
     L.push(['합계','참가 '+c.workedCount+'일','','','',c.dayTotal,c.prepTotal,c.payTotal].join('\t'),'',
       ['정산 기준액',c.net].join('\t'),['사례비 배정 비율',(c.ratio*100)+'%'].join('\t'),
       ['사례비 예산 (원천세 포함)',c.fundBase].join('\t'),['지급 가능액',c.payBudget].join('\t'),
-      ['1인당 당일 일급',c.rate].join('\t'),['원천세 3.3%',c.whTotal].join('\t'),
+      ['일급 (정상·부분·예외)',c.rate,c.rate2,c.rate3].join('\t'),['원천세 3.3%',c.whTotal].join('\t'),
       ['행사가 쓴 인건비 합계',c.costTotal].join('\t'),['지급 후 잔액',c.leftover].join('\t'));
     put(L.join('\n'),'표를 복사했습니다');
   }

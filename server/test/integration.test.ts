@@ -141,7 +141,7 @@ test('정산 결재 순서와 중복 지급의 원자성', async () => {
   await seed('events', 'show', {
     status: 'submitted',
     rev: 2000000,
-    members: [{ n: 'team', pid: 'one', days: 1 }],
+    members: [{ n: 'team', pid: 'one', days: 1, d2: 1, d3: 1, fix: 0 }],
   })
   async function approve(m, kind, version?) {
     return request(
@@ -195,7 +195,7 @@ test('정산 결재 순서와 중복 지급의 원자성', async () => {
     return request(
       '/api/pay/events/show',
       'POST',
-      { bank, on: '2026-12-12' },
+      { bank, on: '2026-12-12', withheld: true },
       { cookie: a.cookie },
     )
   }
@@ -214,14 +214,12 @@ test('정산 결재 순서와 중복 지급의 원자성', async () => {
   ])
   assert.equal(first.status, 200)
   assert.equal(second.status, 200)
-  assert.equal(
-    (
-      await pool.query(
-        "select * from docs where collection='ledger' and data->>'src'='ev:show'",
-      )
-    ).rowCount,
-    1,
+  const entries = await pool.query(
+    "select data from docs where collection='ledger' and data->>'src'='ev:show'",
   )
+  assert.equal(entries.rowCount, 1)
+  // 정상·부분·예외 각 하루의 합계 30만 원에서 원천세 9,900원을 뺀다.
+  assert.equal(entries.rows[0].data.amt, 290100)
 })
 
 test('신·구 ERP에서 쿠키 세션 공유 및 직링크 새로고침', async () => {
@@ -266,12 +264,52 @@ test('신·구 ERP에서 쿠키 세션 공유 및 직링크 새로고침', async
       await import('node:fs/promises')
     ).readFile(await pdf.path())
     assert.equal(bytes.subarray(0, 5).toString(), '%PDF-')
-    await page.goto(base + '/old/', { waitUntil: 'domcontentloaded' })
+    await pool.query(
+      "insert into docs(collection,id,data) values('events','grades',$1)",
+      [
+        {
+          name: '등급 확인',
+          status: 'draft',
+          mode: 'direct',
+          net: 2000000,
+          members: [{ n: '팀원', days: 1, fix: 0 }],
+        },
+      ],
+    )
+    await page.goto(base + '/old/#settle/grades', {
+      waitUntil: 'domcontentloaded',
+    })
     await page.waitForFunction(
       () =>
         document.body.innerText.includes('로그아웃') ||
         document.body.innerText.includes('대시보드'),
     )
+    await page
+      .locator('select[data-f="d2"]')
+      .selectOption('1', { timeout: 5000 })
+    await page
+      .locator('select[data-f="d3"]')
+      .selectOption('1', { timeout: 5000 })
+    await page.locator('[data-fold="evset"]').click({ timeout: 5000 })
+    const gradeSaved = page.waitForResponse((response) => {
+      const req = response.request()
+      return req.method() === 'PUT' && req.url().endsWith('/events/grades') &&
+        Number(req.postDataJSON().data.rate2) === 120000
+    }, {timeout: 6000})
+    await page.locator('#rate2').fill('120000', { timeout: 5000 })
+    assert.equal((await gradeSaved).status(), 200)
+    await page.waitForFunction(
+      () => document.querySelector('.day-pay')?.textContent === '320,000',
+      null,
+      { timeout: 5000 },
+    )
+    const stored = (
+      await pool.query(
+        "select data from docs where collection='events' and id='grades'",
+      )
+    ).rows[0].data
+    assert.equal(Number(stored.rate2), 120000)
+    assert.equal(Number(stored.members[0].d3), 1)
     assert.equal(
       called.some((url) => /supabase\.co|vercel\.app/.test(url)),
       false,
@@ -654,10 +692,10 @@ test('SSE 재연결 뒤 다른 브라우저의 문서 수정·삭제 반영', as
         .select('id,data')
         .eq('collection', 'people')
     })
-    const queried = []
-    page.on('request', (r) => {
-      if (r.url().includes('/api/docs/')) queried.push(r.url())
-    })
+    const targeted = page.waitForRequest(
+      base + '/api/docs/people?id=live-test',
+      { timeout: 5000 },
+    )
     const writer = { cookie: 'erp_session=acct2' }
     const path = '/api/docs/people/live-test'
     const saved = await request(
@@ -670,7 +708,7 @@ test('SSE 재연결 뒤 다른 브라우저의 문서 수정·삭제 반영', as
     await page.waitForFunction(() =>
       window.seen.some((e) => e[1] === 'live-test'),
     )
-    assert.ok(queried.includes(base + '/api/docs/people?id=live-test'))
+    await targeted
     await ctx.setOffline(true)
     const updated = await request(
       path,

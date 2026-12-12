@@ -3,7 +3,7 @@
    누가 승인해야 돈이 나가는지를 정하는 자리라, 계산과 마찬가지로
    화면에서 떼어내고 테스트를 붙였다. */
 
-import { compute, memberDays, num, type CalcEvent, type CalcMember } from './compute'
+import { compute, num, type CalcEvent, type CalcMember } from './compute'
 
 /* ─── 회계는 언제나 전원이다 (2026-12-10, 현빈님) ───
    12월 8일에 「지급 대상이 3명 이하면 회계 한 명만」 이라는 지름길을
@@ -56,11 +56,7 @@ export interface ProgressOut {
 /** 명단에 올라 있어도 0원이면 지급 대상이 아니다. */
 export function payeeCount(ev: CalcEvent): number {
   const c = compute(ev)
-  let n = 0
-  ;(ev.members ?? []).forEach((m: CalcMember, i: number) => {
-    if (memberDays(m) * c.rate + num(c.alloc[i]) > 0) n++
-  })
-  return n
+  return c.dayPay.filter((day, i) => day + num(c.alloc[i]) > 0).length
 }
 
 export function progress(

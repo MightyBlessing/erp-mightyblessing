@@ -6,7 +6,7 @@
    따로 신고한다. 그러니 여기 나오는 세금은 「받는 사람에게서 뗀 돈」이
    아니라 「회사가 내야 할 돈」이다. */
 
-import { compute, memberDays, num, INC_RATE, LOC_RATE } from '../settle/compute'
+import { compute, num, INC_RATE, LOC_RATE } from '../settle/compute'
 import type { MbEvent, Won, Ym } from '../../types/db'
 
 /** 1원 단위까지 쓴다. 국세청이 신고 때 임의로 반올림하므로
@@ -43,7 +43,7 @@ export function whRows(
     const c = compute(ev)
     ;(ev.members ?? []).forEach((m, i) => {
       /* 받은 돈 = 당일 일급(근무했으면) + 준비 사례비 */
-      const amt = memberDays(m) * c.rate + num(c.alloc[i], 0)
+      const amt = c.dayPay[i] + num(c.alloc[i], 0)
       if (amt <= 0) return
       out.push({
         pid: m.pid ?? '',

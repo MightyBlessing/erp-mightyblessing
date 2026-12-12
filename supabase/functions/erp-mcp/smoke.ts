@@ -69,6 +69,28 @@ const boom = async (name: string, fn: () => Promise<any>, want: string) => {
   catch (e: any) { t(name, String(e.message).includes(want), e.message) }
 }
 
+console.log('\n일급 세 단계 (2026-12-11 규정안)')
+{
+  const day = (members: any[]) =>
+    M.compute({ mode: 'net', net: 100_000_000, ratio: 100, members }).dayTotal
+  /* 규정안에 붙어 있던 표 그대로. 새 앱의 compute.test.ts 와 같은 수다 —
+     한쪽만 고치면 MCP 가 ERP 와 다른 금액을 말하게 된다. */
+  t('명성 155만', day([
+    { days: 2 }, { days: 2 }, { days: 1, d2: 1 }, { d2: 2 },
+    { days: 1 }, { days: 1 }, { d2: 1 }, { d2: 1 },
+  ]) === 1_550_000)
+  t('은구 80만', day([
+    { days: 1 }, { days: 1 }, { days: 1 }, { days: 1 }, { d2: 1 }, { d2: 1 },
+  ]) === 800_000)
+  t('예외적 지원 5만', day([{ d3: 1 }]) === 50_000)
+  t('옛 자료는 전부 정상 참석', day([{ days: 3 }]) === 450_000 && day([{ w: true }]) === 150_000)
+  t('단가는 행사마다 고칠 수 있다', M.compute({
+    mode: 'net', net: 100_000_000, ratio: 100,
+    rate: 150_000, rate2: 120_000, rate3: 50_000,
+    members: [{ days: 1, d2: 1 }],
+  }).dayTotal === 270_000)
+}
+
 console.log('\n토큰')
 t('현빈 토큰 → 메일', M.emailForToken('tok-hb') === 'hyeonbin@mightyblessing.com')
 t('현영 토큰 → 메일', M.emailForToken('tok-hy') === 'hyunyoung@mightyblessing.com')

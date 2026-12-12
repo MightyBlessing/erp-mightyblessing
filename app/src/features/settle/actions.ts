@@ -1,6 +1,6 @@
 import { serverPayment } from '../../services/payment'
 import { put, patch, newId } from '../../services/docs'
-import { compute, memberDays, num } from './compute'
+import { compute } from './compute'
 import { INC_RATE, LOC_RATE } from './compute'
 import { won } from '../format'
 import type { MbEvent, LedgerRow } from '../../types/db'
@@ -43,15 +43,7 @@ export function taxOf(amount: number) {
  *  지급명세서가 사람마다 내림해서 계산하므로, 총액에 걸면 1원 단위에서
  *  신고 서류와 어긋난다. */
 export function whTotalOf(ev: MbEvent): number {
-  const c = compute(ev)
-  let t = 0
-  ;(ev.members ?? []).forEach((m, i) => {
-    const a = memberDays(m) * c.rate + num(c.alloc[i], 0)
-    if (a <= 0) return
-    const x = taxOf(a)
-    t += x.inc + x.loc
-  })
-  return t
+  return compute(ev).whTotal
 }
 
 /** 장부에서 이 행사로 들어간 줄을 찾는다. 없으면 null. */

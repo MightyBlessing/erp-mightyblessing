@@ -2,7 +2,7 @@ import { METHODS } from '../app/src/features/docs/methods.ts'
 import { isDeepStrictEqual as equal } from 'node:util'
 import { createHash } from 'node:crypto'
 import { transaction } from './db.ts'
-import { compute, memberDays, num } from '../app/src/features/settle/compute.ts'
+import { compute, num } from '../app/src/features/settle/compute.ts'
 import { docStatus, currentStep } from '../app/src/features/docs/doc.ts'
 export function requireValue(value, status = 403) {
   if (!value)
@@ -323,11 +323,7 @@ export async function pay(req, res) {
       const p = await approvals(db, id, d, r)
       requireValue(d.status === 'submitted' && p.acct && p.ceo)
       const c = compute(d)
-      const tax = (d.members || []).reduce((sum, member, i) => {
-        const gross = memberDays(member) * c.rate + num(c.alloc[i])
-        return sum + Math.floor(gross * 0.03) + Math.floor(gross * 0.003)
-      }, 0)
-      amount = c.payTotal - (withheld ? tax : 0)
+      amount = c.payTotal - (withheld ? c.whTotal : 0)
       ev = id
       party = (d.members || []).length + '명'
       item = '사례비'

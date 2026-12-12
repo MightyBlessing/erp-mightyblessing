@@ -14,7 +14,7 @@ import { usePendingEdit } from '../hooks/usePendingEdit'
 import { sb } from '../services/client'
 import { patch } from '../services/docs'
 import { paths } from '../routes/paths'
-import { compute, memberDays } from '../features/settle/compute'
+import { compute } from '../features/settle/compute'
 import { progress, type ApprovalRec } from '../features/settle/progress'
 import { confirmUidsOf } from '../features/settle/confirm'
 import { ApprovalPanel } from '../features/settle/ApprovalPanel'
@@ -35,6 +35,18 @@ const STATUS_LABEL: Record<string, string> = {
   paid: '지급완료',
   rejected: '반려',
 }
+
+/* ─── 등급 설명은 칸 안에 적는다 (2026-12-11 규정안) ───
+   툴팁은 터치에서 안 뜨고, 뜨더라도 입력하는 순간에는 이미 늦다.
+   어느 칸에 넣을지 고르는 자리에 기준이 같이 보여야 한다. */
+const GRADE_HINT = [
+  '전체 일정 또는 업무상 정상 배정 일정 소화',
+  '불가피한 일부 일정 참석, 실질적인 업무 수행',
+  '부분 참석 인정이 어려운, 일부 보조·정리 업무 기여',
+] as const
+
+/** 단가를 칸 머리에 짧게. 150000 → 「15만」, 125000 → 「12.5만」. */
+const man = (v: number) => (v >= 10000 ? `${Math.round(v / 1000) / 10}만` : won(v))
 
 /** 정산표 옆 버튼으로 여는 칸. 빈 문자열이면 아무것도 안 열린 것. */
 type Panel = '' | 'chain' | 'conf' | 'help'
@@ -606,7 +618,8 @@ export function SettlePage() {
               <span
                 style={{ fontWeight: 400, fontSize: 12.5, color: 'var(--muted)' }}
               >
-                일급 {won(c.rate)} · {Math.round(c.ratio * 100)}%
+                일급 {won(c.rate)}/{won(c.rate2)}/{won(c.rate3)} ·{' '}
+                {Math.round(c.ratio * 100)}%
               </span>
               {(
                 [
@@ -628,18 +641,56 @@ export function SettlePage() {
 
             {panel === 'conf' ? (
               <div className="foldpanel">
-            <div className="row2">
+            {/* ── 일급 세 단계 ──
+                값을 코드에 박지 않고 여기 둔다. 재훈님이 12만 원 구간을
+                두자는 의견을 냈고 규정안에도 「추가 검토 사항」으로 남아
+                있다. 숫자가 바뀌어도 이 칸만 고치면 된다. */}
+            <div className="row3">
               <div className="field">
-                <label htmlFor="evRate">당일 일급 (1인)</label>
+                <label htmlFor="evRate">정상 참석 일급</label>
                 <input
                   id="evRate"
                   type="number"
                   inputMode="numeric"
+                  placeholder="150000"
                   value={cur.rate ?? ''}
                   disabled={ro}
                   onChange={(e) => edit({ rate: Number(e.target.value) })}
                 />
+                <span style={{ fontSize: 11, color: 'var(--muted)', marginTop: 3, lineHeight: 1.4 }}>{GRADE_HINT[0]}</span>
               </div>
+              <div className="field">
+                <label htmlFor="evRate2">부분 참석 일급</label>
+                <input
+                  id="evRate2"
+                  type="number"
+                  inputMode="numeric"
+                  placeholder="100000"
+                  value={cur.rate2 ?? ''}
+                  disabled={ro}
+                  onChange={(e) => edit({ rate2: Number(e.target.value) })}
+                />
+                <span style={{ fontSize: 11, color: 'var(--muted)', marginTop: 3, lineHeight: 1.4 }}>{GRADE_HINT[1]}</span>
+              </div>
+              <div className="field">
+                <label htmlFor="evRate3">예외적 지원 일급</label>
+                <input
+                  id="evRate3"
+                  type="number"
+                  inputMode="numeric"
+                  placeholder="50000"
+                  value={cur.rate3 ?? ''}
+                  disabled={ro}
+                  onChange={(e) => edit({ rate3: Number(e.target.value) })}
+                />
+                <span style={{ fontSize: 11, color: 'var(--muted)', marginTop: 3, lineHeight: 1.4 }}>{GRADE_HINT[2]}</span>
+              </div>
+            </div>
+            <p style={{ fontSize: 11, color: 'var(--muted)', marginTop: 3, lineHeight: 1.4 }}>
+              단순 방문(숙박 목적 방문 등, 실질적 업무 참여 없음)은 0원입니다 — 어느
+              칸에도 넣지 않습니다.
+            </p>
+            <div className="row2">
               <div className="field">
                 <label htmlFor="evRatio">배정 비율 (%)</label>
                 <input
@@ -729,11 +780,30 @@ export function SettlePage() {
                     <th>팀원</th>
                     <th>사전 준비 및 실제 기여</th>
                     <th>공연 당일 역할</th>
-                    <th style={{ textAlign: 'center' }}>
-                      참가
-                      <br />
-                      일수
-                    </th>
+                    {/* 2026-12-11 규정안: 하루마다 등급이 다르다.
+                        셋업일과 당일을 각각 세기 때문에 한 사람이
+                        정상 1일 + 부분 1일 인 경우가 흔하다. */}
+                    {(
+                      [
+                        ['정상', c.rate],
+                        ['부분', c.rate2],
+                        ['예외', c.rate3],
+                      ] as const
+                    ).map(([label, rate], gi) => (
+                      <th
+                        key={label}
+                        style={{ textAlign: 'center' }}
+                        title={`${label === '예외' ? '예외적 지원' : label + ' 참석'} · ${won(rate)}\n${GRADE_HINT[gi]}`}
+                      >
+                        {label}
+                        <br />
+                        일수
+                        <br />
+                        <span style={{ fontSize: 11, fontWeight: 400, color: 'var(--muted)' }}>
+                          {man(rate)}
+                        </span>
+                      </th>
+                    ))}
                     <th>비고</th>
                     <th className="num">당일 일급</th>
                     <th className="num">준비 사례비</th>
@@ -743,7 +813,7 @@ export function SettlePage() {
                 </thead>
                 <tbody>
                   {ms.map((m, i) => {
-                    const day = memberDays(m) * c.rate
+                    const day = c.dayPay[i]
                     const prep = c.alloc[i]
                     const pay = day + prep
                     return (
@@ -807,20 +877,24 @@ export function SettlePage() {
                             onChange={(e) => setMember(i, { r: e.target.value })}
                           />
                         </td>
-                        <td style={{ textAlign: 'center' }}>
-                          <select
-                            className="dsel"
-                            value={memberDays(m)}
-                            disabled={ro}
-                            onChange={(e) => setMember(i, { days: Number(e.target.value) })}
-                          >
-                            {[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => (
-                              <option key={n} value={n}>
-                                {n}
-                              </option>
-                            ))}
-                          </select>
-                        </td>
+                        {(['days', 'd2', 'd3'] as const).map((k, gi) => (
+                          <td key={k} style={{ textAlign: 'center' }}>
+                            <select
+                              className="dsel"
+                              value={c.dayGrades[i][gi]}
+                              disabled={ro}
+                              onChange={(e) =>
+                                setMember(i, { [k]: Number(e.target.value) })
+                              }
+                            >
+                              {[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => (
+                                <option key={n} value={n}>
+                                  {n}
+                                </option>
+                              ))}
+                            </select>
+                          </td>
+                        ))}
                         <td>
                           <input
                             value={m.memo ?? ''}
@@ -935,7 +1009,10 @@ export function SettlePage() {
                   ['사례비 배정 비율', `${Math.round(c.ratio * 100)}%`],
                   ['사례비 예산 (원천세 포함)', won(c.fundBase)],
                   ['지급 가능액 (예산 ÷ 1.033)', won(c.payBudget)],
-                  ['1인당 당일 일급', won(c.rate)],
+                  [
+                    '일급 (정상 · 부분 · 예외)',
+                    `${won(c.rate)} · ${won(c.rate2)} · ${won(c.rate3)}`,
+                  ],
                   /* 일급 합계를 안 보여주면 「예산 − 준비 사례비」만 눈에
                      남아 잔액이 남는 것처럼 보인다. 실제로는 일급이 먼저 나갔다. */
                   [`당일 일급 지급 (${c.workedCount}일)`, won(c.dayTotal)],
