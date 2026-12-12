@@ -32,7 +32,7 @@ export function createApp(options = {}) {
   )
   app.get('/api/health', async (req, res) => {
     await pool
-      .query('select version from schema_versions where version=1')
+      .query('select version from schema_versions where version=2')
       .then((r) => {
         if (!r.rowCount) throw new Error('missing schema')
       })
@@ -60,8 +60,8 @@ export function createApp(options = {}) {
   })
   app.get('/api/docs/:collection', async (req, res) => {
     const result = await pool.query(
-      "select id,case when collection='config' and id='slack' then data-'hook'-'hook2' else data end as data,version from docs where collection=$1 order by id",
-      [req.params.collection],
+      "select id,case when collection='config' and id='slack' then data-'hook'-'hook2' else data end as data,version from docs where collection=$1 and ($2::text is null or id=$2) order by id",
+      [req.params.collection, req.query.id ?? null],
     )
     res.json(result.rows)
   })

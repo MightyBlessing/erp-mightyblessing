@@ -1,3 +1,4 @@
+import { METHODS } from '../app/src/features/docs/methods.ts'
 import { isDeepStrictEqual as equal } from 'node:util'
 import { createHash } from 'node:crypto'
 import { transaction } from './db.ts'
@@ -116,13 +117,40 @@ function validateDoc(old, data, uid, admin, accountant) {
     )
     return
   }
+  const state = docStatus(old)
+  if (
+    old.drafter === uid &&
+    changed.every((k) => ['status', 'updatedAt', 'steps'].includes(k))
+  ) {
+    if (
+      data.status === 'canceled' &&
+      ['submitted', 'progress', 'rejected'].includes(state)
+    ) {
+      requireValue(equal(old.steps, data.steps))
+      return
+    }
+    if (data.status === 'draft' && ['rejected', 'canceled'].includes(state)) {
+      requireValue(
+        Array.isArray(data.steps) &&
+          data.steps.length === (old.steps || []).length &&
+          data.steps.every(
+            (s, i) => s.uid === old.steps[i].uid && s.state === 'pending',
+          ),
+      )
+      return
+    }
+  }
   const i = currentStep(old)
   requireValue(
     ['submitted', 'progress'].includes(docStatus(old)) &&
       i >= 0 &&
       old.steps[i].uid === uid,
   )
-  requireValue(old.drafter === data.drafter && old.status === data.status)
+  const rejecting =
+    data.status === 'rejected' && data.steps?.[i]?.state === 'rejected'
+  requireValue(
+    old.drafter === data.drafter && (old.status === data.status || rejecting),
+  )
   requireValue(
     Array.isArray(data.steps) && data.steps.length === old.steps.length,
   )
@@ -343,7 +371,7 @@ export async function pay(req, res) {
           item,
           party,
           memo: d.subject || d.title || d.name,
-          way: '계좌이체',
+          way: collection === 'docs' ? METHODS[d.method] || '' : '계좌이체',
           note: memo,
         },
         m.uid,

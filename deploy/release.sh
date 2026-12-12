@@ -50,9 +50,15 @@ rollback() {
 printf 'server 127.0.0.1:%s;\n' "$ERP_PORT" > upstream.next
 mv upstream.next upstream.conf
 if ! nginx -t || ! systemctl reload nginx; then rollback; exit 1; fi
+# During bootstrap DNS may still point at the old service. Verify the
+# local TLS virtual host with the real certificate and host name.
+route=()
+if [[ $previous == none ]]; then
+  route=(--resolve erp.mightyblessing.com:443:127.0.0.1)
+fi
 public_ready=false
 for i in {1..10}; do
-  if curl -fsS --max-time 4 https://erp.mightyblessing.com/api/health | jq -e --arg sha "$sha" '.release==$sha' >/dev/null; then public_ready=true; break; fi
+  if curl -fsS --max-time 4 ${route[@]+"${route[@]}"} https://erp.mightyblessing.com/api/health | jq -e --arg sha "$sha" '.release==$sha' >/dev/null; then public_ready=true; break; fi
   sleep 1
 done
 if [[ $public_ready != true ]]; then rollback; exit 1; fi

@@ -61,27 +61,58 @@ window.erpClient = (() => {
     snapshots.set(col, current)
     return list
   }
-  let pending = false
-  let refreshing = false
-  async function refresh() {
-    if (refreshing) {
-      pending = true
-      return
-    }
-    if (document.hidden || !observers.size) return
-    refreshing = true
-    try {
-      for (const col of snapshots.keys())
-        rows(col, await api('docs/' + encodeURIComponent(col)), true)
-    } catch {
-      /* Retry when the tab becomes visible or the next interval runs. */
-    } finally {
-      refreshing = false
-      if (pending) {
-        pending = false
-        void refresh()
+  const changes = new Set()
+  let fullRefresh = false
+  let active
+  async function drain() {
+    while (fullRefresh || changes.size) {
+      if (fullRefresh) {
+        fullRefresh = false
+        changes.clear()
+        for (const col of snapshots.keys())
+          rows(col, await api('docs/' + encodeURIComponent(col)), true)
+        continue
+      }
+      const entry = changes.values().next().value
+      changes.delete(entry)
+      const [col, id] = JSON.parse(entry)
+      const [row] = await api(
+        'docs/' + encodeURIComponent(col) + '?id=' + encodeURIComponent(id),
+      )
+      const snapshot = snapshots.get(col)
+      if (row) {
+        if (snapshot.get(id)?.version === row.version) continue
+        snapshot.set(id, row)
+        versions.set(entry, row.version)
+        observers.forEach((fn) =>
+          fn({ eventType: 'UPDATE', new: { ...row, collection: col } }),
+        )
+      } else if (snapshot.delete(id)) {
+        versions.delete(entry)
+        observers.forEach((fn) =>
+          fn({ eventType: 'DELETE', old: { collection: col, id } }),
+        )
       }
     }
+  }
+  let retry
+  function refresh(event) {
+    if (document.hidden || !observers.size) return
+    if (event?.type === 'message') {
+      const [col, id] = JSON.parse(event.data)
+      if (!snapshots.has(col)) return
+      changes.add(key(col, id))
+    } else fullRefresh = true
+    if (!active)
+      active = drain()
+        .catch(() => {
+          clearTimeout(retry)
+          retry = setTimeout(refresh, 3000)
+        })
+        .finally(() => {
+          active = undefined
+        })
+    return active
   }
   let timer
   function from(table) {
@@ -130,10 +161,16 @@ window.erpClient = (() => {
             const response = await api(
               path + '/' + encodeURIComponent(id),
               op,
-              { data: payload?.data, version: versions.get(key(col, id)) },
+              {
+                data: payload?.data,
+                version: payload?.version ?? versions.get(key(col, id)),
+              },
             )
-            if (response) versions.set(key(col, id), response.version)
-            else versions.delete(key(col, id))
+            if (response) {
+              const current = versions.get(key(col, id))
+              if (!current || BigInt(response.version) >= BigInt(current))
+                versions.set(key(col, id), response.version)
+            } else versions.delete(key(col, id))
             return response
           }
           if (op === 'GET') {
@@ -249,6 +286,9 @@ window.erpClient = (() => {
   }
   return {
     from,
+    version: (col, id) => versions.get(key(col, id)),
+    hasSnapshot: (col, id, version) =>
+      snapshots.get(col)?.get(id)?.version === version,
     auth,
     storage,
     pay,

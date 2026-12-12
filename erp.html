@@ -1535,8 +1535,9 @@ try{
   }
 
   /* ============ 저장 ============ */
-  var saveTimer=null,saving=false,dirty=null,dirtyKind=null;
+  var saveTimer=null,saving=false,dirty=null,dirtyKind=null,dirtyVersion;
   function touch(kind,id){
+    if(S.sb && (dirty!==id || dirtyKind!==kind)) dirtyVersion=window.erpClient.version(kind==='doc'?'docs':'events',id);
     dirty=id; dirtyKind=kind;
     if(saveTimer)clearTimeout(saveTimer);
     saveTimer=setTimeout(flush,700);
@@ -1705,8 +1706,8 @@ try{
       }
       S.editBase['ev:'+id]=clone(body);
     }
-    S.db.doc((kind==='doc'?'docs/':'events/')+id).set(body)
-      .catch(function(e){errbar('저장 실패 '+(e&&e.code||''));})
+    S.db.doc((kind==='doc'?'docs/':'events/')+id).set(body,dirtyVersion)
+      .catch(function(e){errbar('저장 실패 '+e.message);})
       .then(function(){saving=false; if(dirty)flush();});
   }
 
@@ -7439,7 +7440,7 @@ try{
     try{
       var meN=S.me.name||'';
       if(kind==='accounting'){
-        var done=apprOf(ev.id).filter(function(a){return a.kind==='accounting';})
+        var done=apprOf(ev.id).filter(function(a){return a.kind==='accounting'&&(!ev.approvalRound||a.round===ev.approvalRound);})
                    .map(function(a){return a.uid;});
         done.push(S.me.id);
         var left=accountingUids().filter(function(u){return done.indexOf(u)<0;});
@@ -7750,9 +7751,14 @@ try{
       var ref={
         id:id, path:col+'/'+id,
         get:function(){ return Promise.resolve(snapOf(col,id)); },
-        set:function(b){
-          cache[col]=cache[col]||{}; cache[col][id]=clone(b); fire(col);
-          return sb.from('docs').upsert({collection:col,id:id,data:b,updated_at:new Date().toISOString()}).then(chk);
+        set:function(b,version){
+          return sb.from('docs').upsert({collection:col,id:id,data:b,version:version}).then(chk).then(function(r){
+            if(sb.version(col,id)===r.data.version && !sb.hasSnapshot(col,id,r.data.version)){
+              cache[col]=cache[col]||{}; cache[col][id]=clone(b); fire(col);
+            }
+            return r;
+          })
+            .catch(function(e){loadCol(col); throw e;});
         },
         update:function(b){
           var cur=(cache[col]&&cache[col][id])||{}, next=clone(cur);

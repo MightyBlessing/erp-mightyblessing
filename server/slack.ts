@@ -102,6 +102,14 @@ function daysBetween(from: string, to: string) {
 
    차례가 아닌 사람에게는 아무것도 안 간다. 할 일이 없는 사람에게
    매시간 울리면 그 사람은 다음부터 이 알림을 안 본다. */
+export function currentApprovals(events, approvals) {
+  const rounds = new Map(events.map(({ id, data }) => [id, data.approvalRound]))
+  return approvals.filter(({ data }) => {
+    const round = rounds.get(data?.eventId)
+    return !round || data.round === round
+  })
+}
+
 async function nag() {
   const t = todayKST()
   const [dd, ev, ap, cf, pe, mem] = await Promise.all([
@@ -158,7 +166,7 @@ async function nag() {
   const okAcc: Record<string, string[]> = {}
   const okConf: Record<string, string[]> = {}
   const okCeo: Record<string, boolean> = {}
-  ap.forEach((x) => {
+  currentApprovals(ev, ap).forEach((x) => {
     const a = x.data as ND
     if (!a || !a.eventId) return
     if (a.kind === 'accounting') {
@@ -309,7 +317,7 @@ async function digest() {
   const dAcc = Object.keys(dRoles).filter((u) => dRoles[u] === 'accounting')
   const dOkAcc: Record<string, string[]> = {}
   const dOkCeo: Record<string, boolean> = {}
-  dap.forEach((x) => {
+  currentApprovals(dev, dap).forEach((x) => {
     const a = x.data as D
     if (!a || !a.eventId) return
     if (a.kind === 'accounting') {

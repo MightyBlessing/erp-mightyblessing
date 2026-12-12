@@ -14,7 +14,7 @@ COPY server/package*.json server/
 RUN npm ci --omit=dev --prefix server
 COPY server/ server/
 COPY app/src/features/settle/compute.ts app/src/features/settle/
-COPY app/src/features/docs/doc.ts app/src/features/docs/
+COPY app/src/features/docs/doc.ts app/src/features/docs/methods.ts app/src/features/docs/
 COPY --from=web /src/app/dist app/dist
 USER node
 EXPOSE 8080

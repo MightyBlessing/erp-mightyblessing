@@ -12,11 +12,8 @@ import { applySchema, isApply, leaveDays } from './apply'
 import { docStatus, DOC_KIND_LABEL, type Doc, type Step } from './doc'
 import logoFallback from '../../assets/logo.png'
 
-export const METHODS: Record<string, string> = {
-  bank: '계좌이체',
-  card: '법인카드',
-  cash: '현금',
-}
+import { METHODS } from './methods'
+export { METHODS }
 
 export const OV_LETTER = ['가', '나', '다', '라', '마', '바', '사', '자']
 

@@ -86,8 +86,8 @@ export function ApprovalPanel({ ev }: { ev: MbEvent }) {
   const isCeo = myRole === 'ceo'
   const canPay = isAcc || me?.role === 'admin'
   const iConfirm = confirmUids.includes(uid)
-  const didAcc = mine.some((a) => a.kind === 'accounting' && a.uid === uid)
-  const didConf = mine.some((a) => a.kind === 'confirm' && a.uid === uid)
+  const didAcc = p.okAcc.includes(uid)
+  const didConf = p.okConf.includes(uid)
 
   const name = (u: string) => nameOfWith(members, u) || '이름 없음'
 
@@ -125,7 +125,7 @@ export function ApprovalPanel({ ev }: { ev: MbEvent }) {
   /* 방금 누른 내 기록은 아직 안 돌아왔다. 나를 손으로 보태서 센다. */
   const withMe = (kind: 'accounting' | 'ceo' | 'confirm'): ApprovalRec[] => [
     ...mine,
-    { eventId: ev.id, uid, kind, at: '' } as ApprovalRec,
+    { eventId: ev.id, uid, kind, round: ev.approvalRound, at: '' } as ApprovalRec,
   ]
 
   /** 지금 이 정산이 누구 손에 있는가. 독촉이 이 답을 보고 간다. */
@@ -325,7 +325,7 @@ export function ApprovalPanel({ ev }: { ev: MbEvent }) {
           </button>
         ) : null}
 
-        {iConfirm && !didConf ? (
+        {iConfirm && !didConf && p.accDone && ev.status === 'submitted' ? (
           <button
             className="btn"
             disabled={busy}

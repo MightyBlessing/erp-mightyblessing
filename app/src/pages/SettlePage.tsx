@@ -11,6 +11,7 @@ import { useAuth } from '../services/auth'
 import { useCollection, useDoc } from '../hooks/useCollection'
 import { usePeople, useRoles, useMembers } from '../hooks/useOrg'
 import { usePendingEdit } from '../hooks/usePendingEdit'
+import { sb } from '../services/client'
 import { patch } from '../services/docs'
 import { paths } from '../routes/paths'
 import { compute, memberDays } from '../features/settle/compute'
@@ -69,11 +70,12 @@ export function SettlePage() {
   /* 치는 동안은 손에 들고 있다가 700ms 뒤에 한 번만 보낸다.
      글자마다 보내면 왕복이 수십 번이고, 엇갈려 도착하면 옛 글자가
      새 글자를 덮어쓴다. */
+  const editVersion = id ? sb?.version('events', id) : undefined
   const { pending, edit, flush } = usePendingEdit<MbEvent>((part) => {
     void patch<MbEvent>('events', id!, {
       ...part,
       updatedAt: new Date().toISOString(),
-    })
+    }, editVersion).catch((error) => setErr(error.message))
   })
 
   if (!ev) {

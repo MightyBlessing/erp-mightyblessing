@@ -65,6 +65,7 @@ export interface Rcv {
 }
 
 export interface MbEvent {
+  approvalRound?: string;
   id: string;
   name: string;
   on?: Ymd;

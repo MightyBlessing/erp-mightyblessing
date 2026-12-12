@@ -34,6 +34,7 @@ before(async () => {
   server = app.listen(0, '127.0.0.1')
   await new Promise((resolve) => server.once('listening', resolve))
   base = 'http://127.0.0.1:' + server.address().port
+  process.env.APP_ORIGIN = base
 })
 after(async () => {
   await app?.locals.closeChanges()
@@ -142,16 +143,50 @@ test('정산 결재 순서와 중복 지급의 원자성', async () => {
     rev: 2000000,
     members: [{ n: 'team', pid: 'one', days: 1 }],
   })
-  async function approve(m, kind) {
+  async function approve(m, kind, version?) {
     return request(
       '/api/docs/approvals/show__' + kind + '__' + m.uid,
       'PUT',
-      { data: { eventId: 'show', kind, uid: m.uid } },
+      { data: { eventId: 'show', kind, uid: m.uid }, version },
       { cookie: m.cookie },
     )
   }
   assert.equal((await approve(ceo, 'ceo')).status, 403)
-  assert.equal((await approve(a, 'accounting')).status, 200)
+  const approval = await approve(a, 'accounting')
+  assert.equal(approval.status, 200)
+  assert.equal((await approve(b, 'reject')).status, 200)
+  const draft = (
+    await pool.query(
+      "select data,version from docs where collection='events' and id='show'",
+    )
+  ).rows[0]
+  assert.equal(draft.data.status, 'draft')
+  assert.equal(
+    (
+      await request(
+        '/api/docs/events/show',
+        'PUT',
+        {
+          ...draft,
+          data: { ...draft.data, status: 'submitted', name: '재상신' },
+        },
+        { cookie: t.cookie },
+      )
+    ).status,
+    200,
+  )
+  const events = (
+    await pool.query("select id,data from docs where collection='events'")
+  ).rows
+  const approvals = (
+    await pool.query("select data from docs where collection='approvals'")
+  ).rows
+  const { currentApprovals } = await import('../slack.ts')
+  assert.equal(currentApprovals(events, approvals).length, 0)
+  assert.equal(
+    (await approve(a, 'accounting', (await approval.json()).version)).status,
+    200,
+  )
   assert.equal((await approve(t, 'confirm')).status, 403)
   assert.equal((await approve(b, 'accounting')).status, 200)
   assert.equal((await approve(t, 'confirm')).status, 200)
@@ -619,6 +654,10 @@ test('SSE 재연결 뒤 다른 브라우저의 문서 수정·삭제 반영', as
         .select('id,data')
         .eq('collection', 'people')
     })
+    const queried = []
+    page.on('request', (r) => {
+      if (r.url().includes('/api/docs/')) queried.push(r.url())
+    })
     const writer = { cookie: 'erp_session=acct2' }
     const path = '/api/docs/people/live-test'
     const saved = await request(
@@ -631,6 +670,7 @@ test('SSE 재연결 뒤 다른 브라우저의 문서 수정·삭제 반영', as
     await page.waitForFunction(() =>
       window.seen.some((e) => e[1] === 'live-test'),
     )
+    assert.ok(queried.includes(base + '/api/docs/people?id=live-test'))
     await ctx.setOffline(true)
     const updated = await request(
       path,
@@ -742,5 +782,201 @@ test('원본 형식 내보내기와 독립 DB·버킷 복원 대조', async () =
       await run(process.execPath, ['server/transfer.ts', mode, dir], { env })
   } finally {
     await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('구형 문서 반려·다시 작성·취소 권한과 지급수단별 전표', async () => {
+  const author = { cookie: 'erp_session=team' },
+    acct = { cookie: 'erp_session=acct1' }
+  const uid = async (headers) =>
+    (await (await request('/api/session', 'GET', undefined, headers)).json())
+      .user.id
+  const drafter = await uid(author),
+    reviewer = await uid(acct)
+  for (const [method, way] of Object.entries({
+    bank: '계좌이체',
+    card: '법인카드',
+    cash: '현금',
+  })) {
+    const id = 'expense-' + method
+    let version
+    async function save(headers, status, state, expected = 200) {
+      const data = {
+        drafter,
+        status,
+        method,
+        type: 'expense',
+        items: [{ qty: 2, price: 1100 }],
+        steps: [{ uid: reviewer, state }],
+      }
+      const response = await request(
+        '/api/docs/docs/' + id,
+        'PUT',
+        { data, version },
+        headers,
+      )
+      assert.equal(response.status, expected)
+      if (response.ok) version = (await response.json()).version
+    }
+    await save(author, 'submitted', 'pending')
+    await save(acct, 'rejected', 'rejected')
+    await save(acct, 'draft', 'pending', 403)
+    await save(author, 'draft', 'pending')
+    await save(author, 'submitted', 'pending')
+    await save(author, 'canceled', 'pending')
+    await save(author, 'draft', 'pending')
+    await save(author, 'submitted', 'pending')
+    await save(acct, 'submitted', 'approved')
+    assert.equal(
+      (
+        await request(
+          '/api/pay/docs/' + id,
+          'POST',
+          { on: '2026-12-12', bank: 'main-bank' },
+          acct,
+        )
+      ).status,
+      200,
+    )
+    const ledger = (
+      await pool.query(
+        "select data from docs where collection='ledger' and data->>'src'=$1",
+        ['doc:' + id],
+      )
+    ).rows
+    assert.equal(ledger.length, 1)
+    assert.equal(ledger[0].data.way, way)
+    assert.equal(ledger[0].data.amt, 2200)
+  }
+})
+
+test('두 정산 화면의 동시 편집에서 먼저 저장한 금액 보존 및 단건 조회', async () => {
+  const { chromium } = await import('playwright')
+  const { existsSync } = await import('node:fs')
+  const chrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
+  const browser = await chromium.launch({
+    executablePath: existsSync(chrome) ? chrome : undefined,
+  })
+  try {
+    await pool.query(
+      "insert into docs(collection,id,data) values('events','race',$1)",
+      [
+        {
+          name: '동시편집',
+          status: 'draft',
+          mode: 'calc',
+          rev: 100,
+          members: [],
+        },
+      ],
+    )
+    async function openEditor(user) {
+      const ctx = await browser.newContext()
+      await ctx.addCookies([{ name: 'erp_session', value: user, url: base }])
+      const page = await ctx.newPage()
+      const ready = page.waitForResponse(
+        (r) => r.url() === base + '/api/changes',
+      )
+      await page.goto(base + '/settle/race', { waitUntil: 'domcontentloaded' })
+      await ready
+      await page.locator('#evRev').waitFor({ timeout: 5000 })
+      await page.waitForFunction(
+        () => window.erpClient.version('events', 'race') === '1',
+      )
+      return page
+    }
+    const [first, second] = await Promise.all([
+      openEditor('team'),
+      openEditor('acct2'),
+    ])
+    // 이전 회차에서 승인한 회계 담당자도 재상신 후 다시 승인할 수 있다.
+    const reviewer = (
+      await pool.query(
+        "select uid from members where email='acct2@example.test'",
+      )
+    ).rows[0].uid
+    const approvalId = 'round-test__accounting__' + reviewer
+    await pool.query(
+      "insert into docs(collection,id,data) values('events','round-test',$1),('approvals',$2,$3)",
+      [
+        {
+          name: '재상신 검증',
+          status: 'submitted',
+          members: [],
+          approvalRound: 'new',
+        },
+        approvalId,
+        {
+          eventId: 'round-test',
+          uid: reviewer,
+          kind: 'accounting',
+          round: 'old',
+        },
+      ],
+    )
+    const review = await second.context().newPage()
+    await review.goto(base + '/settle/round-test', {
+      waitUntil: 'domcontentloaded',
+    })
+    await review.waitForFunction(
+      (id) => window.erpClient.version('approvals', id) === '1',
+      approvalId,
+      { timeout: 5000 },
+    )
+    const approved = review.waitForResponse(
+      (r) =>
+        r.request().method() === 'PUT' &&
+        r.url().endsWith('/approvals/' + approvalId),
+      { timeout: 6000 },
+    )
+    await review
+      .getByRole('button', { name: '회계 승인', exact: true })
+      .click({ timeout: 4000 })
+    assert.equal((await approved).status(), 200)
+    assert.equal(
+      (
+        await pool.query(
+          "select data from docs where collection='approvals' and id=$1",
+          [approvalId],
+        )
+      ).rows[0].data.round,
+      'new',
+    )
+    await review.close()
+    const queries = []
+    second.on('request', (r) => {
+      if (r.method() === 'GET' && r.url().includes('/api/docs/'))
+        queries.push(r.url())
+    })
+    const saved = first.waitForResponse(
+      (r) => r.request().method() === 'PUT' && r.url().endsWith('/events/race'),
+    )
+    await first.locator('#evRev').fill('200')
+    await first.waitForTimeout(350)
+    await second.locator('#evRev').fill('300')
+    assert.equal((await saved).status(), 200)
+    await second.waitForFunction(
+      () => window.erpClient.version('events', 'race') === '2',
+      null,
+      { timeout: 3000 },
+    )
+    await second
+      .getByText('다른 사용자가 수정했습니다.', { exact: false })
+      .waitFor({ timeout: 4000 })
+    assert.equal(await second.locator('#evRev').inputValue(), '200')
+    assert.equal(
+      (
+        await pool.query(
+          "select data from docs where collection='events' and id='race'",
+        )
+      ).rows[0].data.rev,
+      200,
+    )
+    assert.equal(
+      queries.filter((url) => url.endsWith('/events?id=race')).length,
+      1,
+    )
+  } finally {
+    await browser.close()
   }
 })

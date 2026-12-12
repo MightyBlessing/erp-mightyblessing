@@ -40,6 +40,6 @@ Node 24, npm, Docker, bash, curl, jq를 준비하고 저장소 루트에서 `./s
 
 ## 전환과 복구
 
-ERP 변경을 처음 병합하기 전에 기존 Vercel 운영이 마지막 정상 버전에 고정됐는지 확인한다. 최초 전환 검수에서는 검토된 digest를 호스트에 배포하고 새 도메인의 인증·쿠키·링크·MCP·예약을 확인한다. 운영 쓰기와 스케줄러를 새 ERP 한 곳에만 허용한다.
+ERP 변경을 처음 병합하기 전에 기존 Vercel 운영이 마지막 정상 버전에 고정됐는지 확인한다. 최초 설치 시 upstream이 비어 있거나 down이면 호스트의 127.0.0.1에서 ERP 도메인과 실제 인증서로 HTTPS 응답을 검증한다. 이때 작업자가 시작되므로 기존 예약 작업과 Slack 입력을 먼저 중지한다. DNS 연결 후 외부에서 `https://erp.mightyblessing.com/api/health`의 release가 배포 SHA와 같은지 확인한 뒤 쓰기를 개방한다. 이후 자동배포는 공개 DNS 경로로 검증한다. 최초 전환 검수에서는 검토된 digest를 호스트에 배포하고 새 도메인의 인증·쿠키·링크·MCP·예약을 확인한다. 운영 쓰기와 스케줄러를 새 ERP 한 곳에만 허용한다.
 
 운영 활성화 후에는 `main` 병합이 배포를 시작한다. GitHub 실패 로그와 `/api/health`의 `release`를 함께 확인한다. `/etc/mb-erp/releases.log`의 이전 정상 SHA와 digest로 GitHub의 ERP release 수동 실행을 선택하면 그 이미지를 다시 적용한다. 앱 복구 시 현재 RDS와 파일을 유지한다. DB 복구가 필요하면 별도 RDS 복구 인스턴스에서 ERP 데이터만 회수한다. 큰 스키마 삭제는 구 이미지의 복구 기간 이후에 시행한다.

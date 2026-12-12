@@ -204,6 +204,7 @@ export async function put<T extends object>(
   col: Collection,
   id: string,
   data: T,
+  version?: string,
 ): Promise<void> {
   if (isDemo) {
     withRow(col, id, { ...(data as object), id } as Row)
@@ -212,17 +213,21 @@ export async function put<T extends object>(
   }
   if (!sb) throw new Error('ERP 서버 연결을 확인해 주세요')
   const before = cache.get(col)?.get(id) ?? null
-  withRow(col, id, { ...(data as object), id } as Row)
+  const optimistic = { ...(data as object), id } as Row
+  withRow(col, id, optimistic)
   fire(col)
   const { error } = await sb.from('docs').upsert({
     collection: col,
+    ...(version ? { version } : {}),
     id,
     data,
     updated_at: new Date().toISOString(),
   })
   if (error) {
-    withRow(col, id, before)
-    fire(col)
+    if (cache.get(col)?.get(id) === optimistic) {
+      withRow(col, id, before)
+      fire(col)
+    }
     throw error
   }
 }
@@ -231,11 +236,12 @@ export async function patch<T extends object>(
   col: Collection,
   id: string,
   part: Partial<T>,
+  version?: string,
 ): Promise<void> {
   const cur = (cache.get(col)?.get(id) ?? {}) as T
   const { id: _drop, ...rest } = { ...cur, ...part } as T & { id?: string }
   void _drop
-  await put(col, id, rest as T)
+  await put(col, id, rest as T, version)
 }
 
 export async function remove(col: Collection, id: string): Promise<void> {

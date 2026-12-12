@@ -6,8 +6,7 @@ export function registerChanges(app) {
   async function listen() {
     const client = new pg.Client({ connectionString: process.env.DATABASE_URL })
     client.on('notification', (msg) => {
-      for (const res of listeners)
-        res.write('data: ' + JSON.stringify(msg.payload) + '\n\n')
+      for (const res of listeners) res.write('data: ' + msg.payload + '\n\n')
     })
     client.on('error', () => {
       connection = undefined
@@ -22,6 +21,7 @@ export function registerChanges(app) {
       connection = undefined
       throw err
     }))
+    if (res.destroyed) return
     res
       .set({
         'Content-Type': 'text/event-stream',
@@ -45,6 +45,7 @@ export function registerChanges(app) {
     })
   })
   return async () => {
+    for (const res of listeners) res.end()
     if (connection) await (await connection).end()
   }
 }

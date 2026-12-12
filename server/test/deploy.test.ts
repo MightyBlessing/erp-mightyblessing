@@ -34,7 +34,7 @@ test('배포 스크립트의 용량·마이그레이션·웹·작업자 실패 �
     )
     await fake(
       'curl',
-      '[[ "$FAIL" != health ]] || exit 1; echo "{\\"release\\":\\"$ERP_SHA\\"}"',
+      'echo "$*" >> routes; [[ "$FAIL" != health ]] || exit 1; echo "{\\"release\\":\\"$ERP_SHA\\"}"',
     )
     await fake('nginx', 'exit 0')
     await fake('systemctl', 'exit 0')
@@ -64,6 +64,14 @@ test('배포 스크립트의 용량·마이그레이션·웹·작업자 실패 �
           encoding: 'utf8',
         },
       )
+    await writeFile(join(dir, 'upstream.conf'), 'server 127.0.0.1:1 down;\n')
+    const bootstrap = run()
+    assert.equal(bootstrap.status, 0, bootstrap.stderr)
+    assert.match(
+      await readFile(join(dir, 'routes'), 'utf8'),
+      /--resolve erp\.mightyblessing\.com:443:127\.0\.0\.1/,
+    )
+    await writeFile(join(dir, 'routes'), '')
     const full = run('', '32')
     assert.notEqual(full.status, 0, full.stderr)
     for (const failure of ['migrate', 'health', 'worker']) {
@@ -75,6 +83,10 @@ test('배포 스크립트의 용량·마이그레이션·웹·작업자 실패 �
     assert.equal(
       await readFile(join(dir, 'upstream.conf'), 'utf8'),
       'server 127.0.0.1:4102;\n',
+    )
+    assert.doesNotMatch(
+      await readFile(join(dir, 'routes'), 'utf8'),
+      /--resolve/,
     )
     assert.equal(run().status, 0)
     assert.equal(await readFile(join(dir, 'upstream.conf'), 'utf8'), previous)

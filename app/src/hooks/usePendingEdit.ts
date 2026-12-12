@@ -22,13 +22,8 @@ export function usePendingEdit<T extends object>(
   const pendRef = useRef<Partial<T>>({})
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
-  /* onFlush 는 그릴 때마다 새 함수다. ref 에 담아 두지 않으면
-     아래 effect 가 매번 다시 돌면서 화면을 떠나지도 않았는데
-     보내 버린다. */
+  // 첫 입력 당시의 문서와 버전을 유지한다.
   const fnRef = useRef(onFlush)
-  useEffect(() => {
-    fnRef.current = onFlush
-  })
 
   const flush = useCallback(() => {
     if (timer.current) {
@@ -44,12 +39,13 @@ export function usePendingEdit<T extends object>(
 
   const edit = useCallback(
     (part: Partial<T>) => {
+      if (!timer.current) fnRef.current = onFlush
       pendRef.current = { ...pendRef.current, ...part }
       setPending(pendRef.current)
       if (timer.current) clearTimeout(timer.current)
       timer.current = setTimeout(flush, ms)
     },
-    [flush, ms],
+    [flush, ms, onFlush],
   )
 
   useEffect(() => () => flush(), [flush])

@@ -16,6 +16,7 @@ interface Query extends PromiseLike<Result<Row[]>> {
   maybeSingle(): Promise<Result<Row | null>>
 }
 interface Client {
+  version(col: string, id: string): string | undefined
   receipt(id: string, rid: string, row?: object): Promise<void>
   from(table: string): Query
   channel(name: string): {
