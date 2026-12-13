@@ -1198,8 +1198,19 @@ try{
        마블은 원천세 3.3% 를 떼지 않고 전액 보내고 회사가 따로 신고한다.
        그 3.3% 도 이 행사가 쓰는 돈이다. 예산 전부를 사람에게 나눠 주면
        세금 낼 몫이 예산 밖으로 새고, 행사는 3.3% 만큼 조용히 적자가 난다.
-       그래서 나눠 줄 수 있는 몫은 예산을 1.033 으로 나눈 것이다. */
-    var whBudget=fundBase-Math.round(fundBase/(1+WH_RATE));  /* 원천세로 나갈 몫 */
+       그래서 나눠 줄 수 있는 몫은 예산을 1.033 으로 나눈 것이다.
+
+       다만 모두에게 붙는 건 아니다. 계산서를 끊는 사업자는 원천세가
+       없는데, 그 사람 몫까지 3.3% 를 떼 두면 쓸 수 있는 돈이 괜히
+       줄어든다. 그래서 세금이 붙는 사람 몫이 전체에서 차지하는 만큼만
+       잡는다 — 전원에게 붙으면 지금까지와 똑같은 1.033 이다. */
+    var whList=ms.map(memberWh);
+    var wish=ms.map(function(m,i){ var v=memberFix(m); return dayPay[i]+(v===null?0:v); });
+    var wishAll=wish.reduce(function(a,b){return a+b;},0);
+    var whShare = wishAll>0
+      ? wish.reduce(function(a,b,i){return a+(whList[i]?b:0);},0)/wishAll
+      : (ms.length ? whList.filter(Boolean).length/ms.length : 1);
+    var whBudget=fundBase-Math.round(fundBase/(1+WH_RATE*whShare));  /* 원천세로 나갈 몫 */
     var payBudget=fundBase-whBudget;                          /* 사람에게 나갈 몫 */
     /* 기본: 사례비 예산 안에 당일 일급이 포함된다. 'opex'로 둔 행사만 운영비에서 따로 나간다. */
     /* 당일 일급도 사례비 예산에서 나간다. 예전에는 「운영비 별도」로
@@ -1251,12 +1262,14 @@ try{
        어긋난다 — 회계가 두 숫자를 맞춰 보는 자리가 생긴다. */
     var payTotal0=dayTotal+prepTotal, whTotal=0;
     ms.forEach(function(m,i){
+      /* 사업자는 빼고 센다. 안 빼면 신고할 일 없는 세금이 장부에 남는다. */
+      if(!whList[i]) return;
       var a=dayPay[i]+num(alloc[i],0);
       if(a<=0) return;
       whTotal+=Math.floor(a*INC_RATE)+Math.floor(a*LOC_RATE);
     });
     return {net:net,rate:rate,rate2:rate2,rate3:rate3,ratio:ratio,cap:cap,workedCount:workedCount,dayTotal:dayTotal,fundBase:fundBase,
-      whBudget:whBudget,payBudget:payBudget,whTotal:whTotal,costTotal:payTotal0+whTotal,
+      whBudget:whBudget,payBudget:payBudget,whTotal:whTotal,wh:whList,whShare:whShare,costTotal:payTotal0+whTotal,
       pool:pool,days:dayList,dayGrades:gradeList,dayPay:dayPay,fixed:ms.map(memberFix),
       alloc:alloc,capped:capped,anyCap:capped.some(Boolean),
       want:want,wantTotal:wantTotal,scale:scale,scaled:scaled,
@@ -1621,14 +1634,19 @@ try{
       if(a&&!b){ out.push({k:'members', l:'팀원 삭제', from:String(a.n||''), to:'—'}); continue; }
       if(!a||!b) continue;
       var who=String(b.n||a.n||'').trim()||('팀원 '+(i+1));
-      [['fix','사례비'],['d','참가일수'],['p','사전 준비'],['r','당일 역할'],['memo','비고']]
+      /* 원천세를 껐다 켰다 하면 지급명세서에서 사람이 들어오고 나간다.
+         돈이 움직이는 일이라 이력에 남겨야 한다. */
+      [['fix','사례비'],['d','참가일수'],['p','사전 준비'],['r','당일 역할'],['nowh','원천세']]
         .forEach(function(f){
           var x=a[f[0]], y=b[f[0]];
           if(String(x==null?'':x)===String(y==null?'':y)) return;
-          var money=f[0]==='fix';
-          out.push({k:'members', l:who+' · '+f[1],
-            from:money?(x===''||x==null?'비어 있음':won(num(x,0))):String(x==null||x===''?'비어 있음':x),
-            to:money?(y===''||y==null?'비어 있음':won(num(y,0))):String(y==null||y===''?'비어 있음':y)});
+          var money=f[0]==='fix', wh=f[0]==='nowh';
+          var show=function(v){
+            if(wh) return v?'안 붙음':'붙음';
+            if(money) return (v===''||v==null)?'비어 있음':won(num(v,0));
+            return String(v==null||v===''?'비어 있음':v);
+          };
+          out.push({k:'members', l:who+' · '+f[1], from:show(x), to:show(y)});
         });
     }
     return out;
@@ -5049,8 +5067,11 @@ try{
            사람이 늘 있고, 고를 수만 있으면 억지로 가까운 칸에 밀어 넣게 된다.
            목록은 그대로 내려주되 손으로 쳐도 받는다. */
 
-        '<td><input data-f="memo" data-i="'+i+'" value="'+esc(m.memo||'')+'" '+
-          'placeholder="적을 게 있으면" style="min-width:120px;padding:4px 6px;font-size:12.5px"'+dis+'></td>'+
+        /* 원천세는 붙는 쪽이 기본이라 끄는 쪽(nowh)만 적어 둔다.
+           그래야 지금까지 넣은 정산이 그대로 계산된다. */
+        '<td style="text-align:center"><input type="checkbox" data-f="nowh" data-i="'+i+'"'+
+          (c.wh[i]?' checked':'')+' aria-label="원천세" title="'+
+          (c.wh[i]?'3.3% 를 신고합니다':'세금이 안 붙습니다 — 지급명세서에서 빠집니다')+'"'+dis+'></td>'+
         '<td class="num">'+(day?day.toLocaleString('ko-KR'):'—')+'</td>'+
         '<td class="num'+(c.capped[i]?' capped':'')+'">'+
           (ro
@@ -5143,9 +5164,9 @@ try{
           '<thead><tr><th>팀원</th><th>사전 준비 및 실제 기여</th><th>공연 당일 역할</th><th style="text-align:center" title="정상 참석 · '+won(c.rate)+'&#10;'+GRADE_HINT[0]+'">정상<br>일수<br><span class="gradefee">'+manShort(c.rate)+'</span></th>'+
           '<th style="text-align:center" title="부분 참석 · '+won(c.rate2)+'&#10;'+GRADE_HINT[1]+'">부분<br>일수<br><span class="gradefee">'+manShort(c.rate2)+'</span></th>'+
           '<th style="text-align:center" title="예외적 지원 · '+won(c.rate3)+'&#10;'+GRADE_HINT[2]+'">예외<br>일수<br><span class="gradefee">'+manShort(c.rate3)+'</span></th>'+
-          '<th>비고</th>'+
+          '<th style="text-align:center" title="켜 두는 게 기본입니다. 계산서를 끊는 사업자처럼 세금이 안 붙는 사람만 끕니다.">원천세</th>'+
           '<th class="num">당일 일급</th><th class="num">준비 사례비</th><th class="num">지급액</th><th></th></tr></thead>'+
-          '<tbody>'+rows+'</tbody><tfoot><tr><td colspan="5">합계 · 참가 '+c.workedCount+'일</td>'+
+          '<tbody>'+rows+'</tbody><tfoot><tr><td colspan="7">합계 · 참가 '+c.workedCount+'일</td>'+
           '<td class="num">'+c.dayTotal.toLocaleString('ko-KR')+'</td><td class="num">'+c.prepTotal.toLocaleString('ko-KR')+'</td>'+
           '<td class="num">'+c.payTotal.toLocaleString('ko-KR')+'</td><td></td></tr></tfoot></table></div>'+
           ptLegend+
@@ -5153,7 +5174,9 @@ try{
             '<button class="btn primary" id="copy">표 복사</button></div>'+
           '<div class="base">'+[['정산 기준액',won(c.net)],['사례비 배정 비율',(c.ratio*100).toFixed(0)+'%'],
             ['사례비 예산 (원천세 포함)',won(c.fundBase)],
-            ['지급 가능액 (예산 ÷ 1.033)',won(c.payBudget)],
+            /* 나누는 수를 글로 박아 두면 안 된다. 원천세를 끈 사람이
+               있으면 1.033 이 아니라 그 사람 몫만큼 작아진다. */
+            ['지급 가능액 (예산 ÷ '+whDiv(c.whShare)+')',won(c.payBudget)],
             ['1인당 당일 일급',won(c.rate)],
             /* 일급 합계를 안 보여주면 「예산 − 준비 사례비」만 눈에 남아
                잔액이 남는 것처럼 보인다. 실제로는 일급이 먼저 나갔다. */
@@ -6142,6 +6165,10 @@ try{
     return g[0]*rates[0]+g[1]*rates[1]+g[2]*rates[2];
   }
   /* 대표가 기여도를 보고 직접 정한 금액. 비어 있으면 계산에 맡긴다. */
+  /* 이 사람에게 원천세가 붙는가. 안 적혀 있으면 붙는다. */
+  function memberWh(m){ return !(m&&m.nowh); }
+  /* 예산을 몇으로 나눴는지. 전원에게 붙으면 1.033 이다. */
+  function whDiv(share){ return (1+WH_RATE*share).toFixed(4).replace(/0+$/,'').replace(/\.$/,''); }
   function memberFix(m){
     if(!m) return null;
     if(m.fix===undefined||m.fix===null||String(m.fix).trim()==='') return null;
@@ -7123,6 +7150,8 @@ try{
     if(t.dataset&&t.dataset.f!==undefined){
       var i=+t.dataset.i,fl=t.dataset.f;
       if(fl==='w')ev.members[i].w=t.checked;
+      /* 체크가 켜진 쪽이 「원천세 붙음」이다. 끌 때만 nowh 를 적는다. */
+      else if(fl==='nowh'){ if(t.checked) delete ev.members[i].nowh; else ev.members[i].nowh=true; }
       else if(fl==='pt')ev.members[i].pt=+t.value;
       else ev.members[i][fl]=t.value;
       /* touch 를 먼저 건다. 아래에서 명부에 글을 쓰면 저장소가 구독자를 깨우는데,
@@ -7558,13 +7587,15 @@ try{
   function copyTable(ev){
     var c=compute(ev);
     var L=[(ev.name||'')+' 팀 사례비 정산표',
-      ['팀원','사전 준비 및 실제 기여','공연 당일 역할','참가일수','비고','당일 일급','준비 사례비','지급액'].join('\t')];
+      /* 비고 칸은 걷어냈다. 화면에서 없앴는데 복사한 표에만 남아 있으면
+         공문에 늘 빈 칸이 하나 선다. */
+      ['팀원','사전 준비 및 실제 기여','공연 당일 역할','참가일수','당일 일급','준비 사례비','지급액'].join('\t')];
     (ev.members||[]).forEach(function(m,i){
       var d=memberDays(m)*c.rate;
       L.push([m.n, togText('prep',m)||m.p||'', togText('day',m)||m.r||'',
-              memberDays(m), m.memo||'', d, c.alloc[i], d+c.alloc[i]].join('\t'));
+              memberDays(m), d, c.alloc[i], d+c.alloc[i]].join('\t'));
     });
-    L.push(['합계','참가 '+c.workedCount+'일','','','',c.dayTotal,c.prepTotal,c.payTotal].join('\t'),'',
+    L.push(['합계','참가 '+c.workedCount+'일','','',c.dayTotal,c.prepTotal,c.payTotal].join('\t'),'',
       ['정산 기준액',c.net].join('\t'),['사례비 배정 비율',(c.ratio*100)+'%'].join('\t'),
       ['사례비 예산 (원천세 포함)',c.fundBase].join('\t'),['지급 가능액',c.payBudget].join('\t'),
       ['1인당 당일 일급',c.rate].join('\t'),['원천세 3.3%',c.whTotal].join('\t'),

@@ -42,6 +42,9 @@ export function whRows(
     if (String(on).slice(0, 7) !== ym) continue
     const c = compute(ev)
     ;(ev.members ?? []).forEach((m, i) => {
+      /* 계산서를 끊는 사업자는 신고할 것이 없다. 여기 끼면
+         지급명세서에 낼 일 없는 사람이 한 줄 들어간다. */
+      if (!c.wh[i]) return
       /* 받은 돈 = 당일 일급(근무했으면) + 준비 사례비 */
       const amt = memberDays(m) * c.rate + num(c.alloc[i], 0)
       if (amt <= 0) return

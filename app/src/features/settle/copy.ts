@@ -12,7 +12,8 @@ export const TABLE_HEAD = [
   '사전 준비 및 실제 기여',
   '공연 당일 역할',
   '참가일수',
-  '비고',
+  /* 비고 칸은 걷어냈다. 화면에서 없앴는데 복사한 표에만 남아 있으면
+     공문에 늘 빈 칸이 하나 선다. */
   '당일 일급',
   '준비 사례비',
   '지급액',
@@ -40,7 +41,6 @@ export function tableTsv(ms: EventMember[], c: TableNums): string {
       m.p ?? '',
       m.r ?? '',
       String(memberDays(m)),
-      m.memo ?? '',
       String(day),
       String(prep),
       String(day + prep),
@@ -51,7 +51,6 @@ export function tableTsv(ms: EventMember[], c: TableNums): string {
     '',
     '',
     String(c.workedCount),
-    '',
     String(c.dayTotal),
     String(c.prepTotal),
     String(c.payTotal),

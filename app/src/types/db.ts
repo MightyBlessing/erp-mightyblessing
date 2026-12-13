@@ -53,6 +53,10 @@ export interface EventMember {
   w?: boolean;
   /** 대표가 기여도를 보고 직접 적은 금액. 비어 있으면 계산에 맡긴다. */
   fix?: number | string;
+  /** 원천세를 안 붙이는 사람. 계산서를 끊는 사업자가 그렇다.
+   *  붙는 쪽이 기본이라 끄는 쪽만 적어 둔다 — 그래야 옛 정산이
+   *  지금까지와 똑같이 계산된다. */
+  nowh?: boolean;
   memo?: string;
 }
 

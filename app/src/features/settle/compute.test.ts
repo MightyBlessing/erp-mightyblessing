@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { compute, type CalcEvent, type CalcMember } from './compute'
+import { compute, memberWh, type CalcEvent, type CalcMember } from './compute'
 // @ts-expect-error 옛 코드는 타입이 없다. 대조용으로만 쓴다.
 import { legacyCompute } from './legacy-compute.js'
 
@@ -34,6 +34,9 @@ function randomEvent(r: () => number): CalcEvent {
           : r() < 0.3
             ? String(Math.floor(r() * 500000))
             : Math.floor(r() * 500000),
+      /* 원천세를 끈 사람도 섞어 넣는다. 안 넣으면 새로 생긴 길이
+         대조에서 통째로 빠진다 — 지금까지 그런 일이 있었다. */
+      ...(r() < 0.25 ? { nowh: true } : {}),
     }
   })
   return {
@@ -191,5 +194,74 @@ describe('정산 계산 — 규칙이 살아 있는지', () => {
     const two = compute({ ...base, members: [{ days: 2 }] })
     expect(two.dayTotal).toBe(300_000)
     expect(two.pool).toBe(none.pool - 300_000)
+  })
+})
+
+describe('원천세 끄기', () => {
+  /* 계산서를 끊는 사업자는 3.3% 가 안 붙는다. 체크를 끄면 그 사람은
+     신고에서 빠지고, 예산도 그 몫만큼은 103.3% 로 안 잡는다. */
+  it('안 적혀 있으면 붙는다', () => {
+    expect(memberWh(undefined)).toBe(true)
+    expect(memberWh({})).toBe(true)
+    expect(memberWh({ nowh: true })).toBe(false)
+  })
+
+  it('전원에게 붙으면 지금까지와 똑같다', () => {
+    const ev = {
+      net: 10_000_000,
+      ratio: 50,
+      members: [{ fix: 1_000_000 }, { fix: 1_000_000 }],
+    }
+    const c = compute(ev)
+    expect(c.whShare).toBe(1)
+    expect(c.payBudget).toBe(c.fundBase - (c.fundBase - Math.round(c.fundBase / 1.033)))
+  })
+
+  it('끈 사람은 원천세 합계에서 빠진다', () => {
+    const on = compute({
+      net: 10_000_000,
+      ratio: 50,
+      members: [{ fix: 1_000_000 }, { fix: 1_000_000 }],
+    })
+    const off = compute({
+      net: 10_000_000,
+      ratio: 50,
+      members: [{ fix: 1_000_000 }, { fix: 1_000_000, nowh: true }],
+    })
+    expect(off.wh).toEqual([true, false])
+    expect(off.whTotal).toBe(Math.floor(on.whTotal / 2))
+  })
+
+  it('아무에게도 안 붙으면 예산을 그대로 다 나눈다', () => {
+    const c = compute({
+      net: 10_000_000,
+      ratio: 50,
+      members: [{ fix: 1_000_000, nowh: true }, { fix: 1_000_000, nowh: true }],
+    })
+    expect(c.whShare).toBe(0)
+    expect(c.whBudget).toBe(0)
+    expect(c.payBudget).toBe(c.fundBase)
+    expect(c.whTotal).toBe(0)
+  })
+
+  it('반반이면 세금 몫도 반만 잡는다', () => {
+    const c = compute({
+      net: 10_000_000,
+      ratio: 50,
+      members: [{ fix: 1_000_000 }, { fix: 1_000_000, nowh: true }],
+    })
+    expect(c.whShare).toBe(0.5)
+    expect(c.payBudget).toBeGreaterThan(
+      compute({
+        net: 10_000_000,
+        ratio: 50,
+        members: [{ fix: 1_000_000 }, { fix: 1_000_000 }],
+      }).payBudget,
+    )
+  })
+
+  it('금액을 아직 안 적었으면 사람 수로 센다', () => {
+    const c = compute({ net: 10_000_000, ratio: 50, members: [{}, { nowh: true }] })
+    expect(c.whShare).toBe(0.5)
   })
 })

@@ -12,8 +12,8 @@ const nums = {
 }
 
 const ms: EventMember[] = [
-  { n: '팀원 A', p: '리허설 일정 조율', r: '현장 진행', days: 1, memo: '' },
-  { n: '팀원 B', p: '출연진 섭외', r: '현장 접수', days: 1, memo: '차량 지원' },
+  { n: '팀원 A', p: '리허설 일정 조율', r: '현장 진행', days: 1 },
+  { n: '팀원 B', p: '출연진 섭외', r: '현장 접수', days: 1 },
 ]
 
 const rows = (t: string) => t.split('\n').map((l) => l.split('\t'))
@@ -32,8 +32,8 @@ describe('표 복사', () => {
 
   it('지급액은 당일 일급과 준비 사례비의 합이다', () => {
     const r = rows(tableTsv(ms, nums))
-    expect(r[1].slice(5)).toEqual(['150000', '140000', '290000'])
-    expect(r[2].slice(5)).toEqual(['150000', '80000', '230000'])
+    expect(r[1].slice(4)).toEqual(['150000', '140000', '290000'])
+    expect(r[2].slice(4)).toEqual(['150000', '80000', '230000'])
   })
 
   it('줄여서 지급할 때는 줄인 뒤 금액을 넣는다', () => {
@@ -41,13 +41,13 @@ describe('표 복사', () => {
        둘 중 어느 쪽으로 공문을 쓸지 아무도 모른다. */
     const cut = { ...nums, alloc: [128_846, 71_154] }
     const r = rows(tableTsv(ms, cut))
-    expect(r[1][6]).toBe('128846')
-    expect(r[1][7]).toBe('278846')
+    expect(r[1][5]).toBe('128846')
+    expect(r[1][6]).toBe('278846')
   })
 
   it('안 적은 칸은 빈칸으로 둔다', () => {
     const r = rows(tableTsv([{ n: '아무개' }], { ...nums, alloc: [0] }))
-    expect(r[1]).toEqual(['아무개', '', '', '0', '', '0', '0', '0'])
+    expect(r[1]).toEqual(['아무개', '', '', '0', '0', '0', '0'])
   })
 
   it('칸 수가 모든 줄에서 같다', () => {

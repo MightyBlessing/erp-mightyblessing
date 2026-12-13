@@ -13,7 +13,7 @@ import { usePeople, useRoles, useMembers } from '../hooks/useOrg'
 import { usePendingEdit } from '../hooks/usePendingEdit'
 import { patch } from '../services/docs'
 import { paths } from '../routes/paths'
-import { compute } from '../features/settle/compute'
+import { compute, WH_RATE } from '../features/settle/compute'
 import { progress, type ApprovalRec } from '../features/settle/progress'
 import { confirmUidsOf } from '../features/settle/confirm'
 import { ApprovalPanel } from '../features/settle/ApprovalPanel'
@@ -55,6 +55,13 @@ const UNITS: [number, string][] = [
   [1000, '1,000원'],
   [1, '1원'],
 ]
+
+/** 예산을 몇으로 나눴는지. 전원에게 세금이 붙으면 1.033 이다.
+ *  끝의 0 은 떼어 낸다 — 「1.0330」은 눈에 걸린다. */
+function whDiv(share: number): string {
+  const v = (1 + WH_RATE * share).toFixed(4).replace(/0+$/, '').replace(/\.$/, '')
+  return v
+}
 
 export function SettlePage() {
   const { id } = useParams<{ id: string }>()
@@ -765,8 +772,9 @@ export function SettlePage() {
                   기관이 부담해서 다음 달에 신고합니다 — 그래서 예산을 103.3%로
                   잡습니다.
                   <br />
-                  <b>비고</b>는 공문에 그대로 나갑니다. 사람마다 금액이 다른
-                  이유를 적어 두면 나중에 설명할 일이 없습니다.
+                  <b>원천세</b> 칸은 켜 두는 게 기본입니다. 계산서를 끊는
+                  사업자처럼 세금이 안 붙는 사람만 끄면 됩니다 — 끈 사람은
+                  지급명세서에서 빠지고, 예산의 3.3% 도 그 몫만큼 안 잡습니다.
                 </p>
               </div>
             ) : null}
@@ -802,7 +810,12 @@ export function SettlePage() {
                         </span>
                       </th>
                     ))}
-                    <th>비고</th>
+                    <th
+                      style={{ textAlign: 'center' }}
+                      title="켜 두는 게 기본입니다. 계산서를 끊는 사업자처럼 세금이 안 붙는 사람만 끕니다."
+                    >
+                      원천세
+                    </th>
                     <th className="num">당일 일급</th>
                     <th className="num">준비 사례비</th>
                     <th className="num">지급액</th>
@@ -893,13 +906,22 @@ export function SettlePage() {
                             </select>
                           </td>
                         ))}
-                        <td>
+                        {/* 원천세는 붙는 쪽이 기본이라 끄는 쪽만 적어 둔다.
+                            그래야 지금까지 넣은 정산이 그대로 계산된다. */}
+                        <td style={{ textAlign: 'center' }}>
                           <input
-                            value={m.memo ?? ''}
+                            type="checkbox"
+                            checked={c.wh[i]}
                             disabled={ro}
-                            placeholder="적을 게 있으면"
-                            style={{ minWidth: 120, padding: '4px 6px', fontSize: 12.5 }}
-                            onChange={(e) => setMember(i, { memo: e.target.value })}
+                            aria-label="원천세"
+                            title={
+                              c.wh[i]
+                                ? '3.3% 를 신고합니다'
+                                : '세금이 안 붙습니다 — 지급명세서에서 빠집니다'
+                            }
+                            onChange={(e) =>
+                              setMember(i, { nowh: e.target.checked ? undefined : true })
+                            }
                           />
                         </td>
                         <td className="num">{day ? day.toLocaleString('ko-KR') : '—'}</td>
@@ -961,7 +983,8 @@ export function SettlePage() {
                 </tbody>
                 <tfoot>
                   <tr>
-                    <td colSpan={5}>합계 · 참가 {c.workedCount}일</td>
+                    {/* 팀원·사전준비·당일역할·정상·부분·예외·원천세 일곱 칸 */}
+                    <td colSpan={7}>합계 · 참가 {c.workedCount}일</td>
                     <td className="num">{c.dayTotal.toLocaleString('ko-KR')}</td>
                     <td className="num">{c.prepTotal.toLocaleString('ko-KR')}</td>
                     <td className="num">{c.payTotal.toLocaleString('ko-KR')}</td>
@@ -1006,7 +1029,10 @@ export function SettlePage() {
                   ['정산 기준액', won(c.net)],
                   ['사례비 배정 비율', `${Math.round(c.ratio * 100)}%`],
                   ['사례비 예산 (원천세 포함)', won(c.fundBase)],
-                  ['지급 가능액 (예산 ÷ 1.033)', won(c.payBudget)],
+                  /* 나누는 수를 글로 박아 두면 안 된다. 원천세를 끈 사람이
+                     있으면 1.033 이 아니라 그 사람 몫만큼 작아진다 —
+                     화면 숫자와 괄호 안의 설명이 어긋난다. */
+                  [`지급 가능액 (예산 ÷ ${whDiv(c.whShare)})`, won(c.payBudget)],
                   [
                     '일급 (정상 · 부분 · 예외)',
                     `${won(c.rate)} · ${won(c.rate2)} · ${won(c.rate3)}`,
