@@ -28,6 +28,19 @@ export function rowMonth(r: LedRowFull): number {
   return Number(String(r.on ?? '').slice(5, 7)) || 0
 }
 
+/** 사업 하나를 세부항목으로 쪼갠 것. 시트의 「세부항목」 칸이다.
+ *  사업 이름만으로는 「가. 운영비 2,046,417원」이 무엇이었는지 알 수
+ *  없다 — 월세인지 세금인지 구독료인지는 세부항목에만 적혀 있다. */
+export interface ItemTotal {
+  item: string
+  inSum: ByMonth
+  outSum: ByMonth
+  net: ByMonth
+  inAll: number
+  outAll: number
+  netAll: number
+}
+
 export interface BizTotal {
   biz: string
   inSum: ByMonth
@@ -37,6 +50,8 @@ export interface BizTotal {
   inAll: number
   outAll: number
   netAll: number
+  /** 세부항목별로 쪼갠 것. 이름순. 합치면 이 사업의 수치와 같다. */
+  items: ItemTotal[]
 }
 
 export interface Total {
@@ -64,15 +79,24 @@ export function totalOf(
   opening = 0,
 ): Total {
   const order: string[] = [...bizList]
-  const acc = new Map<string, { i: ByMonth; o: ByMonth }>()
+  type Pair = { i: ByMonth; o: ByMonth }
+  const acc = new Map<string, Pair & { items: Map<string, Pair> }>()
   const get = (b: string) => {
     let v = acc.get(b)
     if (!v) {
-      v = { i: zero(), o: zero() }
+      v = { i: zero(), o: zero(), items: new Map() }
       acc.set(b, v)
       if (!order.includes(b)) order.push(b)
     }
     return v
+  }
+  const getItem = (v: { items: Map<string, Pair> }, k: string) => {
+    let w = v.items.get(k)
+    if (!w) {
+      w = { i: zero(), o: zero() }
+      v.items.set(k, w)
+    }
+    return w
   }
   for (const b of order) get(b)
 
@@ -86,9 +110,15 @@ export function totalOf(
     const biz = String(r.biz ?? '').trim()
     if (!biz) noBiz++
     const v = get(biz || '(사업 없음)')
+    const w = getItem(v, String(r.item ?? '').trim() || NO_ITEM)
     const a = num(r.amt, 0)
-    if (r.dir === 'in') v.i[m - 1] += a
-    else v.o[m - 1] += a
+    if (r.dir === 'in') {
+      v.i[m - 1] += a
+      w.i[m - 1] += a
+    } else {
+      v.o[m - 1] += a
+      w.o[m - 1] += a
+    }
   }
 
   const biz: BizTotal[] = order.map((b) => {
@@ -102,6 +132,7 @@ export function totalOf(
       inAll: sum(v.i),
       outAll: sum(v.o),
       netAll: sum(net),
+      items: itemsOf(v.items),
     }
   })
 
@@ -125,6 +156,32 @@ export function totalOf(
     netAll: sum(net),
     noBiz,
   }
+}
+
+/** 세부항목 칸이 빈 줄을 모아 두는 이름. 맨 밑으로 내린다 —
+ *  이름이 있는 항목들 사이에 끼면 빠뜨린 줄로 안 보인다. */
+export const NO_ITEM = '(세부항목 없음)'
+
+/** 이름순으로 늘어놓는다. 들어온 순서는 장부를 읽어 온 순서라
+ *  볼 때마다 바뀐다 — 그러면 어제 본 자리에 오늘은 다른 게 있다.
+ *  시트에도 세부항목 순서는 따로 없으니 이름이 가장 덜 흔들린다. */
+function itemsOf(m: Map<string, { i: ByMonth; o: ByMonth }>): ItemTotal[] {
+  const names = [...m.keys()].sort((a, b) =>
+    a === NO_ITEM ? 1 : b === NO_ITEM ? -1 : a.localeCompare(b, 'ko'),
+  )
+  return names.map((item) => {
+    const v = m.get(item)!
+    const net = v.i.map((x, k) => x - v.o[k])
+    return {
+      item,
+      inSum: v.i,
+      outSum: v.o,
+      net,
+      inAll: sum(v.i),
+      outAll: sum(v.o),
+      netAll: sum(net),
+    }
+  })
 }
 
 function sum(a: ByMonth): number {

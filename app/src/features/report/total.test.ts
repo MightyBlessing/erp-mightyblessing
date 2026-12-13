@@ -2,7 +2,7 @@
    모양만 시트와 같게 두면 총괄이 맞는지는 똑같이 확인된다. */
 
 import { describe, it, expect } from 'vitest'
-import { totalOf, rowMonth, lastMonth } from './total'
+import { totalOf, rowMonth, lastMonth, NO_ITEM } from './total'
 import type { LedRowFull } from '../acct/ledger'
 
 const BIZ = ['가. 운영비', '나. 컨테이너', '다. 예배운영', '라. 사업비']
@@ -190,5 +190,82 @@ describe('totalOf', () => {
     expect(t.outAll).toBe(930)
     expect(t.netAll).toBe(360)
     expect(t.running[1]).toBe(360)
+  })
+})
+
+describe('세부항목', () => {
+  it('사업 밑으로 세부항목을 쪼갠다', () => {
+    const t = totalOf(
+      [
+        row({ biz: '가. 운영비', item: '월세', ym: 1, dir: 'out', amt: 600 }),
+        row({ biz: '가. 운영비', item: '월세', ym: 2, dir: 'out', amt: 600 }),
+        row({ biz: '가. 운영비', item: '통신비', ym: 1, dir: 'out', amt: 33 }),
+      ],
+      BIZ,
+    )
+    const op = t.biz.find((b) => b.biz === '가. 운영비')!
+    const rent = op.items.find((i) => i.item === '월세')!
+    expect(rent.outAll).toBe(1200)
+    expect(rent.net[0]).toBe(-600)
+    expect(op.items.find((i) => i.item === '통신비')!.outAll).toBe(33)
+  })
+
+  it('세부항목을 다 더하면 사업 합계와 같다', () => {
+    const t = totalOf(
+      [
+        row({ biz: '라. 사업비', item: '대행정산', ym: 3, dir: 'in', amt: 900 }),
+        row({ biz: '라. 사업비', item: '대행정산', ym: 3, dir: 'out', amt: 800 }),
+        row({ biz: '라. 사업비', item: '인적정산', ym: 3, dir: 'out', amt: 50 }),
+        row({ biz: '라. 사업비', item: '인적정산', ym: 4, dir: 'in', amt: 20 }),
+      ],
+      BIZ,
+    )
+    const biz = t.biz.find((b) => b.biz === '라. 사업비')!
+    for (let k = 0; k < 12; k++) {
+      const s = biz.items.reduce((a, i) => a + i.net[k], 0)
+      expect(s).toBe(biz.net[k])
+    }
+    expect(biz.items.reduce((a, i) => a + i.inAll, 0)).toBe(biz.inAll)
+    expect(biz.items.reduce((a, i) => a + i.outAll, 0)).toBe(biz.outAll)
+  })
+
+  it('세부항목이 비면 「(세부항목 없음)」으로 모으고 맨 뒤에 둔다', () => {
+    const t = totalOf(
+      [
+        row({ biz: '가. 운영비', item: '월세', ym: 1, dir: 'out', amt: 600 }),
+        row({ biz: '가. 운영비', ym: 1, dir: 'out', amt: 10 }),
+        row({ biz: '가. 운영비', item: '  ', ym: 2, dir: 'out', amt: 5 }),
+      ],
+      BIZ,
+    )
+    const op = t.biz.find((b) => b.biz === '가. 운영비')!
+    expect(op.items[op.items.length - 1].item).toBe(NO_ITEM)
+    expect(op.items.find((i) => i.item === NO_ITEM)!.outAll).toBe(15)
+  })
+
+  it('통장 이동은 세부항목에도 안 센다', () => {
+    const t = totalOf(
+      [
+        row({ biz: '가. 운영비', item: '기타회비', ym: 1, dir: 'move', amt: 1000 }),
+        row({ biz: '가. 운영비', item: '기타회비', ym: 1, dir: 'in', amt: 7 }),
+      ],
+      BIZ,
+    )
+    const it = t.biz.find((b) => b.biz === '가. 운영비')!.items
+    expect(it).toHaveLength(1)
+    expect(it[0].inAll).toBe(7)
+  })
+
+  it('이름순으로 늘어놓는다', () => {
+    const t = totalOf(
+      [
+        row({ biz: '나. 컨테이너', item: '월세', ym: 1, dir: 'out', amt: 1 }),
+        row({ biz: '나. 컨테이너', item: '관리비', ym: 1, dir: 'out', amt: 1 }),
+        row({ biz: '나. 컨테이너', item: '자재비', ym: 1, dir: 'out', amt: 1 }),
+      ],
+      BIZ,
+    )
+    const names = t.biz.find((b) => b.biz === '나. 컨테이너')!.items.map((i) => i.item)
+    expect(names).toEqual(['관리비', '월세', '자재비'])
   })
 })

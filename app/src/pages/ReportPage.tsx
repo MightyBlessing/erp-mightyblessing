@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { Navigate, useParams, useSearchParams } from 'react-router-dom'
 import { useCollection } from '../hooks/useCollection'
 import { reportTabs, paths, type ReportTab } from '../routes/paths'
@@ -34,6 +35,24 @@ export function ReportPage() {
    가로를 다 가져가서 「가. 운영비」가 글자마다 줄이 바뀐다. */
 const NAME = { fontWeight: 600, verticalAlign: 'top', whiteSpace: 'nowrap' } as const
 const LBL = { color: 'var(--muted)', whiteSpace: 'nowrap' } as const
+/* 사업 이름을 누르면 세부항목이 펴진다. 눌리는 자리인 건 세모로
+   알리고, 글자는 제목 그대로 둔다 — 밑줄을 치면 표가 시끄러워진다. */
+const BIZBTN = {
+  border: 0,
+  background: 'transparent',
+  font: 'inherit',
+  fontWeight: 600,
+  color: 'inherit',
+  cursor: 'pointer',
+  padding: 0,
+  whiteSpace: 'nowrap',
+} as const
+/* 세부항목은 한 칸 들여서 사업 밑이라는 걸 보인다. */
+const ITEM = {
+  paddingLeft: 18,
+  color: 'var(--muted)',
+  whiteSpace: 'nowrap',
+} as const
 
 /** 0 은 점 하나로. 빈 칸이 수십 개면 숫자가 안 읽힌다. */
 function cell(n: number) {
@@ -187,11 +206,25 @@ function TotalTab() {
 }
 
 function Biz({ b, upto }: { b: ReturnType<typeof totalOf>['biz'][number]; upto: number }) {
+  /* 세부항목은 접어 둔다. 「가. 운영비」만 해도 열두 가지라
+     다 펴 두면 사업 네 줄을 찾는 데 화면을 한참 내려야 한다. */
+  const [open, setOpen] = useState(false)
   return (
     <>
       <tr>
         <td rowSpan={3} style={NAME}>
-          {b.biz}
+          <button
+            type="button"
+            onClick={() => setOpen((v) => !v)}
+            style={BIZBTN}
+            aria-expanded={open}
+            title="세부항목 펴고 접기"
+          >
+            <span style={{ color: 'var(--muted)', fontSize: 10 }}>
+              {open ? '▾' : '▸'}
+            </span>{' '}
+            {b.biz}
+          </button>
         </td>
         <td style={LBL}>입금</td>
         <td className="num">{cell(b.inAll)}</td>
@@ -213,6 +246,20 @@ function Biz({ b, upto }: { b: ReturnType<typeof totalOf>['biz'][number]; upto: 
           </td>
         ))}
       </tr>
+      {/* 세부항목 줄은 입금·출금을 따로 적지 않고 수지만 적는다.
+          항목 하나에 세 줄씩이면 운영비만 서른여섯 줄이 된다.
+          항목 수지를 다 더하면 바로 위의 사업 합계와 같다. */}
+      {open
+        ? b.items.map((it) => (
+            <tr key={it.item}>
+              <td colSpan={2} style={ITEM}>
+                {it.item}
+              </td>
+              <td className="num">{cell(it.netAll)}</td>
+              <Cells v={it.net} upto={upto} />
+            </tr>
+          ))
+        : null}
     </>
   )
 }
