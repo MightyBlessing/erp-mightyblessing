@@ -2,8 +2,8 @@
    모양만 시트와 같게 두면 번역이 맞는지는 똑같이 확인된다. */
 
 import { describe, it, expect } from 'vitest'
-import { parseSheet, ymd, money, impId } from './import'
-import type { Bank } from '../../types/db'
+import { parseSheet, ymd, money, impId, clashFrom } from './import'
+import type { Bank, LedgerRow } from '../../types/db'
 
 const BANKS: Bank[] = [
   { id: 'b1', name: '가통장' },
@@ -379,5 +379,72 @@ describe('한 달치 — 이월 2 + 이동 2 + 보통 6', () => {
     const again = run(MONTH, ids)
     expect(again.over).toBe(7)
     expect(again.add).toBe(0)
+  })
+})
+
+/* ── 검산 : 이미 장부에 있는 줄과 겹치는가 ──
+   지급완료로 ERP 가 만든 줄 위에 통장 시트를 그대로 붙이면 같은 돈이
+   두 줄이 된다. 순번이 없는 줄이라 덮어쓰기도 안 걸린다. */
+describe('겹치는 줄 찾기', () => {
+  const led = (o: Partial<LedgerRow>): LedgerRow =>
+    ({
+      id: 'x1',
+      on: '2026-05-10',
+      dir: 'out',
+      amt: 300000,
+      bank: 'b1',
+      src: 'ev:e1',
+      memo: '사례비',
+      ...o,
+    }) as LedgerRow
+
+  const imp = (text: string, ledger: LedgerRow[]) =>
+    parseSheet(text, BANKS, new Set(), ledger)
+
+  const row = line({ seq: '1', on: '2026-05-10', dir: '출금', amt: '300,000', bank: '가통장' })
+
+  it('같은 통장·금액·방향이고 날짜가 가까우면 겹친다고 본다', () => {
+    const r = imp(sheet(row), [led({})])
+    expect(r.dup).toBe(1)
+    expect(r.rows[0].clash?.src).toBe('ev:e1')
+    expect(r.rows[0].clash?.gap).toBe(0)
+  })
+
+  it('사흘까지는 겹친 것으로 본다', () => {
+    expect(imp(sheet(row), [led({ on: '2026-05-13' })]).dup).toBe(1)
+    expect(imp(sheet(row), [led({ on: '2026-05-14' })]).dup).toBe(0)
+  })
+
+  it('방향이나 통장이 다르면 다른 돈이다', () => {
+    expect(imp(sheet(row), [led({ dir: 'in' })]).dup).toBe(0)
+    expect(imp(sheet(row), [led({ bank: 'b2' })]).dup).toBe(0)
+    expect(imp(sheet(row), [led({ amt: 300001 })]).dup).toBe(0)
+  })
+
+  it('시트에서 들어온 줄끼리는 순번이 가리니 보지 않는다', () => {
+    expect(imp(sheet(row), [led({ src: 'sheet:9' })]).dup).toBe(0)
+  })
+
+  it('덮어쓸 줄은 같은 줄이 다시 온 것이라 겹침이 아니다', () => {
+    const r = parseSheet(sheet(row), BANKS, new Set([impId('1')]), [led({})])
+    expect(r.over).toBe(1)
+    expect(r.dup).toBe(0)
+  })
+
+  it('장부를 안 주면 아무것도 안 걸린다 — 옛 호출부가 그대로 돈다', () => {
+    expect(run(sheet(row)).dup).toBe(0)
+  })
+
+  it('날짜가 가장 가까운 줄을 짚는다', () => {
+    const r = imp(sheet(row), [led({ id: 'far', on: '2026-05-12' }), led({ id: 'near' })])
+    expect(r.rows[0].clash?.id).toBe('near')
+  })
+})
+
+describe('겹친 줄의 출처', () => {
+  it('사람 말로 적는다', () => {
+    expect(clashFrom('ev:e1')).toBe('행사 지급')
+    expect(clashFrom('doc:d1')).toBe('지출결의서')
+    expect(clashFrom('')).toBe('손으로 넣은 줄')
   })
 })

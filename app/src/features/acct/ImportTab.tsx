@@ -5,7 +5,7 @@
 import { useMemo, useState } from 'react'
 import { useCollection } from '../../hooks/useCollection'
 import { put } from '../../services/docs'
-import { parseSheet, type ImpKind, type ImpRow } from './import'
+import { clashFrom, parseSheet, type ImpKind, type ImpRow } from './import'
 import { won } from '../format'
 import type { LedRowFull } from './ledger'
 import type { Bank } from '../../types/db'
@@ -38,14 +38,21 @@ export function ImportTab({ canEdit }: { canEdit: boolean }) {
 
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
+  /* 겹쳐 보이는 줄은 기본으로 안 넣는다. 넣고 나서 지우는 것보다
+     안 넣고 나중에 넣는 쪽이 훨씬 쉽다. */
+  const [withDup, setWithDup] = useState(false)
   const [msg, setMsg] = useState('')
   const [err, setErr] = useState('')
 
   const existing = useMemo(() => new Set(byId.keys()), [byId])
   const res = useMemo(
-    () => (text.trim() ? parseSheet(text, banks, existing) : null),
-    [text, banks, existing],
+    () => (text.trim() ? parseSheet(text, banks, existing, ledger) : null),
+    [text, banks, existing, ledger],
   )
+
+  /* 실제로 넣을 줄. 겹치는 줄은 사람이 켜야 들어간다. */
+  const going = (r: ImpRow) => Boolean(r.row) && (withDup || !r.clash)
+  const goN = res ? res.rows.filter(going).length : 0
 
   const bankName = (id?: string) => banks.find((b) => b.id === id)?.name ?? '—'
 
@@ -63,11 +70,12 @@ export function ImportTab({ canEdit }: { canEdit: boolean }) {
 
   async function go() {
     if (!res || busy) return
-    const n = res.add + res.over
-    if (!n) return
+    const list = res.rows.filter(going)
+    if (!list.length) return
+    const held = res.dup && !withDup ? ` 겹쳐 보이는 ${res.dup}줄은 빼고 넣습니다.` : ''
     if (
       !window.confirm(
-        `장부에 ${res.add}줄을 새로 넣고 ${res.over}줄을 덮어씁니다. 계속할까요?`,
+        `장부에 ${list.length}줄을 넣습니다 (덮어씀 ${res.over}줄 포함).${held} 계속할까요?`,
       )
     )
       return
@@ -76,7 +84,7 @@ export function ImportTab({ canEdit }: { canEdit: boolean }) {
     setMsg('')
     let i = 0
     try {
-      for (const r of res.rows) {
+      for (const r of list) {
         if (!r.row) continue
         const { id, ...body } = r.row
         await put('ledger', id, { ...body, updatedAt: new Date().toISOString() })
@@ -124,6 +132,10 @@ export function ImportTab({ canEdit }: { canEdit: boolean }) {
             같은 <b>순번</b>은 같은 줄입니다. 두 번 붙여넣어도 두 번 들어가지
             않습니다.
           </li>
+          <li>
+            <b>ERP 가 이미 적어 둔 줄</b>과 겹쳐 보이면 빼고 넣습니다. 지급완료나
+            지출결의서로 장부에 들어간 돈이 통장에도 찍히기 때문입니다.
+          </li>
         </ul>
 
         <div style={{ fontSize: 13, color: 'var(--muted)', marginBottom: 8 }}>
@@ -164,7 +176,72 @@ export function ImportTab({ canEdit }: { canEdit: boolean }) {
             못 넣음{' '}
             <b style={{ color: res.err ? KIND_COLOR.err : 'var(--ink)' }}>{res.err}</b>
             줄
+            {res.dup ? (
+              <>
+                {' · '}
+                겹쳐 보임{' '}
+                <b style={{ color: 'var(--warn)' }}>{res.dup}</b>줄
+              </>
+            ) : null}
           </div>
+
+          {/* ── 검산 ──
+              지급완료로 ERP 가 이미 만든 줄 위에 통장 시트를 얹으면 같은
+              돈이 두 줄이 된다. 순번이 없는 줄이라 덮어쓰기도 안 걸린다. */}
+          {res.dup ? (
+            <div className="note n-warn" style={{ marginBottom: 10 }}>
+              <b>이미 장부에 있는 줄과 겹쳐 보이는 게 {res.dup}줄</b> 있습니다.
+              통장·금액·방향이 같고 날짜가 사흘 안입니다 — 지급완료나
+              지출결의서로 ERP 가 이미 적어 둔 줄일 수 있습니다.
+              <div className="scroll" style={{ marginTop: 10 }}>
+                <table>
+                  <thead>
+                    <tr>
+                      <th>시트 순번</th>
+                      <th>시트 날짜</th>
+                      <th style={{ textAlign: 'right' }}>금액</th>
+                      <th>장부에 있는 줄</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {res.rows
+                      .filter((r) => r.clash)
+                      .map((r) => (
+                        <tr key={`c${r.line}-${r.seq}`}>
+                          <td style={{ whiteSpace: 'nowrap' }}>{r.seq}</td>
+                          <td style={{ whiteSpace: 'nowrap' }}>{r.row?.on}</td>
+                          <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                            {won(r.row?.amt ?? 0)}
+                          </td>
+                          <td>
+                            {r.clash!.on} · {clashFrom(r.clash!.src)}
+                            {r.clash!.memo ? ` · ${r.clash!.memo}` : ''}
+                            {r.clash!.gap ? ` (${r.clash!.gap}일 차이)` : ''}
+                          </td>
+                        </tr>
+                      ))}
+                  </tbody>
+                </table>
+              </div>
+              <label
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 7,
+                  marginTop: 10,
+                  fontSize: 13,
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={withDup}
+                  onChange={(e) => setWithDup(e.target.checked)}
+                />
+                겹쳐 보이는 {res.dup}줄도 넣기 — 서로 다른 거래가 맞을 때만
+                켜주세요
+              </label>
+            </div>
+          ) : null}
 
           {res.warn.map((w) => (
             <div key={w} className="note n-info" style={{ marginBottom: 8 }}>
@@ -198,8 +275,13 @@ export function ImportTab({ canEdit }: { canEdit: boolean }) {
                     <td style={{ whiteSpace: 'nowrap', color: 'var(--muted)' }}>
                       {r.seq || '—'}
                     </td>
-                    <td style={{ whiteSpace: 'nowrap', color: KIND_COLOR[r.kind] }}>
-                      {KIND_LABEL[r.kind]}
+                    <td
+                      style={{
+                        whiteSpace: 'nowrap',
+                        color: r.clash ? 'var(--warn)' : KIND_COLOR[r.kind],
+                      }}
+                    >
+                      {r.clash ? (withDup ? '겹침·넣음' : '겹침·뺌') : KIND_LABEL[r.kind]}
                     </td>
                     {r.row ? (
                       <>
@@ -241,10 +323,10 @@ export function ImportTab({ canEdit }: { canEdit: boolean }) {
             {canEdit ? (
               <button
                 className="btn primary"
-                disabled={busy || !(res.add + res.over)}
+                disabled={busy || !goN}
                 onClick={() => void go()}
               >
-                {busy ? '넣는 중…' : `장부에 ${res.add + res.over}줄 넣기`}
+                {busy ? '넣는 중…' : `장부에 ${goN}줄 넣기`}
               </button>
             ) : (
               <span className="hint">장부를 고칠 수 있는 사람만 넣을 수 있습니다.</span>

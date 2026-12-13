@@ -19,7 +19,14 @@
 
    같은 줄을 두 번 붙여넣어도 두 번 들어가면 안 된다. 틀린 걸 고쳐서
    다시 붙여넣는 일이 반드시 생기기 때문이다. 그래서 시트의 순번을
-   그대로 줄의 id 로 쓴다 — 두 번째 붙여넣기는 덮어쓰기가 된다. */
+   그대로 줄의 id 로 쓴다 — 두 번째 붙여넣기는 덮어쓰기가 된다.
+
+   ── 가져오기는 「검산」이다 (2026-12-13 회의) ──
+   지급을 완료하면 ERP 가 장부에 줄을 하나 만든다. 같은 돈이 통장에도
+   찍히니, 통장 시트를 그대로 붙여넣으면 같은 지출이 두 줄이 된다.
+   순번이 다르니 덮어쓰기도 안 된다. 그래서 넣기 전에 「이미 장부에
+   있는 줄과 겹칩니다」를 먼저 보여준다 — 평소에는 ERP 안에서 쓰고,
+   통장 시트는 나중에 맞춰 보는 자리다. */
 
 import { won } from '../format'
 import type { Bank, LedgerRow } from '../../types/db'
@@ -39,6 +46,19 @@ export interface ImpRow {
   why?: string
   /** 넣을 줄. kind 가 add/over 일 때만 있다. */
   row?: LedgerRow
+  /** 이미 장부에 있는, 같은 돈으로 보이는 줄. 있으면 기본으로 안 넣는다. */
+  clash?: Clash
+}
+
+/** 겹쳐 보이는 장부 줄. 어느 줄인지 적어 줘야 사람이 판단할 수 있다. */
+export interface Clash {
+  id: string
+  on: string
+  memo: string
+  /** 어디서 생긴 줄인지 — 'ev:…' 면 행사 지급, 'doc:…' 면 지출결의서 */
+  src: string
+  /** 날짜가 며칠 어긋났는지 */
+  gap: number
 }
 
 export interface ImpResult {
@@ -49,6 +69,8 @@ export interface ImpResult {
   over: number
   skip: number
   err: number
+  /** add 중에서 이미 장부에 있는 줄과 겹쳐 보이는 것 */
+  dup: number
 }
 
 /* ── 칸 찾기 ──
@@ -178,14 +200,74 @@ const isMove = (memo: string) => /^통장\s*이동/.test(memo.trim())
 /** 이월금액 줄인가. 장부가 아니라 통장에 들어갈 값이다. */
 const isOpening = (r: Raw) => /이월/.test(r.memo) || /이월/.test(r.note)
 
+/** 날짜 차이를 날수로. 못 읽으면 아주 큰 수. */
+function dayGap(a: string, b: string): number {
+  const x = Date.parse(a + 'T00:00:00Z')
+  const y = Date.parse(b + 'T00:00:00Z')
+  if (Number.isNaN(x) || Number.isNaN(y)) return 1e9
+  return Math.abs(x - y) / 86400000
+}
+
+/** 통장에 찍힌 날과 ERP 가 적은 날이 하루이틀 어긋나는 일은 흔하다.
+ *  너무 좁게 잡으면 겹친 걸 못 잡고, 너무 넓게 잡으면 매달 내는
+ *  같은 금액이 전부 겹친 것처럼 보인다. 사흘로 둔다. */
+const GAP = 3
+
+/** 같은 돈으로 보이는 장부 줄 찾기.
+ *  시트에서 들어온 줄(src 가 'sheet:')끼리는 순번으로 이미 가려지니
+ *  여기서는 ERP 가 만든 줄만 본다. */
+function clashIndex(ledger: readonly LedgerRow[]): Map<string, LedgerRow[]> {
+  const m = new Map<string, LedgerRow[]>()
+  for (const r of ledger) {
+    if (r.dir === 'move') continue
+    if (String(r.src ?? '').startsWith('sheet:')) continue
+    const k = `${r.bank}|${r.dir}|${Math.abs(Number(r.amt) || 0)}`
+    const g = m.get(k)
+    if (g) g.push(r)
+    else m.set(k, [r])
+  }
+  return m
+}
+
+function findClash(row: LedgerRow, idx: Map<string, LedgerRow[]>): Clash | undefined {
+  const g = idx.get(`${row.bank}|${row.dir}|${Math.abs(Number(row.amt) || 0)}`)
+  if (!g) return undefined
+  let best: LedgerRow | undefined
+  let bestGap = Infinity
+  for (const r of g) {
+    if (r.id === row.id) continue
+    const gap = dayGap(String(r.on ?? ''), String(row.on ?? ''))
+    if (gap <= GAP && gap < bestGap) {
+      best = r
+      bestGap = gap
+    }
+  }
+  if (!best) return undefined
+  return {
+    id: best.id,
+    on: String(best.on ?? ''),
+    memo: String(best.memo ?? best.item ?? ''),
+    src: String(best.src ?? ''),
+    gap: bestGap,
+  }
+}
+
+/** 겹친 줄이 어디서 왔는지 사람 말로. */
+export function clashFrom(src: string): string {
+  if (src.startsWith('ev:')) return '행사 지급'
+  if (src.startsWith('doc:')) return '지출결의서'
+  return '손으로 넣은 줄'
+}
+
 export function parseSheet(
   text: string,
   banks: Bank[],
   existing: ReadonlySet<string>,
+  ledger: readonly LedgerRow[] = [],
 ): ImpResult {
   const lines = cut(text)
   const warn: string[] = []
-  if (!lines.length) return { rows: [], warn, add: 0, over: 0, skip: 0, err: 0 }
+  if (!lines.length) return { rows: [], warn, add: 0, over: 0, skip: 0, err: 0, dup: 0 }
 
   let map = headerMap(lines[0])
   let body = lines
@@ -361,6 +443,15 @@ export function parseSheet(
     })
   }
 
+  /* ── 4. 이미 장부에 있는 줄과 겹치는지 ──
+     덮어쓸 줄(over)은 같은 줄이 다시 온 것이라 볼 필요가 없다. */
+  const idx = clashIndex(ledger)
+  for (const r of out) {
+    if (r.kind !== 'add' || !r.row) continue
+    const c = findClash(r.row, idx)
+    if (c) r.clash = c
+  }
+
   out.sort((a, b) => a.line - b.line)
   return {
     rows: out,
@@ -369,5 +460,6 @@ export function parseSheet(
     over: out.filter((r) => r.kind === 'over').length,
     skip: out.filter((r) => r.kind === 'skip').length,
     err: out.filter((r) => r.kind === 'err').length,
+    dup: out.filter((r) => r.clash).length,
   }
 }
