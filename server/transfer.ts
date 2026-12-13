@@ -108,6 +108,8 @@ export async function extract(dir, readObject = fetch) {
     if (base.protocol !== 'https:')
       throw new Error('HTTPS source storage required')
     for (const object of objects) {
+      if (object.name.startsWith('_provision/'))
+        throw new Error('Reserved evidence key')
       const path = object.name
         .split('/')
         .map((part) => {
@@ -153,12 +155,47 @@ export async function extract(dir, readObject = fetch) {
     await source.end()
   }
 }
+async function snapshotBytes(dir, f) {
+  if (!/^[0-9a-f]{64}$/.test(f.sha256)) throw new Error('Invalid checksum')
+  const bytes = await readFile(join(dir, 'objects', f.sha256))
+  if (hash(bytes) !== f.sha256 || bytes.length !== f.bytes)
+    throw new Error('Snapshot file mismatch')
+  return bytes
+}
 export async function transfer(dir, mode) {
   if (!['preview', 'apply', 'verify'].includes(mode))
     throw new Error('Unknown transfer mode')
   const m = JSON.parse(await readFile(join(dir, 'manifest.json'), 'utf8'))
   if (m.format !== 1) throw new Error('Unsupported snapshot format')
   const paths = new Set(m.files.map((f) => f.path))
+  if (paths.size !== m.files.length) throw new Error('Repeated evidence key')
+  const members = new Set(m.tables.members.map((r) => r.uid))
+  const emails = new Set()
+  for (const row of m.tables.members) {
+    const email = row.email?.trim().toLowerCase()
+    if (!email || emails.has(email))
+      throw new Error('Missing or duplicate member email')
+    emails.add(email)
+  }
+  for (const row of m.tables.google_identities)
+    if (!row.subject || !members.has(row.uid))
+      throw new Error('Invalid Google identity')
+  for (const row of m.tables.docs)
+    if (row.updated_by != null && !members.has(row.updated_by))
+      throw new Error('Unknown document author')
+  for (const file of m.files) {
+    if (
+      !file.path ||
+      file.path.startsWith('_provision/') ||
+      file.path
+        .split('/')
+        .some((part) => !part || part === '.' || part === '..')
+    )
+      throw new Error('Unsupported evidence key')
+    if (file.owner_uid != null && !members.has(file.owner_uid))
+      throw new Error('Unknown evidence owner')
+  }
+
   function checkRefs(value) {
     if (!value || typeof value !== 'object') return
     if (
@@ -171,7 +208,7 @@ export async function transfer(dir, mode) {
   }
   for (const row of m.tables.docs) checkRefs(row.data)
   const counts = {}
-  for (const [table, { columns, keys }] of Object.entries(tables)) {
+  for (const [table, { keys }] of Object.entries(tables)) {
     const list = m.tables[table],
       pk = new Set(list.map((r) => JSON.stringify(keys.map((k) => r[k]))))
     if (pk.size !== list.length)
@@ -183,8 +220,21 @@ export async function transfer(dir, mode) {
         byStatus = {}
       for (const row of list) {
         byCollection[row.collection] = (byCollection[row.collection] || 0) + 1
-        if (row.collection === 'ledger' && Object.hasOwn(totals, row.data.dir))
-          totals[row.data.dir] += Number(row.data.amt || 0)
+        if (
+          row.collection === 'ledger' &&
+          Object.hasOwn(totals, row.data.dir)
+        ) {
+          const amount = Number(row.data.amt)
+          const sum = totals[row.data.dir] + amount
+          if (
+            row.data.amt == null ||
+            String(row.data.amt).trim() === '' ||
+            !Number.isSafeInteger(amount) ||
+            !Number.isSafeInteger(sum)
+          )
+            throw new Error('Invalid ledger amount')
+          totals[row.data.dir] = sum
+        }
         if (row.collection === 'events' || row.collection === 'docs') {
           const key = row.collection + '/' + (row.data.status || 'draft')
           byStatus[key] = (byStatus[key] || 0) + 1
@@ -194,7 +244,12 @@ export async function transfer(dir, mode) {
       counts.byStatus = byStatus
       counts.ledgerWon = totals
     }
-    if (mode === 'preview') continue
+  }
+  // Check all tables and file hashes before the first target write.
+  if (mode !== 'verify') for (const f of m.files) await snapshotBytes(dir, f)
+  if (mode === 'preview') return { ...counts, evidence: m.files.length }
+  for (const [table, { columns, keys }] of Object.entries(tables)) {
+    const list = m.tables[table]
     await transaction(async (db) => {
       for (const row of list) {
         const values = columns.map((c) => row[c])
@@ -238,11 +293,7 @@ export async function transfer(dir, mode) {
     forcePathStyle: !!process.env.S3_ENDPOINT,
   })
   for (const f of m.files) {
-    if (!/^[0-9a-f]{64}$/.test(f.sha256)) throw new Error('Invalid checksum')
-    const bytes = await readFile(join(dir, 'objects', f.sha256))
-    if (hash(bytes) !== f.sha256 || bytes.length !== f.bytes)
-      throw new Error('Snapshot file mismatch')
-    if (mode === 'preview') continue
+    const bytes = await snapshotBytes(dir, f)
     const params = { Bucket: process.env.EVIDENCE_BUCKET, Key: f.path }
     if (mode === 'apply') {
       try {
@@ -293,7 +344,8 @@ export async function transfer(dir, mode) {
       { Bucket: process.env.EVIDENCE_BUCKET },
     )) {
       for (const object of page.Contents || [])
-        if (!paths.has(object.Key)) throw new Error('Additional target object')
+        if (!object.Key.startsWith('_provision/') && !paths.has(object.Key))
+          throw new Error('Additional target object')
     }
   }
   return { ...counts, evidence: m.files.length }

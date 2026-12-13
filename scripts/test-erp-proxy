@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# Linux only. Run as root with the ERP vhost on stdin. No host listener or reload.
+set -euo pipefail
+if [[ ${1:-} != --isolated ]]; then
+  exec unshare -n bash "$0" --isolated
+fi
+[[ $(readlink /proc/self/ns/net) != "$(readlink /proc/1/ns/net)" ]]
+ip link set lo up
+[[ $(ip -o link show | wc -l) -eq 1 ]]
+dir=$(mktemp -d /run/mb-erp-proxy.XXXXXXXX)
+chmod 755 "$dir"
+cd "$dir"
+pid=''
+cleanup(){
+  if [[ -n "$pid" ]]; then kill -QUIT "$pid" 2>/dev/null || true; wait "$pid" || true; fi
+  rm -rf -- "$dir"
+}
+trap cleanup EXIT
+host=erp.mightyblessing.com
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1 \
+  -subj "/CN=$host" -addext "subjectAltName=DNS:$host" -keyout key.pem -out cert.pem 2>/dev/null
+sed "s|/etc/mb-erp/control/paused|$dir/paused|g" >erp.conf
+cat >nginx.conf <<'NGINX'
+daemon off;
+worker_processes 1;
+pid nginx.pid;
+error_log error.log;
+events { worker_connections 64; }
+http {
+  access_log off;
+  include erp.conf;
+  server {
+    listen 127.0.0.1:443 ssl;
+    ssl_certificate cert.pem;
+    ssl_certificate_key key.pem;
+    location / { proxy_set_header Host $host; proxy_pass http://127.0.0.1:80; }
+  }
+  server {
+    listen 127.0.0.1:4101;
+    location = /api/health { return 200 "$host $http_x_forwarded_proto"; }
+    location / { return 200 "ready"; }
+  }
+}
+NGINX
+nginx -p "$dir/" -c nginx.conf -e "$dir/error.log" -t
+nginx -p "$dir/" -c nginx.conf -e "$dir/error.log" &
+pid=$!
+get(){ curl --noproxy '*' --resolve "$host:443:127.0.0.1" --cacert cert.pem --max-time 3 -sS "$@" "https://$host$path"; }
+path=/api/health
+for i in {1..30}; do get -f >/dev/null 2>&1 && break; sleep 0.1; done
+[[ $(get -f) == "$host https" ]]
+touch paused
+[[ $(get -f) == "$host https" ]]
+path=/api/members
+[[ $(get -D headers -o /dev/null -w '%{http_code}') == 503 ]]
+grep -qi '^Retry-After: 10' headers
+unlink paused
+[[ $(get -f) == ready ]]
+echo 'PASS isolated nginx TLS, Host, forwarded proto, health, maintenance and recovery'

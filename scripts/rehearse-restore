@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+# No ports, external network, worker, remote database or cloud credentials.
+set -euo pipefail
+umask 077
+src=${1:?use --sample or an absolute path to a private snapshot}
+cd "$(dirname "$0")/.."
+dir=$(mktemp -d)
+image=mb-erp-rehearse-$$
+net='' db='' store=''
+clear_pair() {
+  if [[ -n "$store" ]]; then docker rm -f "$store" >/dev/null; store=''; fi
+  if [[ -n "$db" ]]; then docker rm -f "$db" >/dev/null; db=''; fi
+  if [[ -n "$net" ]]; then docker network rm "$net" >/dev/null; net=''; fi
+}
+cleanup() {
+  set +e
+  clear_pair
+  docker image rm "$image" >/dev/null 2>&1
+  rm -rf -- "$dir"
+}
+trap cleanup EXIT
+if [[ "$src" == --sample ]]; then
+  src=$dir
+  node --input-type=module - "$dir" <<'JS'
+import {createHash,randomUUID} from 'node:crypto'
+import {writeFileSync,mkdirSync} from 'node:fs'
+const dir=process.argv[2],uid=randomUUID(),created_at='2026-12-01T00:00:00.123456Z'
+const members=[{uid,email:'test@example.test',role:'admin',name:'QA',created_at}]
+const docs=[],files=[]
+mkdirSync(dir+'/objects')
+for(let i=0;i<12;i++){
+  const b=Buffer.alloc(1024*1024,i),sha256=createHash('sha256').update(b).digest('hex')
+  const path='proof/'+i
+  writeFileSync(dir+'/objects/'+sha256,b)
+  files.push({path,bytes:b.length,content_type:'application/octet-stream',sha256,owner_uid:uid})
+  docs.push({collection:'docs',id:'test-'+i,updated_by:uid,updated_at:created_at,data:{status:'paid',attachments:[{p:path,n:'sample'}]}})
+}
+for(let i=0;i<300;i++)docs.push({collection:'ledger',id:String(i),updated_by:uid,updated_at:created_at,data:{dir:['in','out','move'][i%3],amt:i+1}})
+writeFileSync(dir+'/manifest.json',JSON.stringify({format:1,files,tables:{members,docs,allowed_emails:[{email:members[0].email,note:null,created_at}],google_identities:[{uid,subject:'sample'}]}}))
+JS
+else
+  [[ "$src" == /* && -f "$src/manifest.json" && -d "$src/objects" ]]
+  src=$(cd "$src" && pwd -P)
+  [[ "$src" != "$PWD" && "$src" != "$PWD/"* && "$src" != / ]]
+  [[ -z $(find "$src" -type l -print -quit) ]]
+fi
+# Only application sources enter the image. Never send a snapshot to a builder.
+tar --exclude=node_modules --exclude=dist --exclude='.env*' -cf - Dockerfile .dockerignore app build.sh erp.html logo.png scripts/build-web server | docker build -q -t "$image" - >/dev/null
+for pass in primary restore; do
+  net=$(docker network create --internal "mb-erp-restore-$$-$pass")
+  db=$(docker run -d --rm --network "$net" --network-alias db --log-driver none --tmpfs /var/lib/postgresql/data:rw,size=768m -e POSTGRES_PASSWORD=onlylocal -e POSTGRES_DB=erp_check postgres:17-alpine)
+  store=$(docker run -d --rm --network "$net" --network-alias storage --log-driver none --tmpfs /data:rw,size=1024m -e MINIO_ROOT_USER=erpcheck -e MINIO_ROOT_PASSWORD=localtestkey minio/minio:RELEASE.2025-09-07T16-13-09Z server /data)
+  for i in {1..45}; do docker exec "$db" pg_isready -h 127.0.0.1 -U postgres >/dev/null && break; sleep 1; done
+  docker run --rm -i --read-only --cap-drop ALL --security-opt no-new-privileges --network "$net" --log-driver none \
+    --user "$(id -u):$(id -g)" --mount "type=bind,source=$src,target=/snapshot,readonly" \
+    -e DATABASE_URL=postgresql://postgres:onlylocal@db/erp_check -e AWS_REGION=us-east-1 \
+    -e S3_ENDPOINT=http://storage:9000 -e AWS_ACCESS_KEY_ID=erpcheck -e AWS_SECRET_ACCESS_KEY=localtestkey \
+    -e AWS_EC2_METADATA_DISABLED=true -e EVIDENCE_BUCKET=erp-local -e RUN="$pass" \
+    "$image" node --input-type=module <<'JS'
+import {transfer} from './server/transfer.ts'
+import {pool,migrate} from './server/db.ts'
+import {createRequire} from 'node:module'
+const {S3Client,CreateBucketCommand}=createRequire('/erp/server/package.json')('@aws-sdk/client-s3')
+import assert from 'node:assert/strict'
+let stage='setup'
+try {
+ const s3=new S3Client({endpoint:process.env.S3_ENDPOINT,forcePathStyle:true})
+ await s3.send(new CreateBucketCommand({Bucket:process.env.EVIDENCE_BUCKET}))
+ await migrate()
+ let baseline
+ for (const mode of ['preview','apply','apply','verify']) {
+   stage=mode
+   const start=Date.now()
+   const counts=await transfer('/snapshot',mode)
+   baseline??=counts
+   assert.deepEqual(counts,baseline)
+   console.log(process.env.RUN,mode,Date.now()-start,'ms',counts.members,'members',counts.docs,'docs',counts.evidence,'files')
+ }
+} catch(error) {
+ console.error('STOP',process.env.RUN,stage,error.name,error.code || '')
+ process.exitCode=1
+} finally {await pool.end()}
+JS
+  clear_pair
+done

@@ -16,7 +16,11 @@ const s3 = new S3Client({
 })
 const Bucket = process.env.EVIDENCE_BUCKET
 export async function storeEvidence(Key, Body, ContentType, owner) {
-  await s3.send(new PutObjectCommand({ Bucket, Key, Body, ContentType }))
+  if (Key.startsWith('_provision/'))
+    throw Object.assign(new Error('Reserved evidence key'), { status: 400 })
+  await s3.send(
+    new PutObjectCommand({ Bucket, Key, Body, ContentType, IfNoneMatch: '*' }),
+  )
   try {
     await pool.query('insert into evidence values($1,$2,$3,$4)', [
       Key,

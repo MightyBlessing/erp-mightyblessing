@@ -486,6 +486,39 @@ test('데이터·파일 이관 미리보기와 재실행 및 누락 감지', asy
     await fs.mkdir(join(dir, 'objects'))
     await fs.writeFile(join(dir, 'manifest.json'), JSON.stringify(snapshot))
     await fs.writeFile(join(dir, 'objects', sha256), bytes)
+    const stage = async (files, expected) => {
+      await fs.writeFile(
+        join(dir, 'manifest.json'),
+        JSON.stringify({ ...snapshot, files }),
+      )
+      await assert.rejects(transfer(dir, 'apply'), expected)
+    }
+    tables.docs.push({
+      collection: 'ledger',
+      id: 'invalid-amount',
+      data: { dir: 'out', amt: 'invalid' },
+    })
+    await stage([file], /Invalid ledger amount/)
+    tables.docs.pop()
+    await stage([file, file], /Repeated evidence/)
+    await stage([{ ...file, path: '_provision/input' }], /Unsupported evidence/)
+    await stage([{ ...file, owner_uid: 'missing' }], /Unknown evidence owner/)
+    await stage([{ ...file, bytes: 0 }], /Snapshot file mismatch/)
+    await fs.writeFile(join(dir, 'manifest.json'), JSON.stringify(snapshot))
+    const { PutObjectCommand, DeleteObjectCommand } =
+      await import('@aws-sdk/client-s3')
+    const s3 = new S3Client({
+      endpoint: process.env.S3_ENDPOINT,
+      forcePathStyle: true,
+    })
+    const Bucket = process.env.EVIDENCE_BUCKET
+    await s3.send(
+      new PutObjectCommand({
+        Bucket,
+        Key: '_provision/template.yml',
+        Body: 'reserved',
+      }),
+    )
     await transfer(dir, 'preview')
     assert.equal(
       (await pool.query("select 1 from docs where id='imported'")).rowCount,
@@ -494,6 +527,22 @@ test('데이터·파일 이관 미리보기와 재실행 및 누락 감지', asy
     await transfer(dir, 'apply')
     await transfer(dir, 'apply')
     await transfer(dir, 'verify')
+    const { storeEvidence } = await import('../files.ts')
+    await assert.rejects(
+      storeEvidence(
+        file.path,
+        Buffer.from('replacement'),
+        'text/plain',
+        file.owner_uid,
+      ),
+    )
+    await transfer(dir, 'verify')
+    await s3.send(
+      new PutObjectCommand({ Bucket, Key: 'unexpected', Body: 'extra' }),
+    )
+    await assert.rejects(transfer(dir, 'verify'), /Additional target object/)
+    for (const Key of ['unexpected', '_provision/template.yml'])
+      await s3.send(new DeleteObjectCommand({ Bucket, Key }))
     await fs.writeFile(
       join(dir, 'manifest.json'),
       JSON.stringify({ ...snapshot, files: [] }),
@@ -792,6 +841,13 @@ test('원본 형식 내보내기와 독립 DB·버킷 복원 대조', async () =
     await pool.query(
       "insert into storage.objects select path,owner_uid,null,jsonb_build_object('size',bytes,'mimetype',content_type),'evidence' from evidence",
     )
+    const inventory = await pool.query(
+      await readFile('deploy/source-inventory.sql', 'utf8'),
+    )
+    assert.equal(inventory[3].rows[0].read_only, 'on')
+    assert.equal(inventory[3].rows[0].missing_members, '0')
+    assert.equal(inventory[4].rows[0].missing_authors, '0')
+    assert.equal(inventory[5].rows[0].missing_owners, '0')
     process.env.SOURCE_DATABASE_URL = process.env.DATABASE_URL
     process.env.SOURCE_STORAGE_ORIGIN = 'https://snapshot.example.test'
     const s3 = new S3Client({
