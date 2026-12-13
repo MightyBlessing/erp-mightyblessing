@@ -1,0 +1,194 @@
+/* 자료는 전부 지어낸 것이다. 저장소가 공개라 실제 장부를 넣지 않는다.
+   모양만 시트와 같게 두면 총괄이 맞는지는 똑같이 확인된다. */
+
+import { describe, it, expect } from 'vitest'
+import { totalOf, rowMonth, lastMonth } from './total'
+import type { LedRowFull } from '../acct/ledger'
+
+const BIZ = ['가. 운영비', '나. 컨테이너', '다. 예배운영', '라. 사업비']
+
+let n = 0
+function row(p: Partial<LedRowFull>): LedRowFull {
+  return {
+    id: 'r' + ++n,
+    on: '2026-01-01',
+    dir: 'in',
+    amt: 0,
+    bank: 'b1',
+    ...p,
+  } as LedRowFull
+}
+
+describe('rowMonth', () => {
+  it('귀속 월이 있으면 그것을 쓴다', () => {
+    expect(rowMonth(row({ on: '2026-03-12', ym: 4 }))).toBe(4)
+  })
+
+  it('귀속 월이 없으면 날짜의 달로 본다', () => {
+    expect(rowMonth(row({ on: '2026-03-12' }))).toBe(3)
+  })
+
+  it('1~12 밖의 값은 날짜로 되돌아간다', () => {
+    expect(rowMonth(row({ on: '2026-03-12', ym: 0 }))).toBe(3)
+    expect(rowMonth(row({ on: '2026-03-12', ym: 13 }))).toBe(3)
+  })
+
+  it('날짜도 귀속 월도 없으면 0 이다', () => {
+    expect(rowMonth(row({ on: '' as never }))).toBe(0)
+  })
+})
+
+describe('totalOf', () => {
+  it('사업과 달로 나눠 담는다', () => {
+    const t = totalOf(
+      [
+        row({ biz: '가. 운영비', ym: 1, dir: 'in', amt: 1000 }),
+        row({ biz: '가. 운영비', ym: 1, dir: 'out', amt: 400 }),
+        row({ biz: '가. 운영비', ym: 2, dir: 'out', amt: 250 }),
+        row({ biz: '다. 예배운영', ym: 2, dir: 'in', amt: 5000 }),
+      ],
+      BIZ,
+    )
+    const op = t.biz.find((b) => b.biz === '가. 운영비')!
+    expect(op.inSum[0]).toBe(1000)
+    expect(op.outSum[0]).toBe(400)
+    expect(op.net[0]).toBe(600)
+    expect(op.net[1]).toBe(-250)
+    expect(op.netAll).toBe(350)
+
+    const wo = t.biz.find((b) => b.biz === '다. 예배운영')!
+    expect(wo.net[1]).toBe(5000)
+  })
+
+  it('목록에 있는 사업은 거래가 없어도 줄이 남는다', () => {
+    const t = totalOf([row({ biz: '가. 운영비', ym: 1, amt: 10 })], BIZ)
+    expect(t.biz.map((b) => b.biz)).toEqual(BIZ)
+  })
+
+  it('목록에 없는 사업은 뒤에 붙는다', () => {
+    const t = totalOf([row({ biz: '마. 새사업', ym: 1, amt: 10 })], BIZ)
+    expect(t.biz.map((b) => b.biz)).toEqual([...BIZ, '마. 새사업'])
+  })
+
+  it('사업이 비어 있으면 따로 모으고 세어 둔다', () => {
+    const t = totalOf([row({ ym: 1, amt: 10 }), row({ ym: 2, amt: 20 })], BIZ)
+    expect(t.noBiz).toBe(2)
+    expect(t.biz.find((b) => b.biz === '(사업 없음)')!.netAll).toBe(30)
+  })
+
+  /* 이동을 세면 들어온 돈과 나간 돈이 둘 다 부풀어 오른다.
+     통장 사이를 오갔을 뿐 기관 밖으로 나간 돈이 아니다. */
+  it('통장 이동은 안 센다', () => {
+    const t = totalOf(
+      [
+        row({ biz: '가. 운영비', ym: 1, dir: 'in', amt: 1000 }),
+        row({ biz: '가. 운영비', ym: 1, dir: 'move', amt: 900, to: 'b2' }),
+      ],
+      BIZ,
+    )
+    expect(t.inAll).toBe(1000)
+    expect(t.outAll).toBe(0)
+    expect(t.netAll).toBe(1000)
+  })
+
+  it('달이 없는 줄은 빼고 센다', () => {
+    const t = totalOf(
+      [
+        row({ biz: '가. 운영비', ym: 1, amt: 100 }),
+        row({ biz: '가. 운영비', on: '' as never, amt: 999 }),
+      ],
+      BIZ,
+    )
+    expect(t.inAll).toBe(100)
+  })
+
+  it('월 누계는 1 월부터 쌓아 올린다', () => {
+    const t = totalOf(
+      [
+        row({ biz: '가. 운영비', ym: 1, dir: 'in', amt: 1000 }),
+        row({ biz: '가. 운영비', ym: 2, dir: 'out', amt: 300 }),
+        row({ biz: '가. 운영비', ym: 4, dir: 'out', amt: 200 }),
+      ],
+      BIZ,
+    )
+    expect(t.net.slice(0, 5)).toEqual([1000, -300, 0, -200, 0])
+    expect(t.running.slice(0, 5)).toEqual([1000, 700, 700, 500, 500])
+    /* 마지막 달의 누계가 통째로 더한 값과 같아야 한다. */
+    expect(t.running[11]).toBe(t.netAll)
+  })
+
+  /* 시트의 월 누계는 이월금액에서 출발한다. 그래야 마지막 달 누계가
+     통장 잔액 합계와 같아지고, 그게 장부와 통장이 맞는지 보는 눈이 된다. */
+  it('월 누계는 이월금액에서 출발한다', () => {
+    const rows = [
+      row({ biz: '가. 운영비', ym: 1, dir: 'out', amt: 300 }),
+      row({ biz: '가. 운영비', ym: 2, dir: 'in', amt: 100 }),
+    ]
+    const t = totalOf(rows, BIZ, 1000)
+    expect(t.opening).toBe(1000)
+    expect(t.running.slice(0, 3)).toEqual([700, 800, 800])
+    /* 마지막 달 누계 = 이월 + 한 해 수지 */
+    expect(t.running[11]).toBe(1000 + t.netAll)
+  })
+
+  it('이월을 안 주면 0 에서 출발한다', () => {
+    const t = totalOf([row({ biz: '가. 운영비', ym: 1, dir: 'in', amt: 50 })], BIZ)
+    expect(t.opening).toBe(0)
+    expect(t.running[0]).toBe(50)
+  })
+
+  it('빈 장부에서도 터지지 않는다', () => {
+    const t = totalOf([], BIZ)
+    expect(t.netAll).toBe(0)
+    expect(t.running.every((x) => x === 0)).toBe(true)
+    expect(lastMonth(t)).toBe(0)
+  })
+
+  it('값이 있는 마지막 달을 알려준다', () => {
+    const t = totalOf(
+      [
+        row({ biz: '가. 운영비', ym: 1, amt: 10 }),
+        row({ biz: '다. 예배운영', ym: 7, amt: 10 }),
+      ],
+      BIZ,
+    )
+    expect(lastMonth(t)).toBe(7)
+  })
+
+  /* 시트 총괄이 날짜가 아니라 월별 칸으로 묶는다는 것을 지키는 줄.
+     이게 깨지면 ERP 와 시트 숫자가 조용히 어긋난다. */
+  it('날짜가 아니라 귀속 월로 묶는다', () => {
+    const t = totalOf(
+      [
+        /* 4 월 행사비인데 3 월에 미리 나갔다 */
+        row({ biz: '다. 예배운영', on: '2026-03-12', ym: 4, dir: 'out', amt: 700 }),
+        /* 정산은 6 월에 들어왔다 */
+        row({ biz: '다. 예배운영', on: '2026-06-03', ym: 4, dir: 'in', amt: 1000 }),
+      ],
+      BIZ,
+    )
+    const wo = t.biz.find((b) => b.biz === '다. 예배운영')!
+    expect(wo.net[3]).toBe(300)
+    expect(wo.net[2]).toBe(0)
+    expect(wo.net[5]).toBe(0)
+  })
+
+  it('사업 넷이 섞여도 합계와 누계가 맞는다', () => {
+    const rows: LedRowFull[] = [
+      row({ biz: '가. 운영비', ym: 1, dir: 'in', amt: 500 }),
+      row({ biz: '가. 운영비', ym: 1, dir: 'out', amt: 200 }),
+      row({ biz: '나. 컨테이너', ym: 1, dir: 'out', amt: 60 }),
+      row({ biz: '다. 예배운영', ym: 2, dir: 'in', amt: 240 }),
+      row({ biz: '다. 예배운영', ym: 2, dir: 'out', amt: 120 }),
+      row({ biz: '라. 사업비', ym: 2, dir: 'in', amt: 550 }),
+      row({ biz: '라. 사업비', ym: 2, dir: 'out', amt: 550 }),
+    ]
+    const t = totalOf(rows, BIZ)
+    expect(t.net[0]).toBe(240)
+    expect(t.net[1]).toBe(120)
+    expect(t.inAll).toBe(1290)
+    expect(t.outAll).toBe(930)
+    expect(t.netAll).toBe(360)
+    expect(t.running[1]).toBe(360)
+  })
+})

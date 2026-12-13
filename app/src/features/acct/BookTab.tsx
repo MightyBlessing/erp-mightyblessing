@@ -108,7 +108,7 @@ export function BookTab({ canEdit }: { canEdit: boolean }) {
       {canEdit && draft ? (
         <section className="card">
           <h2>{draft.id ? '거래 고치기' : '거래 넣기'}</h2>
-          <div className="row3">
+          <div className="row4">
             <div className="field">
               <label htmlFor="ldOn">날짜</label>
               <input
@@ -117,6 +117,29 @@ export function BookTab({ canEdit }: { canEdit: boolean }) {
                 value={draft.on ?? today()}
                 onChange={(e) => setDraft({ ...draft, on: e.target.value })}
               />
+            </div>
+            <div className="field">
+              <label htmlFor="ldYm">귀속 월</label>
+              <select
+                id="ldYm"
+                value={draft.ym ?? ''}
+                onChange={(e) =>
+                  setDraft({
+                    ...draft,
+                    ym: e.target.value ? Number(e.target.value) : undefined,
+                  })
+                }
+              >
+                <option value="">날짜의 달</option>
+                {Array.from({ length: 12 }, (_, k) => k + 1).map((m) => (
+                  <option key={m} value={m}>
+                    {m}월
+                  </option>
+                ))}
+              </select>
+              {/* 총괄표가 이 칸으로 묶는다. 4 월 행사비를 3 월에 미리
+                  보내는 일이 잦아서, 날짜와 다른 달을 고를 수 있어야 한다. */}
+              <span className="gradefee">총괄에서 셀 달</span>
             </div>
             <div className="field">
               <label htmlFor="ldDir">구분</label>

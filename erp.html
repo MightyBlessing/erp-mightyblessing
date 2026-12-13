@@ -3405,7 +3405,9 @@ try{
      입금 298,000 으로 들어간다. 보이는 숫자는 같고 잔액만 맞아진다. */
   /* 장부를 쓸 수 있는 사람. 지급 처리를 하는 건 회계인데 고치는 건
      관리자만 되면, 잘못 들어간 줄을 정작 적은 사람이 못 고친다. */
-  function ledEditable(){ return myRole()==='accounting'||S.me.canEdit; }
+  /* 대표가 빠져 있었다. 결재는 대표가 마지막에 하는데 정작 장부에는
+     손을 못 댔다 — 숫자가 틀린 걸 찾아낸 사람이 고칠 수 없는 구조였다. */
+  function ledEditable(){ var r=myRole(); return r==='accounting'||r==='ceo'||S.me.canEdit; }
 
   function bankList(){
     return Object.keys(S.banks).map(function(k){

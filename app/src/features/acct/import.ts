@@ -123,6 +123,15 @@ export function ymd(s: string): string {
   return ''
 }
 
+/** '7월' · '7' · '7.0' → 7. 못 읽으면 0.
+ *  시트의 「월별」 칸은 xlsx 를 거치면 '7.0' 으로 온다. */
+export function monthNo(s: string): number {
+  const m = /^\s*(\d{1,2})(\.0+)?\s*월?\s*$/.exec(s)
+  if (!m) return 0
+  const n = Number(m[1])
+  return n >= 1 && n <= 12 ? n : 0
+}
+
 /** '1,980,940' · '-5000000' · '20,000원' → 숫자. 못 읽으면 null. */
 export function money(s: string): number | null {
   const t = s.replace(/[,\s₩원]/g, '')
@@ -146,6 +155,8 @@ interface Raw {
   way: string
   adv: string
   note: string
+  /** 귀속 월 (1~12). 시트의 「월별」 칸. 못 읽으면 0. */
+  ym: number
   /** 들어오고 나간 방향까지 더한 금액. 이동 짝을 맞출 때 쓴다. */
   signed: number
   err?: string
@@ -157,6 +168,9 @@ function cut(text: string): string[][] {
     .map((l) => l.split('\t'))
     .filter((c) => c.some((x) => x.trim() !== ''))
 }
+
+/** 월별 칸이 비었을 때 쓸 값. 날짜의 달로 본다. */
+const monthOf = (on: string) => Number(on.slice(5, 7)) || 0
 
 /** 「통장이동1」처럼 이동이라고 적힌 줄인가. */
 const isMove = (memo: string) => /^통장\s*이동/.test(memo.trim())
@@ -200,6 +214,7 @@ export function parseSheet(
       way: at(c, 'way'),
       adv: at(c, 'adv'),
       note: at(c, 'note'),
+      ym: monthNo(at(c, 'month')),
       signed: (dir === '출금' ? -1 : 1) * (amt ?? 0),
     }
     if (!r.seq) r.err = '순번이 비어 있습니다'
@@ -287,6 +302,7 @@ export function parseSheet(
         bank: fb,
         to: tb,
         src: `sheet:${seq}`,
+        ym: from.ym || monthOf(from.on),
         biz: from.biz,
         item: from.item,
         party: from.party,
@@ -334,6 +350,7 @@ export function parseSheet(
         amt: Math.abs(r.signed),
         bank: bankId.get(tidy(r.bank))!,
         src: `sheet:${r.seq}`,
+        ym: r.ym || monthOf(r.on),
         biz: r.biz,
         item: r.item,
         party: r.party,

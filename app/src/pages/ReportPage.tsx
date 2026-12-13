@@ -2,9 +2,13 @@ import { Navigate, useParams, useSearchParams } from 'react-router-dom'
 import { useCollection } from '../hooks/useCollection'
 import { reportTabs, paths, type ReportTab } from '../routes/paths'
 import { whRows, whPeople, whDue } from '../features/report/withholding'
-import { filterLedger, sumLedger, ledgerMonths, type LedRowFull } from '../features/acct/ledger'
-import { won, thisMonth } from '../features/format'
-import type { MbEvent, Person } from '../types/db'
+import {
+  filterLedger, sumLedger, ledgerMonths, bankBalance, type LedRowFull,
+} from '../features/acct/ledger'
+import { totalOf, lastMonth, type ByMonth } from '../features/report/total'
+import { useLists } from '../features/conf/lists'
+import { won, thisMonth, num } from '../features/format'
+import type { Bank, MbEvent, Person } from '../types/db'
 
 export function ReportPage() {
   const { tab } = useParams<{ tab: string }>()
@@ -14,8 +18,202 @@ export function ReportPage() {
 
   return (
     <div className="stack">
-      {t === 'pl' ? <PlTab /> : <WhTab />}
+      {t === 'total' ? <TotalTab /> : null}
+      {t === 'pl' ? <PlTab /> : null}
+      {t === 'wh' ? <WhTab /> : null}
     </div>
+  )
+}
+
+/* ── 총괄 ──
+   회계 시트의 「2026년」 탭과 같은 표다. 사업별 입금·출금을 달로
+   늘어놓고 맨 아래에 월 누계를 깐다. 묶는 기준은 날짜가 아니라
+   귀속 월이다 — 까닭은 features/report/total.ts 에 적어 두었다. */
+
+/* 사업 이름과 입금·출금 딱지는 줄바꿈을 막는다. 안 막으면 달 칸이
+   가로를 다 가져가서 「가. 운영비」가 글자마다 줄이 바뀐다. */
+const NAME = { fontWeight: 600, verticalAlign: 'top', whiteSpace: 'nowrap' } as const
+const LBL = { color: 'var(--muted)', whiteSpace: 'nowrap' } as const
+
+/** 0 은 점 하나로. 빈 칸이 수십 개면 숫자가 안 읽힌다. */
+function cell(n: number) {
+  if (!n) return <span style={{ color: 'var(--faint)' }}>·</span>
+  return (
+    <span style={{ color: n < 0 ? 'var(--bad)' : undefined }}>{won(n)}</span>
+  )
+}
+
+function Cells({ v, upto }: { v: ByMonth; upto: number }) {
+  return (
+    <>
+      {v.slice(0, upto).map((x, k) => (
+        <td key={k} className="num">
+          {cell(x)}
+        </td>
+      ))}
+    </>
+  )
+}
+
+/* 이월금액은 옛 앱이 open, 새 앱이 opening 으로 적었다. 둘 다 읽는다 —
+   bankBalance 도 같은 식이다. 한쪽만 읽으면 잔액이 조용히 0 이 된다. */
+type BankOpen = Bank & { open?: number }
+
+function TotalTab() {
+  const { rows: ledger } = useCollection<LedRowFull>('ledger')
+  const { rows: banks } = useCollection<Bank>('banks')
+  const lists = useLists()
+  /* 누계는 이월금액에서 출발한다. 그래야 마지막 달 누계가 통장 잔액
+     합계와 같아지고, 둘이 다르면 어디가 어긋났는지 바로 보인다. */
+  const opening = banks.reduce(
+    (a, b) => a + num((b as BankOpen).open ?? b.opening, 0),
+    0,
+  )
+  const bal = banks.map((b) => ({ b, v: bankBalance(b, b.id, ledger) }))
+  const balAll = bal.reduce((a, x) => a + x.v, 0)
+  const t = totalOf(ledger, lists.biz, opening)
+  const upto = Math.max(lastMonth(t), 1)
+
+  if (!ledger.length) {
+    return (
+      <section className="card">
+        <div className="empty">
+          <strong>아직 볼 게 없습니다</strong>
+          장부에 거래가 쌓이면 사업별로 한 해가 한 장에 들어옵니다.
+        </div>
+      </section>
+    )
+  }
+
+  const head = Array.from({ length: upto }, (_, k) => k + 1)
+
+  return (
+    <>
+      <section className="card">
+        <h2>
+          총괄
+          <span className="gradefee" style={{ marginLeft: 8 }}>
+            회계 시트 「2026년」 탭과 같은 표입니다
+          </span>
+        </h2>
+        <div className="scroll">
+          <table>
+            <thead>
+              <tr>
+                <th style={NAME}>사업</th>
+                <th style={LBL} />
+                <th className="num">합계</th>
+                {head.map((m) => (
+                  <th key={m} className="num">
+                    {m}월
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {t.biz.map((b) => (
+                <Biz key={b.biz} b={b} upto={upto} />
+              ))}
+              <tr>
+                <th colSpan={2} style={{ whiteSpace: 'nowrap' }}>합계</th>
+                <th className="num" style={{ color: t.netAll < 0 ? 'var(--bad)' : undefined }}>
+                  {won(t.netAll)}
+                </th>
+                {t.net.slice(0, upto).map((x, k) => (
+                  <th key={k} className="num">
+                    {cell(x)}
+                  </th>
+                ))}
+              </tr>
+              <tr>
+                {/* 누계 칸에는 합계를 안 적는다. 그 달까지 쌓인 값이라
+                    「합계」라는 말이 안 맞는다. 대신 출발점을 적어 둔다. */}
+                <td colSpan={2} style={LBL}>
+                  월 누계
+                </td>
+                {/* 출발점은 칸에 안 적는다. 「14,000,000원부터」 같은 글이
+                    들어가면 그 칸이 넓어져서 달 칸이 밀린다. 밑에 적는다. */}
+                <td />
+                <Cells v={t.running} upto={upto} />
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        {t.noBiz ? (
+          <p className="hint" style={{ marginTop: 8 }}>
+            사업명이 비어 있는 줄이 {t.noBiz}개 있습니다. 「(사업 없음)」에 모아
+            두었습니다 — 장부에서 사업명을 채우면 제자리로 갑니다.
+          </p>
+        ) : null}
+        <p className="hint" style={{ marginTop: 8 }}>
+          월 누계는 통장 이월금액 합계 {won(t.opening)}에서 출발합니다. 달은
+          거래가 일어난 날이 아니라 그 돈이 속한 달(장부의 「귀속 월」)로
+          묶습니다. 통장 이동은 수입도 지출도 아니라 빼고 셉니다. 환불처럼
+          금액이 마이너스인 줄은 반대쪽으로 넘겨서 셉니다 — 시트는 적힌
+          칸에 음수로 두기 때문에, 입금·출금 칸 하나하나는 시트와 다를 수
+          있지만 합계와 누계는 같습니다.
+        </p>
+      </section>
+
+      <section className="card">
+        <h2>통장 잔액</h2>
+        <table>
+          <tbody>
+            {bal.map(({ b, v }) => (
+              <tr key={b.id}>
+                <td style={{ whiteSpace: 'nowrap' }}>{b.name}</td>
+                <td style={{ color: 'var(--muted)' }}>{b.no ?? ''}</td>
+                <td className="num">{won(v)}</td>
+              </tr>
+            ))}
+            <tr>
+              <th colSpan={2}>합계</th>
+              <th className="num">{won(balAll)}</th>
+            </tr>
+          </tbody>
+        </table>
+        {/* 둘이 다르면 장부 어딘가가 통장과 어긋난 것이다. 맞을 때는
+            굳이 말하지 않는다 — 늘 뜨는 글은 읽히지 않는다. */}
+        {balAll === t.running[Math.max(upto - 1, 0)] ? null : (
+          <p className="hint" style={{ marginTop: 8, color: 'var(--bad)' }}>
+            월 누계의 마지막 값({won(t.running[Math.max(upto - 1, 0)])})과 통장
+            잔액 합계({won(balAll)})가 다릅니다. 통장의 이월금액이나 장부 줄
+            어딘가가 어긋나 있습니다.
+          </p>
+        )}
+      </section>
+    </>
+  )
+}
+
+function Biz({ b, upto }: { b: ReturnType<typeof totalOf>['biz'][number]; upto: number }) {
+  return (
+    <>
+      <tr>
+        <td rowSpan={3} style={NAME}>
+          {b.biz}
+        </td>
+        <td style={LBL}>입금</td>
+        <td className="num">{cell(b.inAll)}</td>
+        <Cells v={b.inSum} upto={upto} />
+      </tr>
+      <tr>
+        <td style={LBL}>출금</td>
+        <td className="num">{cell(b.outAll)}</td>
+        <Cells v={b.outSum} upto={upto} />
+      </tr>
+      <tr>
+        <td style={{ ...LBL, color: undefined, fontWeight: 600 }}>합계</td>
+        <td className="num" style={{ fontWeight: 600 }}>
+          {cell(b.netAll)}
+        </td>
+        {b.net.slice(0, upto).map((x, k) => (
+          <td key={k} className="num" style={{ fontWeight: 600 }}>
+            {cell(x)}
+          </td>
+        ))}
+      </tr>
+    </>
   )
 }
 

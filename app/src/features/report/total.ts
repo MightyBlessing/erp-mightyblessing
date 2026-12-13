@@ -1,0 +1,146 @@
+/* ─── 총괄표 ───
+   회계 시트의 「2026년」 탭을 그대로 옮긴 것이다. 사업별로 들어온 돈과
+   나간 돈을 1~12 월로 늘어놓고, 맨 아래에 월 누계를 깐다.
+
+   묶는 기준은 날짜가 아니라 「귀속 월」(LedgerRow.ym)이다. 둘은 자주
+   다르다 — 4 월 행사비를 3 월에 미리 보내고 6 월에 정산받는다. 날짜로
+   묶으면 그 행사의 수지가 세 달에 흩어져서, 한 달도 맞는 달이 없다.
+   시트가 월별 칸으로 묶는 이유가 그것이고, 숫자가 시트와 맞아야
+   회계 담당이 ERP 를 믿는다.
+
+   화면에서 떼어내 둔 건 잔액과 같은 이유다 — 총괄이 틀리면 한참 뒤에
+   들킨다. 테스트가 붙어 있어야 한다. */
+
+import { num } from '../settle/compute'
+import type { LedRowFull } from '../acct/ledger'
+
+/** 1 월이 0 번. 열두 칸. */
+export type ByMonth = number[]
+
+export const MONTHS = 12
+
+const zero = (): ByMonth => Array.from({ length: MONTHS }, () => 0)
+
+/** 그 줄이 속한 달 (1~12). ym 이 비었으면 날짜의 달로 본다. */
+export function rowMonth(r: LedRowFull): number {
+  const m = num(r.ym, 0)
+  if (m >= 1 && m <= MONTHS) return m
+  return Number(String(r.on ?? '').slice(5, 7)) || 0
+}
+
+export interface BizTotal {
+  biz: string
+  inSum: ByMonth
+  outSum: ByMonth
+  /** 입금 − 출금 */
+  net: ByMonth
+  inAll: number
+  outAll: number
+  netAll: number
+}
+
+export interface Total {
+  biz: BizTotal[]
+  /** 사업 전부를 합친 달별 수지 */
+  net: ByMonth
+  /** 통장 이월금액에서 출발해 그 달까지 쌓은 값.
+   *  마지막 달의 누계가 통장 잔액 합계와 같아야 한다 — 안 맞으면
+   *  장부 어딘가가 통장과 어긋난 것이다. 시트의 「월 누계」도 이것이다. */
+  running: ByMonth
+  /** 누계의 출발점. 통장들의 이월금액 합. */
+  opening: number
+  inAll: number
+  outAll: number
+  netAll: number
+  /** 어느 사업에도 안 들어간 줄 수. 0 이 아니면 화면에서 알려준다. */
+  noBiz: number
+}
+
+/** 사업 이름 순서는 불러온 목록을 따른다. 목록에 없는 사업이 장부에
+ *  있으면 뒤에 붙인다 — 숫자를 조용히 빠뜨리는 것보다 낫다. */
+export function totalOf(
+  rows: Iterable<LedRowFull>,
+  bizList: string[],
+  opening = 0,
+): Total {
+  const order: string[] = [...bizList]
+  const acc = new Map<string, { i: ByMonth; o: ByMonth }>()
+  const get = (b: string) => {
+    let v = acc.get(b)
+    if (!v) {
+      v = { i: zero(), o: zero() }
+      acc.set(b, v)
+      if (!order.includes(b)) order.push(b)
+    }
+    return v
+  }
+  for (const b of order) get(b)
+
+  let noBiz = 0
+  for (const r of rows) {
+    /* 통장 이동은 수입도 지출도 아니다. 두 통장을 오갔을 뿐이라
+       여기 넣으면 들어온 돈과 나간 돈이 둘 다 부풀어 오른다. */
+    if (r.dir === 'move') continue
+    const m = rowMonth(r)
+    if (m < 1 || m > MONTHS) continue
+    const biz = String(r.biz ?? '').trim()
+    if (!biz) noBiz++
+    const v = get(biz || '(사업 없음)')
+    const a = num(r.amt, 0)
+    if (r.dir === 'in') v.i[m - 1] += a
+    else v.o[m - 1] += a
+  }
+
+  const biz: BizTotal[] = order.map((b) => {
+    const v = acc.get(b)!
+    const net = v.i.map((x, k) => x - v.o[k])
+    return {
+      biz: b,
+      inSum: v.i,
+      outSum: v.o,
+      net,
+      inAll: sum(v.i),
+      outAll: sum(v.o),
+      netAll: sum(net),
+    }
+  })
+
+  const net = zero()
+  for (const b of biz) for (let k = 0; k < MONTHS; k++) net[k] += b.net[k]
+
+  const running = zero()
+  let acc2 = opening
+  for (let k = 0; k < MONTHS; k++) {
+    acc2 += net[k]
+    running[k] = acc2
+  }
+
+  return {
+    biz,
+    net,
+    running,
+    opening,
+    inAll: biz.reduce((a, b) => a + b.inAll, 0),
+    outAll: biz.reduce((a, b) => a + b.outAll, 0),
+    netAll: sum(net),
+    noBiz,
+  }
+}
+
+function sum(a: ByMonth): number {
+  let n = 0
+  for (const x of a) n += x
+  return n
+}
+
+/** 장부에 값이 있는 마지막 달. 아무것도 없으면 0.
+ *  12 월까지 빈 칸을 늘어놓으면 가로로 넘쳐서 읽기 어렵다. */
+export function lastMonth(t: Total): number {
+  let last = 0
+  for (const b of t.biz) {
+    for (let k = 0; k < MONTHS; k++) {
+      if (b.inSum[k] || b.outSum[k]) last = Math.max(last, k + 1)
+    }
+  }
+  return last
+}
