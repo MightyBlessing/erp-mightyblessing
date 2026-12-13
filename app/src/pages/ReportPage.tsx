@@ -6,7 +6,9 @@ import { whRows, whPeople, whDue } from '../features/report/withholding'
 import {
   filterLedger, sumLedger, ledgerMonths, bankBalance, type LedRowFull,
 } from '../features/acct/ledger'
-import { totalOf, lastMonth, type ByMonth } from '../features/report/total'
+import {
+  totalOf, lastMonth, type ByMonth, type GroupTotal,
+} from '../features/report/total'
 import { useLists } from '../features/conf/lists'
 import { won, thisMonth, num } from '../features/format'
 import type { Bank, MbEvent, Person } from '../types/db'
@@ -51,6 +53,22 @@ const BIZBTN = {
 const ITEM = {
   paddingLeft: 18,
   color: 'var(--muted)',
+  whiteSpace: 'nowrap',
+} as const
+/* 행사 밑의 항목은 한 칸 더 들인다. 들여쓰기가 같으면 행사와 항목이
+   같은 층으로 보여서, 매출이 행사 하나인 줄 안다. */
+const SUBITEM = {
+  paddingLeft: 36,
+  color: 'var(--faint)',
+  whiteSpace: 'nowrap',
+} as const
+const GRPBTN = {
+  border: 0,
+  background: 'transparent',
+  font: 'inherit',
+  color: 'inherit',
+  cursor: 'pointer',
+  padding: 0,
   whiteSpace: 'nowrap',
 } as const
 
@@ -205,6 +223,45 @@ function TotalTab() {
   )
 }
 
+function Grp({ g, upto }: { g: GroupTotal; upto: number }) {
+  const [open, setOpen] = useState(false)
+  const kids = g.items.length
+  return (
+    <>
+      <tr>
+        <td colSpan={2} style={ITEM}>
+          {kids ? (
+            <button
+              type="button"
+              onClick={() => setOpen((v) => !v)}
+              style={GRPBTN}
+              aria-expanded={open}
+              title="항목 펴고 접기"
+            >
+              <span style={{ fontSize: 10 }}>{open ? '▾' : '▸'}</span> {g.group}
+            </button>
+          ) : (
+            g.group
+          )}
+        </td>
+        <td className="num">{cell(g.netAll)}</td>
+        <Cells v={g.net} upto={upto} />
+      </tr>
+      {open
+        ? g.items.map((it) => (
+            <tr key={it.item}>
+              <td colSpan={2} style={SUBITEM}>
+                {it.item}
+              </td>
+              <td className="num">{cell(it.netAll)}</td>
+              <Cells v={it.net} upto={upto} />
+            </tr>
+          ))
+        : null}
+    </>
+  )
+}
+
 function Biz({ b, upto }: { b: ReturnType<typeof totalOf>['biz'][number]; upto: number }) {
   /* 세부항목은 접어 둔다. 「가. 운영비」만 해도 열두 가지라
      다 펴 두면 사업 네 줄을 찾는 데 화면을 한참 내려야 한다. */
@@ -248,16 +305,14 @@ function Biz({ b, upto }: { b: ReturnType<typeof totalOf>['biz'][number]; upto: 
       </tr>
       {/* 세부항목 줄은 입금·출금을 따로 적지 않고 수지만 적는다.
           항목 하나에 세 줄씩이면 운영비만 서른여섯 줄이 된다.
-          항목 수지를 다 더하면 바로 위의 사업 합계와 같다. */}
+          항목 수지를 다 더하면 바로 위의 사업 합계와 같다.
+
+          시트의 「다. 예배운영」 탭처럼 행사로 한 번 더 묶는다.
+          안 묶으면 행사 스무 개의 항목 여든 줄이 한꺼번에 쏟아지고,
+          한 행사가 얼마를 남겼는지는 거기서 직접 더해야 한다. */}
       {open
-        ? b.items.map((it) => (
-            <tr key={it.item}>
-              <td colSpan={2} style={ITEM}>
-                {it.item}
-              </td>
-              <td className="num">{cell(it.netAll)}</td>
-              <Cells v={it.net} upto={upto} />
-            </tr>
+        ? b.groups.map((g) => (
+            <Grp key={g.group} g={g} upto={upto} />
           ))
         : null}
     </>

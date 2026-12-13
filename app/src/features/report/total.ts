@@ -41,6 +41,23 @@ export interface ItemTotal {
   netAll: number
 }
 
+/** 세부항목을 한 번 더 묶은 것. 시트의 「다. 예배운영」 탭이 그렇다 —
+ *  행사명으로 묶고 그 밑에 매출·공연비·운영비·주최측이 달린다.
+ *  장부의 세부항목은 「260424_THESENT26_매출」처럼 한 칸에 붙어
+ *  들어오므로, 마지막 밑줄에서 끊어 행사와 항목으로 나눈다.
+ *  밑줄이 없는 「기타회비」 같은 항목은 묶을 게 없으니 혼자 선다. */
+export interface GroupTotal {
+  group: string
+  /** 이 묶음 밑의 항목들. 묶을 게 없으면 빈 배열이다. */
+  items: ItemTotal[]
+  inSum: ByMonth
+  outSum: ByMonth
+  net: ByMonth
+  inAll: number
+  outAll: number
+  netAll: number
+}
+
 export interface BizTotal {
   biz: string
   inSum: ByMonth
@@ -52,6 +69,8 @@ export interface BizTotal {
   netAll: number
   /** 세부항목별로 쪼갠 것. 이름순. 합치면 이 사업의 수치와 같다. */
   items: ItemTotal[]
+  /** 세부항목을 행사(또는 사업 단위)로 한 번 더 묶은 것. */
+  groups: GroupTotal[]
 }
 
 export interface Total {
@@ -133,6 +152,7 @@ export function totalOf(
       outAll: sum(v.o),
       netAll: sum(net),
       items: itemsOf(v.items),
+      groups: groupsOf(itemsOf(v.items)),
     }
   })
 
@@ -179,6 +199,55 @@ function itemsOf(m: Map<string, { i: ByMonth; o: ByMonth }>): ItemTotal[] {
       net,
       inAll: sum(v.i),
       outAll: sum(v.o),
+      netAll: sum(net),
+    }
+  })
+}
+
+/** 「260424_THESENT26_매출」 → ['260424_THESENT26', '매출'].
+ *  밑줄이 없으면 null — 묶을 것이 없다는 뜻이다. */
+export function splitItem(item: string): [string, string] | null {
+  const i = item.lastIndexOf('_')
+  if (i <= 0 || i === item.length - 1) return null
+  return [item.slice(0, i), item.slice(i + 1)]
+}
+
+/** 항목을 행사별로 묶는다. 묶음 순서와 그 안의 항목 순서는
+ *  둘 다 이름순이다 — 행사 코드가 날짜로 시작해서 시간순으로 선다. */
+function groupsOf(items: ItemTotal[]): GroupTotal[] {
+  const order: string[] = []
+  const acc = new Map<string, ItemTotal[]>()
+  for (const it of items) {
+    const sp = splitItem(it.item)
+    const key = sp ? sp[0] : it.item
+    if (!acc.has(key)) {
+      acc.set(key, [])
+      order.push(key)
+    }
+    /* 밑줄이 없는 항목은 그 자체가 묶음이다. 자식으로 한 번 더
+       달면 「기타회비 > 기타회비」가 되어 읽는 사람이 한 번 멈춘다. */
+    if (sp) acc.get(key)!.push({ ...it, item: sp[1] })
+  }
+  return order.map((group) => {
+    const kids = acc.get(group)!
+    const self = items.filter((it) => (splitItem(it.item)?.[0] ?? it.item) === group)
+    const inSum = zero()
+    const outSum = zero()
+    for (const it of self) {
+      for (let k = 0; k < MONTHS; k++) {
+        inSum[k] += it.inSum[k]
+        outSum[k] += it.outSum[k]
+      }
+    }
+    const net = inSum.map((x, k) => x - outSum[k])
+    return {
+      group,
+      items: kids,
+      inSum,
+      outSum,
+      net,
+      inAll: sum(inSum),
+      outAll: sum(outSum),
       netAll: sum(net),
     }
   })

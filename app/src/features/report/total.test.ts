@@ -2,7 +2,7 @@
    모양만 시트와 같게 두면 총괄이 맞는지는 똑같이 확인된다. */
 
 import { describe, it, expect } from 'vitest'
-import { totalOf, rowMonth, lastMonth, NO_ITEM } from './total'
+import { totalOf, rowMonth, lastMonth, splitItem, NO_ITEM } from './total'
 import type { LedRowFull } from '../acct/ledger'
 
 const BIZ = ['가. 운영비', '나. 컨테이너', '다. 예배운영', '라. 사업비']
@@ -267,5 +267,69 @@ describe('세부항목', () => {
     )
     const names = t.biz.find((b) => b.biz === '나. 컨테이너')!.items.map((i) => i.item)
     expect(names).toEqual(['관리비', '월세', '자재비'])
+  })
+})
+
+describe('행사별 묶음', () => {
+  /* 시트의 「다. 예배운영」 탭은 행사명으로 묶고 그 밑에 매출·공연비
+     같은 항목을 단다. 장부에는 한 칸에 붙어 들어온다. */
+  it('마지막 밑줄에서 행사와 항목으로 끊는다', () => {
+    expect(splitItem('260424_THESENT26_매출')).toEqual([
+      '260424_THESENT26',
+      '매출',
+    ])
+    expect(splitItem('LT_경비(매입)')).toEqual(['LT', '경비(매입)'])
+    expect(splitItem('기타회비')).toBe(null)
+    expect(splitItem('_앞이빈것')).toBe(null)
+    expect(splitItem('뒤가빈것_')).toBe(null)
+  })
+
+  it('같은 행사의 항목이 한 묶음으로 선다', () => {
+    const t = totalOf(
+      [
+        row({ biz: '다. 예배운영', item: '260101_가행사_매출', ym: 1, dir: 'in', amt: 900 }),
+        row({ biz: '다. 예배운영', item: '260101_가행사_공연비', ym: 1, dir: 'out', amt: 400 }),
+        row({ biz: '다. 예배운영', item: '260101_가행사_운영비', ym: 2, dir: 'out', amt: 100 }),
+        row({ biz: '다. 예배운영', item: '260202_나행사_매출', ym: 2, dir: 'in', amt: 300 }),
+      ],
+      BIZ,
+    )
+    const g = t.biz.find((b) => b.biz === '다. 예배운영')!.groups
+    expect(g.map((x) => x.group)).toEqual(['260101_가행사', '260202_나행사'])
+    expect(g[0].items.map((x) => x.item)).toEqual(['공연비', '매출', '운영비'])
+    expect(g[0].inAll).toBe(900)
+    expect(g[0].outAll).toBe(500)
+    expect(g[0].netAll).toBe(400)
+    expect(g[0].net[0]).toBe(500)
+    expect(g[0].net[1]).toBe(-100)
+  })
+
+  it('묶음을 다 더하면 사업 합계와 같다', () => {
+    const t = totalOf(
+      [
+        row({ biz: '다. 예배운영', item: '260101_가행사_매출', ym: 1, dir: 'in', amt: 900 }),
+        row({ biz: '다. 예배운영', item: '260101_가행사_공연비', ym: 1, dir: 'out', amt: 400 }),
+        row({ biz: '다. 예배운영', item: '260202_나행사_매출', ym: 2, dir: 'in', amt: 300 }),
+        row({ biz: '다. 예배운영', item: '기타', ym: 3, dir: 'out', amt: 50 }),
+      ],
+      BIZ,
+    )
+    const b = t.biz.find((x) => x.biz === '다. 예배운영')!
+    for (let k = 0; k < 12; k++) {
+      expect(b.groups.reduce((a, g) => a + g.net[k], 0)).toBe(b.net[k])
+    }
+    expect(b.groups.reduce((a, g) => a + g.inAll, 0)).toBe(b.inAll)
+  })
+
+  it('밑줄 없는 항목은 자식 없이 혼자 선다', () => {
+    const t = totalOf(
+      [row({ biz: '가. 운영비', item: '기타회비', ym: 1, dir: 'in', amt: 7 })],
+      BIZ,
+    )
+    const g = t.biz.find((b) => b.biz === '가. 운영비')!.groups
+    expect(g).toHaveLength(1)
+    expect(g[0].group).toBe('기타회비')
+    expect(g[0].items).toEqual([])
+    expect(g[0].inAll).toBe(7)
   })
 })
