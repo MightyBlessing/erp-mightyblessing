@@ -2294,6 +2294,7 @@ try{
         var n=docList(t[0]).length;
         return '<button type="button" data-dtab="'+t[0]+'" aria-pressed="'+(S.docTab===t[0]?'true':'false')+'">'+t[1]+'<span class="n">'+n+'</span></button>';
       }).join('')+'</div>'+
+      docSettleCard()+
       '<div class="card">'+(list.length?
         '<div class="scroll"><table><thead><tr><th>구분</th><th>제목</th><th>문서번호</th><th>수신 / 금액</th><th>담당자</th><th>상태</th><th>결재선</th><th class="num">수정</th></tr></thead><tbody>'+
         list.map(function(d){
@@ -2319,6 +2320,41 @@ try{
             '<td class="num" style="color:var(--muted)">'+esc(shortTime(d.updatedAt))+'</td></tr>';
         }).join('')+'</tbody></table></div>'
         :'<div class="empty"><strong>문서가 없습니다</strong>위 버튼으로 새 문서를 시작하세요.</div>')+'</div>';
+  }
+
+  /* ─── 정산도 결재할 것이다 ───
+     정산 결재는 events 에 있고 전자결재는 docs 에 있다. 서로 다른
+     자리에 사는 바람에, 회계가 「결재할 문서」를 열어 비어 있는 걸
+     보고 할 일이 없는 줄 알았다. 정작 정산이 자기 승인을 기다리고
+     있었다.
+     정산을 문서로 한 벌 더 만들지는 않는다. 같은 결재를 두 군데에
+     적어 두면 한쪽만 승인된 상태가 생기고, 그때 어느 쪽이 맞는지
+     아무도 모른다. 여기서는 「여기도 있다」만 알리고 행사 화면으로
+     보낸다. */
+  function docSettleCard(){
+    var tab=S.docTab, mine=tab==='todo';
+    if(tab!=='todo'&&tab!=='progress'&&tab!=='all') return '';
+    var list=(S.events||[]).filter(function(ev){
+      var st=progress(ev).status;
+      if(st==='paid'||st==='draft') return false;
+      if(!mine) return true;
+      var t=evTurn(ev);
+      return !!(t&&t.indexOf(S.me.id)>=0);
+    });
+    if(!list.length) return '';
+    return '<section class="card" style="margin-bottom:14px">'+
+      '<h2>행사 정산 <span class="pill p-pending">'+(mine?'내 차례입니다':'아직 안 끝났습니다')+'</span></h2>'+
+      '<div class="scroll"><table><thead><tr><th>행사</th><th>단계</th><th>차례</th>'+
+        '<th class="num">지급액</th></tr></thead><tbody>'+
+      list.map(function(ev){
+        var p=progress(ev), c=compute(ev), t=evTurn(ev)||[];
+        return '<tr class="rowlink" data-go="ev:'+esc(ev.id)+'">'+
+          '<td><b>'+esc(ev.name||'(이름 없음)')+'</b>'+
+            '<div style="font-size:12px;color:var(--muted)">'+esc(ev.date||'날짜 없음')+'</div></td>'+
+          '<td><span class="pill p-'+p.status+'">'+(SET_STATUS[p.status]||p.status)+'</span></td>'+
+          '<td>'+whoCell(t,'차례')+'</td>'+
+          '<td class="num">'+won(c.payTotal)+'</td></tr>';
+      }).join('')+'</tbody></table></div></section>';
   }
 
   function newDocPanel(){
