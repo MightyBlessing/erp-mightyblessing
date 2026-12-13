@@ -444,6 +444,8 @@ describe('겹치는 줄 찾기', () => {
 describe('겹친 줄의 출처', () => {
   it('사람 말로 적는다', () => {
     expect(clashFrom('ev:e1')).toBe('행사 지급')
+    expect(clashFrom('rev:e1:r1')).toBe('행사 수입')
+    expect(clashFrom('evitem:e1')).toBe('행사 세부내역')
     expect(clashFrom('doc:d1')).toBe('지출결의서')
     expect(clashFrom('')).toBe('손으로 넣은 줄')
   })

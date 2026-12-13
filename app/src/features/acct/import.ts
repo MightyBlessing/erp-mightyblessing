@@ -255,6 +255,8 @@ function findClash(row: LedgerRow, idx: Map<string, LedgerRow[]>): Clash | undef
 /** 겹친 줄이 어디서 왔는지 사람 말로. */
 export function clashFrom(src: string): string {
   if (src.startsWith('ev:')) return '행사 지급'
+  if (src.startsWith('rev:')) return '행사 수입'
+  if (src.startsWith('evitem:')) return '행사 세부내역'
   if (src.startsWith('doc:')) return '지출결의서'
   return '손으로 넣은 줄'
 }

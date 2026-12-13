@@ -16,6 +16,7 @@ import { paths } from '../routes/paths'
 import { compute, WH_RATE } from '../features/settle/compute'
 import { progress, type ApprovalRec } from '../features/settle/progress'
 import { confirmListOf } from '../features/settle/confirm'
+import { ItemsCard } from '../features/settle/ItemsCard'
 import { settleLockWhy } from '../features/settle/edit'
 import { ApprovalPanel } from '../features/settle/ApprovalPanel'
 import { addRcv, delRcv } from '../features/settle/rcv'
@@ -612,6 +613,11 @@ export function SettlePage() {
               </div>
             ) : null}
           </section>
+
+          {/* ── 회계 세부내역 ──
+              매출·공연비·운영비는 회계 시트에만 있었다. 행사를 맡은
+              사람이 자기 행사 숫자를 넣을 자리가 행사 안에 없었다. */}
+          <ItemsCard ev={cur} ro={ro} />
 
           {/* ── 정산표 ── */}
           <section className="card">

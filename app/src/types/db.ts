@@ -115,6 +115,10 @@ export interface MbEvent {
   rcvs?: Rcv[];
   /** 이 채널에서 /지출 을 치면 이 행사로 달린다 */
   slackCh?: string;
+  /** 총괄표 세부항목 앞에 붙는 행사 코드 (260523_WELOVE화해).
+   *  회계 시트에서 온 과거 줄은 ev 가 비어 있어서, 이 코드가 같은
+   *  행사라는 유일한 표시다. */
+  code?: string;
   updatedAt?: string;
   /** 지급 완료 처리한 날 */
   paidOn?: string;
