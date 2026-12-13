@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+db=$(docker run --rm -d --network none -e POSTGRES_PASSWORD=localtest postgres:17-alpine)
+trap 'docker rm -f "$db" >/dev/null' EXIT
+for i in {1..40}; do
+  docker exec "$db" pg_isready -h 127.0.0.1 -U postgres >/dev/null && break
+  sleep 1
+done
+sql(){ docker exec -i "$db" psql -X -qAt -U postgres -v ON_ERROR_STOP=1 "$@"; }
+sql -d postgres < deploy/prepare-erp-db.sql
+if sql -d postgres < deploy/prepare-erp-db.sql 2>/dev/null; then exit 1; fi
+[[ $(sql -d mb_erp -c "select count(*) from pg_roles where rolname like 'mb_erp_%' and not rolcanlogin") == 2 ]]
+{
+ echo 'SET ROLE mb_erp_migrate; CREATE TABLE schema_versions(version integer primary key,checksum text);'
+ cat server/migrations/*.sql
+ echo
+ cat deploy/erp-grants.sql
+} | sql -d mb_erp
+sql -d mb_erp <<'SQL'
+SET ROLE mb_erp_runtime;
+SELECT version FROM schema_versions;
+INSERT INTO docs(collection,id,data) VALUES ('approvals','test','{}');
+UPDATE docs SET data='{"ok":true}' WHERE id='test';
+SELECT count(*) FROM approval_history;
+SQL
+for q in "CREATE TABLE public.forbidden(id int)" "DELETE FROM schema_versions" "DELETE FROM approval_history"; do
+  if sql -d mb_erp -c "SET ROLE mb_erp_runtime; $q" 2>/dev/null; then exit 1; fi
+done
+echo 'PASS locked roles, migration, runtime checks, append-only history and DDL denial'

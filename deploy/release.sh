@@ -6,6 +6,10 @@ sha=${2:?source SHA}
 valid() { [[ $1 =~ ^sha256:[0-9a-f]{64}$ && $2 =~ ^[0-9a-f]{40}$ ]]; }
 valid "$digest" "$sha"
 cd "${ERP_DEPLOY_DIR:-/etc/mb-erp}"
+if [[ -e hold ]]; then
+  echo 'ERP deployment blocked: operator hold' >&2
+  exit 1
+fi
 set -a
 source limits.env
 set +a
@@ -24,7 +28,13 @@ if [[ -s current ]]; then
   read -r old_digest previous < current
   valid "$old_digest" "$previous"
 else
-  route=(--resolve erp.mightyblessing.com:443:127.0.0.1)
+  if [[ -n ${ERP_ALB_DNS:-} ]]; then
+    [[ $ERP_ALB_DNS =~ ^[A-Za-z0-9-]+\.ap-northeast-2\.elb\.amazonaws\.com$ ]]
+    # Keep the ERP hostname for certificate validation, SNI and the HTTP Host.
+    route=(--connect-to "erp.mightyblessing.com:443:$ERP_ALB_DNS:443")
+  else
+    route=(--resolve erp.mightyblessing.com:443:127.0.0.1)
+  fi
 fi
 check_image() {
   [[ $(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$1") == "$2" ]]
@@ -93,8 +103,13 @@ else
   [[ -z $live ]]
 fi
 python3 capacity.py before "${ids[@]+"${ids[@]}"}"
-aws ecr get-login-password --region "$AWS_REGION" | docker login --username AWS --password-stdin "${ERP_REPOSITORY%%/*}"
-docker pull "$ERP_IMAGE"
+# Do not replace a shared Docker login or retain the registry token.
+registry_config=$(mktemp -d)
+trap 'rm -rf -- "$registry_config"' EXIT
+aws ecr get-login-password --region "$AWS_REGION" | docker --config "$registry_config" login --username AWS --password-stdin "${ERP_REPOSITORY%%/*}"
+docker --config "$registry_config" pull "$ERP_IMAGE"
+rm -rf -- "$registry_config"
+trap - EXIT
 check_image "$ERP_IMAGE" "$sha"
 python3 capacity.py after "${ids[@]+"${ids[@]}"}"
 if [[ -z $previous ]]; then touch bootstrap; fi

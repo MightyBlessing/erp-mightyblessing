@@ -24,12 +24,12 @@ ERP_LOAD_SECONDS=7200 ./scripts/test-image mb-erp:local
 - ERP 전용 비공개 S3 버킷과 ECR 저장소를 만든다. 이관 계정에는 대상 버킷 목록 조회 권한도 부여한다. 런타임은 ERP 버킷의 파일 읽기·쓰기·삭제 범위만 갖는다. 공유 호스트의 IMDS와 Docker 소켓, 다른 서비스 볼륨에 컨테이너가 접근할 수 없도록 호스트에서 확인한다. ERP 런타임에는 별도 IAM 자격을 주입한다.
 - 호스트의 root 소유 `/etc/mb-erp/`에 `deploy/compose.yml`, `deploy/capacity.py`, `deploy/release.sh`를 설치한다. `runtime.env`와 `migrate.env`는 각각 역할에 맞는 DB URL을 갖는 0600 파일이다. 런타임 설정은 아래 표를 따른다.
 - root만 수정 가능한 `limits.env`에는 `AWS_REGION`, `ERP_REPOSITORY`를 둔다. Docker 데이터 경로가 다르면 `ERP_DOCKER_ROOT`를 지정한다. 다운로드·해제 여유분 `ERP_PULL_RESERVE_MIB`는 기본 2048이며 실제 릴리스 크기에 맞춰 올린다. 추가로 4096 MiB를 남긴다. 2 vCPU 프론트에서 논리 CPU 1번이 사용 가능한지 확인한다. ERP는 해당 CPU에 묶이고 CPU shares는 128이다. 웹 0.3 CPU·256 MiB, 워커 0.1 CPU·128 MiB 한도는 호스트 스크립트가 지정한다.
-- 호스트에 Linux cgroup v2, Python 3, Docker Compose v2, AWS CLI, bash, flock, curl, jq와 Nginx가 필요하다. `deploy/nginx.conf.example`를 ERP 전용 가상 호스트에 적용하고 TLS 인증서를 연결한다. 로컬 4101 포트와 `mb-erp` 프로젝트가 비어 있는지 확인한다. nginx가 점검 파일 경로를 확인할 수 있도록 디렉터리 탐색 권한을 부여하고 비밀 파일은 0600으로 유지한다. 다른 서비스의 upstream을 수정하지 않는다.
+- 호스트에 Linux cgroup v2, Python 3, Docker Compose v2, AWS CLI, bash, flock, curl, jq와 Nginx가 필요하다. `deploy/nginx.conf.example`를 ERP 전용 가상 호스트에 적용하고 기존 ALB에서 TLS를 종료한다. ERP_ALB_DNS에 해당 ALB 호스트명을 지정한다. 로컬 4101 포트와 `mb-erp` 프로젝트가 비어 있는지 확인한다. nginx가 점검 파일 경로를 확인할 수 있도록 디렉터리 탐색 권한을 부여하고 비밀 파일은 0600으로 유지한다. 다른 서비스의 upstream을 수정하지 않는다.
 - 호스트 디렉터리에 `hold` 파일이 있으면 신규 배포를 막는다. `blackouts`는 행사별로 시작과 종료 시각을 공백으로 구분한 Unix 초 단위 한 줄씩 기록한다. 운영자가 행사·문자 발송 일정을 등록한다. 시작 4분 전부터 배포가 차단된다. 차단 사유가 해소된 뒤 해당 버전을 다시 배포한다.
 - 내려받기 전후 각각 60초 동안 5초마다 검사한다. 평균 CPU 60% 이상, 가용 메모리 384 MiB 미만, ERP 회수 가능 메모리를 더해 768 MiB 미만이면 중지 전에 취소한다. 정지 후에는 실제 768 MiB를 다시 요구한다. 구·신 버전을 겹쳐 올리지 않는다.
 
 - `deploy/ssm-document.yml`을 고정 SSM 문서로 등록한다. GitHub OIDC 배포 역할의 신뢰 조건은 이 저장소의 `production` 환경으로, GitHub 환경의 배포 가능 브랜치는 `main`으로 한정한다. 해당 역할에 ERP ECR 및 지정 호스트·SSM 문서의 실행·상태 확인 권한을 준다.
-- GitHub 저장소 변수는 `ERP_AWS_REGION`, `ERP_PLATFORM`, `ERP_ECR_REPOSITORY`, `ERP_INSTANCE_ID`, `ERP_DEPLOY_ROLE`, `ERP_SSM_DOCUMENT`다. `main`에는 PR 필수, 승인 0명, 필수 검사 `verify`를 설정한다. `ERP_PRODUCTION_ENABLED`는 전환 승인과 검증이 끝났을 때만 저장소 변수로 `true`를 지정한다.
+- GitHub production 환경 변수는 `ERP_AWS_REGION`, `ERP_PLATFORM`, `ERP_ECR_REPOSITORY`, `ERP_INSTANCE_ID`, `ERP_DEPLOY_ROLE`, `ERP_SSM_DOCUMENT`다. `main`에는 PR 필수, 승인 0명, 필수 검사 `verify`를 설정한다. `ERP_PRODUCTION_ENABLED`는 전환 승인과 검증이 끝났을 때만 저장소 변수로 `true`를 지정한다.
 
 | 런타임 변수 | 값 |
 |---|---|
@@ -53,7 +53,7 @@ ERP_LOAD_SECONDS=7200 ./scripts/test-image mb-erp:local
 
 ## 전환과 복구
 
-ERP 변경을 처음 병합하기 전에 기존 Vercel 운영이 마지막 정상 버전에 고정됐는지 확인한다. 최초 설치는 `bootstrap`과 `control/paused`를 유지하고 워커가 DB 연결만 검사한다. 호스트에서 로컬 TLS와 배포 SHA를 확인한다. DNS 전환 후 외부 `/api/health`가 대상 SHA 및 `paused=true`를 반환하는지 확인한다. 원본 대조, 이전 쓰기·예약 중단, 새 연동 검수와 전환 승인을 마친 뒤 운영자가 두 파일을 해제한다. 외부에서 `paused=false`와 로그인·예약·증빙을 확인한 뒤 자동배포를 활성화한다.
+ERP 변경을 처음 병합하기 전에 기존 Vercel 운영이 마지막 정상 버전에 고정됐는지 확인한다. 최초 설치는 `bootstrap`과 `control/paused`를 유지하고 워커가 DB 연결만 검사한다. 호스트에서 ERP_ALB_DNS를 통해 ERP 도메인의 TLS와 배포 SHA를 확인한다. DNS 전환 후 외부 `/api/health`가 대상 SHA 및 `paused=true`를 반환하는지 확인한다. 원본 대조, 이전 쓰기·예약 중단, 새 연동 검수와 전환 승인을 마친 뒤 운영자가 두 파일을 해제한다. 외부에서 `paused=false`와 로그인·예약·증빙을 확인한 뒤 자동배포를 활성화한다.
 
 일상 배포에서는 진행 중 작업이 30초 안에 끝나지 않으면 교체를 보류한다. `current`에는 정상 digest와 SHA가 기록된다. `switching`이 남은 경우 다음 실행은 복구부터 시도하고 실패 상태로 종료한다. 복구 이미지가 없거나 자원이 모자라면 점검 상태를 유지한다. 최초 설치 실패로 직전 버전이 없으면 원인을 해소하고 ERP 컨테이너 정지와 쓰기 미개방을 확인한 뒤 운영자가 `switching`을 해제하고 재시도한다. 공용 DB나 Docker 전체를 초기화하지 않는다.
 
@@ -62,9 +62,18 @@ ERP 변경을 처음 병합하기 전에 기존 Vercel 운영이 마지막 정�
 ## 2026-12-13 AWS 준비 기록
 
 - 서울 리전에 ERP 전용 비공개 S3 버킷을 만들고 공개 차단 4개와 SSE-S3를 확인했다. `_provision/`은 인프라 템플릿 전용으로 구분한다. 런타임에 이 경로의 읽기·쓰기 권한을 부여하지 않는다. 실제 증빙은 아직 이관하지 않았다.
-- [기본 스택](deploy/foundation.yml) `mb-erp-foundation`은 CREATE_COMPLETE 상태다. ECR 태그는 변경할 수 없고 최근 태그 이미지 세 개를 유지한다. 태그 없는 이미지는 하루 뒤부터 만료 대상이다. SSM 문서 `mb-erp-release`는 등록만 했다.
-- [연결 설정](deploy/access.yml) `mb-erp-access`는 콘솔에서 파라미터를 확인한 초안이다. 보안 설정 승인 전에는 제출하지 않는다. 기본 `AllowRelease=false`는 GitHub 역할의 작업을 차단한다. 승인 후에도 실제 인스턴스 프로필 연결, 에이전트 온라인 확인, ERP 전용 DB와 역할 생성, DB 권한 격리, 런타임 접근 권한 및 ALB 경로 검증은 별도 작업이다. 기존 세션이나 운영 데이터를 이관하지 않는다.
-- 프론트 EC2의 `/etc/mb-erp`에 검증한 Compose 파일, 배포 스크립트, 용량 검사기, 전용 AWS CLI와 `limits.env`를 설치했다. `hold`를 유지한다. 이 호스트는 ALB에서 HTTP 80으로 연결되므로 기존 nginx TLS 예시와 최초 설치의 로컬 HTTPS 확인 로직은 실제 연결 방식에 맞춰 변경하고 재검증한 후 사용한다. 현재 nginx와 ALB 설정은 변경하지 않았다.
-- GitHub `production` 환경은 `main` 브랜치만 허용한다. 저장소 변수 `ERP_PRODUCTION_ENABLED=false`. 배포 역할 외 대상 변수 5개는 환경에 등록했다. `ERP main PR and verify`는 승인 0명, 최신 상태와 verify 성공 필수, 강제 푸시·삭제 차단으로 준비했다. 기존 main에는 검사 워크플로가 없어 규칙을 아직 활성화하지 않았다. 첫 검사가 실제로 등록되고 기존 Vercel 보호 조치가 끝난 후 적용한다.
+- [기본 스택](deploy/foundation.yml) `mb-erp-foundation`은 CREATE_COMPLETE 상태다. ECR 태그는 변경할 수 없고 최근 태그 이미지 세 개를 유지한다. 태그 없는 이미지는 하루 뒤부터 만료 대상이다. 기존 CLI 계정에 ECR 로그인 권한이 없어 이미지 업로드는 보류했다.
+- [연결 설정](deploy/access.yml) `mb-erp-access`는 CREATE_COMPLETE 상태다. 기존 RDS 인바운드를 유지하고 FE 보안 그룹에서 TCP 5432를 허용했다. FE에서 RDS 호스트명과 인증서 체인을 검증했다. 이 규칙은 FE 전체에 적용된다. DB별 권한 검증 전까지 ERP 로그인을 열지 않는다.
+- FE에 `mb-erp-host`를 연결하고 ERP ECR 조회와 SSM 온라인 상태를 확인했다. 전용 문서로 시험한 명령은 `ERP deployment blocked: operator hold`로 중단됐다. GitHub 역할은 `AllowRelease=false`다.
+- FE의 `/etc/mb-erp`에 Compose, 배포 스크립트, 용량 검사기, 전용 AWS CLI, limits.env와 공개 RDS CA를 설치했다. ERP 도메인의 ACM 인증서는 발급됐고 인증용 CNAME만 추가했다. ALB와 활성 nginx 및 서비스 DNS는 그대로다. 비활성 nginx 설정의 문법 검사를 통과했다.
+- GitHub `production` 환경은 main만 허용하고 대상 변수 6개를 등록했다. 저장소 변수 `ERP_PRODUCTION_ENABLED=false`. `ERP main PR and verify`는 승인 0명, 최신 상태와 verify 성공 필수, 강제 푸시·삭제 차단으로 준비했다. 기존 main에는 검사 워크플로가 없어 규칙을 아직 활성화하지 않았다. 첫 검사가 실제로 등록되고 기존 Vercel 보호 조치가 끝난 후 적용한다.
+- 로컬 `./scripts/verify` 332건 통과. ALB 연결을 모의한 교체 시험은 9초, 오류 후 복구는 21초였다. `./scripts/test-db-isolation`으로 임시 PostgreSQL 17에서 역할 잠금, 중복 생성 방지, 업무 쓰기, DDL과 결재 이력 삭제 차단을 확인했다.
 - EC2 격리 시험은 외부 통신 없는 Docker 네트워크와 임시 PostgreSQL 17을 사용했다. 웹 또는 워커와 DB를 합쳐 CPU 0.4개·384 MiB 이내에서 순차 실행했다. 신·구 웹과 헬스 응답 200, 미인증 API 401, 연결 실패 후 동일 이미지 재기동, 예시 문서 보존, 워커 heartbeat를 확인했다. 기존 서비스의 시작 시각과 정상 상태가 유지됐고 테스트 리소스는 정리했다. ECR·SSM·RDS·HTTPS 전체 경로의 배포와 직전 이미지 복구는 미검증이다.
 - 월 추가 비용 목표는 5천 원이다. 신규 EC2·RDS·ALB·NAT Gateway는 생성하지 않았다. 보관 이미지 수는 바이트 기준 지출 상한이 아니다. 실제 사용량, 전송량, 공유 자원 초과 과금 및 환율을 운영 개방 전에 다시 확인한다.
+
+### 남은 RDS 준비 순서
+
+1. 관리 자격 사용 승인 후 postgres 관리 DB에서 [최초 생성 SQL](deploy/prepare-erp-db.sql)을 psql로 한 번 실행한다. 생성 중 실패하면 기존 객체를 지우지 않고 중단 지점을 확인한다.
+2. 두 역할은 NOLOGIN으로 시작한다. 기존 DB의 PUBLIC 상속과 역할별 실제 접근 권한을 확인한다. 기존 업무 데이터에 접근 가능하면 잠금을 유지한다. 기존 DB의 권한은 변경하지 않는다.
+3. 격리가 확인된 역할만 별도 비밀번호로 개방한다. migrate.env와 runtime.env에 각각 전용 URL(실제 RDS 호스트명, mb_erp, sslmode=verify-full)과 `NODE_EXTRA_CA_CERTS=/run/erp-control/rds-ca.pem`을 설정한다. 관리 자격은 주입하지 않는다.
+4. 마이그레이션 역할로 스키마 설치 후 [업무 권한 SQL](deploy/erp-grants.sql)을 같은 역할로 적용한다. 새 테이블 도입 시 권한도 함께 검토한다. 런타임 계정으로 권한 및 연결 상한을 검증한다. 실제 RDS와 S3 런타임 권한, 외부 연동, 배포 및 복구 시험은 아직 남아 있다.

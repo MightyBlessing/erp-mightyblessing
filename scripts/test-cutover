@@ -29,13 +29,14 @@ cat >> "$dir/compose.yml" <<'YAML'
 YAML
 printf 'DATABASE_URL=postgresql://postgres:localtest@db/erp_verify\n' > "$dir/runtime.env"
 cp "$dir/runtime.env" "$dir/migrate.env"
-printf 'ERP_REPOSITORY=mock/erp\nAWS_REGION=test\n' > "$dir/limits.env"
+printf 'ERP_REPOSITORY=mock/erp\nAWS_REGION=test\nERP_ALB_DNS=test.ap-northeast-2.elb.amazonaws.com\n' > "$dir/limits.env"
 sed -e 's/ERP_PORT=4101/ERP_PORT="$TEST_PORT"/' -e 's/ps -q)/ps -q web worker)/' deploy/release.sh > "$dir/release.sh"
 touch "$dir/capacity.py"
 for name in aws flock; do printf '#!/bin/bash\nexit 0\n' > "$dir/bin/$name"; done
 cat > "$dir/bin/docker" <<'SH'
 #!/bin/bash
 set -eu
+if [[ $1 == --config ]]; then shift 2; fi
 case $1 in
  login) cat >/dev/null;;
  pull) exit 0;;

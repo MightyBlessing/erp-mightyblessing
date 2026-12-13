@@ -63,6 +63,7 @@ test('순차 교체, 자원 부족, 실패 복구와 최초 설치 잠금', asyn
     await fake(
       'docker',
       `echo "$ERP_SHA $*" >> calls
+ if [[ $1 == --config ]]; then shift 2; fi
  case "$*" in
  login*) cat >/dev/null;;
  "image inspect "*) if [[ "$*" == *"$OLD_DIGEST" ]]; then echo "$OLD"; else echo "$ERP_SHA"; fi;;
@@ -113,12 +114,28 @@ test('순차 교체, 자원 부족, 실패 복구와 최초 설치 잠금', asyn
           timeout: 15000,
         },
       )
+    await writeFile(file('hold'), '')
+    const locked = run('', true)
+    assert.notEqual(locked.status, 0)
+    assert.match(locked.stderr, /operator hold/)
+    await assert.rejects(access(file('calls')))
+    await rm(file('hold'))
     const boot = run('', true)
     assert.equal(boot.status, 0, boot.stderr)
     await access(file('control/paused'))
     assert.match(
       await readFile(file('routes'), 'utf8'),
       /--resolve erp\.mightyblessing\.com:443:127\.0\.0\.1/,
+    )
+    await writeFile(
+      file('limits.env'),
+      'ERP_REPOSITORY=example/erp\nAWS_REGION=test\nERP_ALB_DNS=test.ap-northeast-2.elb.amazonaws.com\n',
+    )
+    await rm(file('current'))
+    assert.equal(run('', true).status, 0)
+    assert.match(
+      await readFile(file('routes'), 'utf8'),
+      /--connect-to erp\.mightyblessing\.com:443:test\.ap-northeast-2\.elb\.amazonaws\.com:443/,
     )
     await rm(file('bootstrap'))
     await rm(file('control/paused'))

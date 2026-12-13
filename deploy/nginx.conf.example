@@ -2,10 +2,9 @@ upstream mb_erp {
     server 127.0.0.1:4101;
 }
 server {
-    listen 443 ssl;
+    # TLS ends at the existing ALB. Port 80 is restricted to its security group.
+    listen 80;
     server_name erp.mightyblessing.com;
-    ssl_certificate /etc/mb-erp/tls/fullchain.pem;
-    ssl_certificate_key /etc/mb-erp/tls/privkey.pem;
     client_max_body_size 16m;
     error_page 502 504 =503 @maintenance;
     location @maintenance {
@@ -13,6 +12,8 @@ server {
         return 503 "ERP maintenance. Please retry shortly.";
     }
     location = /api/health {
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto https;
         proxy_pass http://mb_erp;
     }
     location / {
