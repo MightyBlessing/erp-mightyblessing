@@ -7,21 +7,68 @@
    한쪽은 「과반 넘음」이고 다른 쪽은 「대기」가 된다. */
 
 import type { MbEvent, Member, Person } from '../../types/db'
+import type { Role } from './progress'
 
+export interface ConfirmList {
+  /** 확인을 눌러야 하는 사람들 */
+  uids: string[]
+  /** 이름은 올라 있는데 계정이 없어서 누를 방법이 없는 사람 수 */
+  noAcct: number
+  /** 회계·대표라서 뺀 사람 수 */
+  skipped: number
+}
+
+export function confirmListOf(
+  ev: MbEvent,
+  people: Record<string, Person & { uid?: string }>,
+  members: Record<string, Member>,
+  roles: Record<string, Role> = {},
+): ConfirmList {
+  const seen = new Set<string>()
+  const uids: string[] = []
+  const skippedUids = new Set<string>()
+  let noAcct = 0
+
+  for (const m of ev.members ?? []) {
+    /* ── 빈 줄은 사람이 아니다 ──
+       「+ 팀원 추가」를 눌러 두고 이름을 안 적은 줄이 표 끝에 남는다.
+       그걸 세는 바람에 「계정 없는 분 5명」 같은 말이 떴다 — 명부에
+       없는 사람이 다섯이나 있는 줄 알고 찾아다니게 된다.
+       이름도 명부 연결도 없으면 아무것도 아닌 줄이다. */
+    const nm = String(m.n ?? '').trim()
+    if (!nm && !m.pid) continue
+
+    const pr = m.pid ? people[m.pid] : undefined
+    const u = pr?.uid && members[pr.uid] ? pr.uid : ''
+    if (!u) {
+      noAcct++
+      continue
+    }
+    /* ── 결재 단계에 이미 들어간 사람은 빼고 센다 ──
+       회계는 2 단계에서 전원이 검토하고, 대표는 기안하고 4 단계에서
+       최종결재를 한다. 그 사람들을 팀원 확인에도 넣으면 같은 사람이
+       두 번 세어진다 — 회계 두 명이 검토를 누른 것만으로 과반이
+       차 버려서, 정작 돈을 받는 팀원은 한 명도 안 보고 넘어간다.
+       팀원 확인은 「받는 사람이 제 금액을 봤는가」를 묻는 자리다. */
+    const r = roles[u]
+    if (r === 'accounting' || r === 'ceo') {
+      skippedUids.add(u)
+      continue
+    }
+    if (!seen.has(u)) {
+      seen.add(u)
+      uids.push(u)
+    }
+  }
+  return { uids, noAcct, skipped: skippedUids.size }
+}
+
+/** uid 목록만 필요한 자리를 위한 지름길. */
 export function confirmUidsOf(
   ev: MbEvent,
   people: Record<string, Person & { uid?: string }>,
   members: Record<string, Member>,
+  roles: Record<string, Role> = {},
 ): string[] {
-  const seen = new Set<string>()
-  const out: string[] = []
-  for (const m of ev.members ?? []) {
-    const pr = m.pid ? people[m.pid] : undefined
-    const u = pr?.uid && members[pr.uid] ? pr.uid : ''
-    if (u && !seen.has(u)) {
-      seen.add(u)
-      out.push(u)
-    }
-  }
-  return out
+  return confirmListOf(ev, people, members, roles).uids
 }

@@ -3,7 +3,7 @@ import { useAuth } from '../../services/auth'
 import { useCollection } from '../../hooks/useCollection'
 import { useRoles, useMembers, usePeople, nameOfWith } from '../../hooks/useOrg'
 import { progress, evTurn, type ApprovalRec } from './progress'
-import { confirmUidsOf } from './confirm'
+import { confirmListOf } from './confirm'
 import {
   logApproval,
   markPaid,
@@ -18,6 +18,7 @@ import { here, slackSay } from '../slack/send'
 import { useDoc } from '../../hooks/useCollection'
 import type { SlackConf } from '../slack/conf'
 import { compute } from './compute'
+import { settleEditable } from './edit'
 import { won, today } from '../format'
 import type { MbEvent, LedgerRow, Bank } from '../../types/db'
 
@@ -69,8 +70,15 @@ export function ApprovalPanel({ ev }: { ev: MbEvent }) {
   const [nudged, setNudged] = useState('')
 
   const mine = apprRows.filter((a) => a.eventId === ev.id)
-  const confirmUids = confirmUidsOf(ev, people, members)
-  const p = progress(ev, { roles, approvals: mine, confirmUids })
+  const cl = confirmListOf(ev, people, members, roles)
+  const confirmUids = cl.uids
+  const p = progress(ev, {
+    roles,
+    approvals: mine,
+    confirmUids,
+    noAcct: cl.noAcct,
+    skipped: cl.skipped,
+  })
   const c = compute(ev)
 
   const myRole = roles[uid]
@@ -175,6 +183,9 @@ export function ApprovalPanel({ ev }: { ev: MbEvent }) {
             : '계정이 연결된 사람이 없습니다'}
           {p.missConf.length ? ` — 아직 ${p.missConf.map(name).join(', ')}` : ''}
           {p.noAcct ? ` · 계정 없는 분 ${p.noAcct}명` : ''}
+          {/* 왜 두 명이 빠졌는지 적어 두지 않으면, 명단은 다섯인데
+              확인 대상은 셋인 게 빠뜨린 것처럼 보인다. */}
+          {p.skipped ? ` · 회계·대표 ${p.skipped}명은 결재에서 봅니다` : ''}
         </Step>
 
         <Step
@@ -209,7 +220,11 @@ export function ApprovalPanel({ ev }: { ev: MbEvent }) {
             카드에 안내가 뜨지만 그건 화면 왼쪽이고 이 단추는 오른쪽이라,
             스크롤을 내린 사람은 못 본 채로 누른다. 그래서 여기서 한 번
             더 묻는다. */}
-        {ev.status !== 'submitted' && ev.status !== 'paid' ? (
+        {/* 「적은 사람만 기안한다」. 작성중인 정산을 아무나 올리면,
+            적은 사람이 아직 손보는 중인 숫자가 결재로 넘어간다. */}
+        {ev.status !== 'submitted' &&
+        ev.status !== 'paid' &&
+        settleEditable(ev, uid, me?.role === 'admin') ? (
           <button
             className="btn primary"
             disabled={busy}

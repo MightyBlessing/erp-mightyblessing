@@ -5,30 +5,16 @@ import { useRoles, useMembers, usePeople } from '../hooks/useOrg'
 import { paths } from '../routes/paths'
 import { docList, type Doc } from '../features/docs/doc'
 import { progress, type ApprovalRec } from '../features/settle/progress'
+/* 여기에도 같은 함수를 손으로 베껴 두었었다. 대시보드만 옛 규칙으로
+   세는 바람에 「내 손에 있는 정산」과 결재 패널이 서로 다른 말을
+   했다. 세는 자리는 하나여야 한다. */
+import { confirmListOf } from '../features/settle/confirm'
 import { compute } from '../features/settle/compute'
 import { ledIdBySrc } from '../features/settle/actions'
 import { bankBalance, type LedRowFull } from '../features/acct/ledger'
 import { advOpen, advSum, type Adv } from '../features/acct/adv'
 import { won } from '../features/format'
-import type { Bank, MbEvent, Member, Person } from '../types/db'
-
-/** 정산표에 이름이 있고 계정이 연결된 사람들 */
-function confirmUidsOf(
-  ev: MbEvent,
-  people: Record<string, Person & { uid?: string }>,
-  members: Record<string, Member>,
-): string[] {
-  const seen = new Set<string>()
-  const out: string[] = []
-  for (const m of ev.members ?? []) {
-    const u = m.pid ? people[m.pid]?.uid : undefined
-    if (u && members[u] && !seen.has(u)) {
-      seen.add(u)
-      out.push(u)
-    }
-  }
-  return out
-}
+import type { Bank, MbEvent } from '../types/db'
 
 export function DashPage() {
   const { session, me } = useAuth()
@@ -50,10 +36,13 @@ export function DashPage() {
   const mySettles = events.filter((ev) => {
     if (ev.status === 'paid' || ev.status === 'draft') return false
     const mine = approvals.filter((a) => a.eventId === ev.id)
+    const cl = confirmListOf(ev, people, members, roles)
     const p = progress(ev, {
       roles,
       approvals: mine,
-      confirmUids: confirmUidsOf(ev, people, members),
+      confirmUids: cl.uids,
+      noAcct: cl.noAcct,
+      skipped: cl.skipped,
     })
     const role = roles[uid]
     if (role === 'accounting' && !p.accDone && !p.okAcc.includes(uid)) return true

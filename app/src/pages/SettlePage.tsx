@@ -9,13 +9,14 @@ import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useAuth } from '../services/auth'
 import { useCollection, useDoc } from '../hooks/useCollection'
-import { usePeople, useRoles, useMembers } from '../hooks/useOrg'
+import { usePeople, useRoles, useMembers, nameOfWith } from '../hooks/useOrg'
 import { usePendingEdit } from '../hooks/usePendingEdit'
 import { patch } from '../services/docs'
 import { paths } from '../routes/paths'
 import { compute, WH_RATE } from '../features/settle/compute'
 import { progress, type ApprovalRec } from '../features/settle/progress'
-import { confirmUidsOf } from '../features/settle/confirm'
+import { confirmListOf } from '../features/settle/confirm'
+import { settleLockWhy } from '../features/settle/edit'
 import { ApprovalPanel } from '../features/settle/ApprovalPanel'
 import { addRcv, delRcv } from '../features/settle/rcv'
 import { canDeleteEvent, deleteEvent } from '../features/settle/event'
@@ -66,7 +67,7 @@ function whDiv(share: number): string {
 export function SettlePage() {
   const { id } = useParams<{ id: string }>()
   const nav = useNavigate()
-  const { session } = useAuth()
+  const { session, me } = useAuth()
   const uid = session?.user.id ?? ''
   const ev = useDoc<MbEvent>('events', id)
   const { rows: banks } = useCollection<Bank>('banks')
@@ -118,14 +119,26 @@ export function SettlePage() {
   const c = compute(cur)
   /* 결재 패널과 똑같이 센다. 두 군데서 따로 세면 한쪽은 「지급완료」인데
      다른 쪽은 아직 고칠 수 있는 상태가 된다. */
+  const cl = confirmListOf(cur, people, members, roles)
   const p = progress(cur, {
     roles,
     approvals: apprRows.filter((a) => a.eventId === ev.id),
-    confirmUids: confirmUidsOf(cur, people, members),
+    confirmUids: cl.uids,
+    noAcct: cl.noAcct,
+    skipped: cl.skipped,
   })
   /* 지급이 끝난 정산은 못 고친다. 이미 돈이 나갔고 신고도 그 숫자로
-     들어갔다 — 여기서 바뀌면 장부와 신고가 어긋난다. */
-  const ro = p.status === 'paid'
+     들어갔다 — 여기서 바뀌면 장부와 신고가 어긋난다.
+     작성중인 정산은 적은 사람만 고친다 — 까닭은 settle/edit.ts 에. */
+  const isAdmin = me?.role === 'admin'
+  const drafter = nameOfWith(members, cur.createdBy ?? '')
+  const lockWhy = settleLockWhy(
+    { status: p.status, createdBy: cur.createdBy },
+    uid,
+    isAdmin,
+    drafter,
+  )
+  const ro = !!lockWhy
   const ms = cur.members ?? []
 
   function setMember(i: number, part: Partial<EventMember>) {
@@ -201,6 +214,13 @@ export function SettlePage() {
           닫기
         </Link>
       </div>
+      {/* 못 고치는 화면이면 왜 못 고치는지 적는다. 칸이 전부 회색이고
+          까닭이 안 적혀 있으면 고장난 줄 안다. */}
+      {lockWhy ? (
+        <div className="note n-info" style={{ marginBottom: 12, fontSize: 12.5 }}>
+          {lockWhy}
+        </div>
+      ) : null}
       <div className="actions" style={{ marginBottom: 14 }}>
         <span className={`pill p-${p.status}`} style={{ alignSelf: 'center' }}>
           {STATUS_LABEL[p.status] ?? p.status}

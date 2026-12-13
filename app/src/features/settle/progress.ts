@@ -32,6 +32,11 @@ export interface ProgressInput {
   approvals: ApprovalRec[]
   /** 정산표에 이름이 올라 있고 ERP 계정이 연결된 사람들의 uid */
   confirmUids: string[]
+  /** 이름은 올라 있는데 계정이 없어서 못 누르는 사람 수.
+   *  confirmListOf 가 세어 준다. 안 주면 옛 방식대로 빼서 센다. */
+  noAcct?: number
+  /** 회계·대표라서 확인 대상에서 뺀 사람 수 */
+  skipped?: number
 }
 
 export interface ProgressOut {
@@ -43,6 +48,8 @@ export interface ProgressOut {
   missConf: string[]
   /** 명부에만 있고 계정이 없어서 누를 방법이 없는 사람 수 */
   noAcct: number
+  /** 회계·대표라서 확인 대상에서 뺀 사람 수 */
+  skipped: number
   confirmNeed: number
   confirmDone: boolean
   payees: number
@@ -66,7 +73,7 @@ export function payeeCount(ev: CalcEvent): number {
 
 export function progress(
   ev: CalcEvent & { id?: string; status?: string; members?: CalcMember[] },
-  { roles, approvals, confirmUids }: ProgressInput,
+  { roles, approvals, confirmUids, noAcct: noAcctIn, skipped }: ProgressInput,
 ): ProgressOut {
   const list = [...approvals].sort((a, b) =>
     (a.at ?? '') < (b.at ?? '') ? -1 : 1,
@@ -84,7 +91,12 @@ export function progress(
   const cu = confirms.map((a) => a.uid)
   const okConf = need.filter((u) => cu.includes(u))
   const missConf = need.filter((u) => !cu.includes(u))
-  const noAcct = (ev.members ?? []).length - need.length
+  /* 세어서 받은 값이 있으면 그걸 쓴다. 빼서 세면 회계·대표처럼
+     「일부러 뺀 사람」까지 계정 없는 사람으로 둔갑한다. */
+  const noAcct =
+    noAcctIn === undefined
+      ? (ev.members ?? []).length - need.length
+      : noAcctIn
 
   /* 과반이면 넘어간다 (2026-12-08). 전원을 기다리게 했더니 한 사람이
      답을 안 해도 정산 전체가 멈췄다. 다만 「열어주는 것」과 「없던 일로
@@ -113,6 +125,7 @@ export function progress(
     okConf,
     missConf,
     noAcct: noAcct < 0 ? 0 : noAcct,
+    skipped: skipped ?? 0,
     confirmNeed,
     confirmDone,
     payees,
