@@ -12,10 +12,16 @@ import { applySchema, isApply, leaveDays } from './apply'
 import { docStatus, DOC_KIND_LABEL, type Doc, type Step } from './doc'
 import logoFallback from '../../assets/logo.png'
 
+/* ── 어떻게 결제했는가 ──
+   「마블 카드로 결제한 건지 돈으로 쓴 건지를 적게끔」 — 2026-12-13 회의.
+   「개인 대납」이 없어서, 자기 돈으로 쓰고 돌려받는 건을 「현금」으로
+   적을 수밖에 없었다. 그러면 돌려줄 돈인지 아닌지가 장부에서 안 보인다.
+   키는 바꾸지 않는다 — 이미 적힌 문서의 뜻이 달라진다. */
 export const METHODS: Record<string, string> = {
   bank: '계좌이체',
-  card: '법인카드',
+  card: '마블 법인카드',
   cash: '현금',
+  adv: '개인 대납 (돌려받기)',
 }
 
 export const OV_LETTER = ['가', '나', '다', '라', '마', '바', '사', '자']

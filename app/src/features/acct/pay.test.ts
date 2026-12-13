@@ -84,7 +84,9 @@ describe('지급 목록', () => {
     expect(groupKey(doc({ eventId: 'e1' }), 'event', ev)).toBe('성탄 공연')
     expect(groupKey(doc({}), 'event', ev)).toBe('행사 미지정')
     expect(groupKey(doc({ account: '' }), 'account', ev)).toBe('기타')
-    expect(groupKey(doc({ method: 'card' }), 'method', ev)).toBe('법인카드')
+    expect(groupKey(doc({ method: 'card' }), 'method', ev)).toBe('마블 법인카드')
+    /* 자기 돈으로 쓴 건은 「현금」이 아니라 따로 묶여야 돌려줄 게 보인다 */
+    expect(groupKey(doc({ method: 'adv' }), 'method', ev)).toBe('개인 대납 (돌려받기)')
   })
 })
 

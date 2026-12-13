@@ -434,6 +434,7 @@ async function digest() {
 
 /* ───────── 슬랙에서 문서 초안 ─────────
    「/지출 교촌치킨 52000 스태프 야식」 한 줄로 지출결의서 초안이 생긴다.
+   끝에 「카드」·「대납」·「현금」을 붙이면 결제수단까지 같이 적힌다.
    영수증을 손에 든 그 자리에서 치라는 것이다. 자리에 돌아와 ERP 를 켤
    즈음엔 이미 금액을 잊는다.
 
@@ -510,6 +511,36 @@ function stripOps(text: string) {
   return { text: keep.join(" "), ops };
 }
 
+/* 어떻게 결제했는지를 명령에서 뽑는다 (2026-12-13 회의).
+   「마블 카드로 결제한 건지 돈으로 쓴 건지를 적게끔」. 안 적으면
+   계좌이체로 둔다 — 지금까지와 같다. 쓰인 낱말은 내역에서 빼지만,
+   거래처 자리에 있던 것은 건드리지 않는다. */
+const METHOD_WORD: [RegExp, string][] = [
+  [/^#?(카드|법인카드|마블카드)$/, "card"],
+  [/^#?(대납|개인대납|개인돈|내돈|사비)$/, "adv"],
+  [/^#?(현금)$/, "cash"],
+  [/^#?(이체|계좌|계좌이체)$/, "bank"],
+];
+const METHOD_KO: Record<string, string> = {
+  bank: "계좌이체",
+  card: "마블 법인카드",
+  cash: "현금",
+  adv: "개인 대납 (돌려받기)",
+};
+function stripMethod(text: string) {
+  const w = text.trim().split(/\s+/).filter(Boolean);
+  const keep: string[] = [];
+  let method = "";
+  for (const x of w) {
+    const hit = METHOD_WORD.find(([re]) => re.test(x));
+    /* 첫 낱말은 거래처다. 「현금」이라는 가게에 준 돈일 수도 있으니
+       거기서는 안 뺀다. */
+    if (hit && keep.length) { method = method || hit[1]; continue; }
+    keep.push(x);
+  }
+  return { text: keep.join(" "), method: method || "bank" };
+}
+
 /* 「교촌치킨 52000 스태프 야식」 → 거래처 / 금액 / 내역.
    금액은 처음 나오는 숫자 덩어리로 본다. 쉼표는 빼고 읽는다. */
 function parseExpense(text: string) {
@@ -557,10 +588,12 @@ async function slashExpense(text: string, who: string, chId = "", chName = "") {
     );
   }
   const cut = stripOps(text);
-  const got = parseExpense(cut.text);
+  const pay = stripMethod(cut.text);
+  const got = parseExpense(pay.text);
   if (!got || !got.payee) {
     return ephemeral(
       "이렇게 쳐주세요 — `/지출 교촌치킨 52000 스태프 야식`\n" +
+      "카드로 쓰셨으면 `카드`, 본인 돈으로 쓰셨으면 `대납`을 뒤에 붙여주세요.\n" +
         "`거래처 금액 내역` 순서입니다. 내역은 없어도 됩니다.",
     );
   }
@@ -575,7 +608,7 @@ async function slashExpense(text: string, who: string, chId = "", chName = "") {
     date: todayKST(),
     eventId: ev?.id || "",
     account: "기타",
-    method: "bank",
+    method: pay.method,
     payee: got.payee,
     payeeBank: "",
     payeeAcct: "",
@@ -612,6 +645,7 @@ async function slashExpense(text: string, who: string, chId = "", chName = "") {
   return ephemeral(
     `:memo: *지출결의서 초안* — ${got.payee} ${won(got.amt)}` +
       (got.what ? `\n${got.what}` : "") +
+      `\n*결제* ${METHOD_KO[pay.method] || pay.method}` +
       (ev
         ? `\n*행사* ${ev.name}`
         : cut.ops
@@ -646,7 +680,8 @@ async function slash(raw: string) {
   }
   if (kind === "expense") return await slashExpense(text, who, chId, chName);
   return ephemeral(
-    "쓸 수 있는 것 — `지출`\n예) `/지출 교촌치킨 52000 스태프 야식`",
+    "쓸 수 있는 것 — `지출`\n예) `/지출 교촌치킨 52000 스태프 야식 카드`\n" +
+      "끝에 `카드` · `대납` · `현금` 을 붙이면 어떻게 결제했는지 같이 적힙니다.",
   );
 }
 
@@ -854,11 +889,13 @@ function madeTodayBy(rows: { data: Record<string, any> }[], slackUser: string) {
 async function receiptToExpense(ev: any, eventId: string) {
   const text = String(ev.text || "").replace(/^\s*\/?지출\s*/, "");
   const cut = stripOps(text);
-  const got = parseExpense(cut.text);
+  const pay = stripMethod(cut.text);
+  const got = parseExpense(pay.text);
   if (!got || !got.payee) {
     await slackPostMessage(
       ev.channel,
-      "금액을 못 읽었습니다. 설명을 `지출 교촌치킨 52000 스태프 야식` 처럼 적어주세요.",
+      "금액을 못 읽었습니다. 설명을 `지출 교촌치킨 52000 스태프 야식` 처럼 적어주세요.\n" +
+        "카드로 쓰셨으면 `카드`, 본인 돈으로 쓰셨으면 `대납`을 뒤에 붙여주세요.",
       ev.thread_ts || ev.ts,
     );
     return;
@@ -926,7 +963,7 @@ async function receiptToExpense(ev: any, eventId: string) {
     date: todayKST(),
     eventId: evt?.id || "",
     account: "기타",
-    method: "bank",
+    method: pay.method,
     payee: got.payee,
     payeeBank: "",
     payeeAcct: "",
@@ -965,6 +1002,7 @@ async function receiptToExpense(ev: any, eventId: string) {
     `:memo: *지출결의서* — ${got.payee} ${won(got.amt)}`,
     got.what || "",
     evt ? `*행사* ${evt.name}` : cut.ops ? "*사업* 운영비" : "",
+    `*결제* ${METHOD_KO[pay.method] || pay.method}`,
     files.length ? `*영수증* ${files.length}장 붙였습니다` : "*영수증* 못 가져왔습니다",
     steps.length > 1
       ? `*결재선* ${me.name} (기안) → 회계 (협조)`

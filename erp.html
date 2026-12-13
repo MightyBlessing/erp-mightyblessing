@@ -732,7 +732,9 @@ try{
     return (v&&v.length)?v:def;
   }
   function ACC(){ return cfgList('accounts',ACCOUNTS_DEF); }
-  var METHODS={bank:'계좌이체',card:'법인카드',cash:'현금'};
+  /* 「마블 카드로 결제한 건지 돈으로 쓴 건지를 적게끔」 — 2026-12-13 회의.
+     키는 그대로 둔다. 바꾸면 이미 적힌 문서의 뜻이 달라진다. */
+  var METHODS={bank:'계좌이체',card:'마블 법인카드',cash:'현금',adv:'개인 대납 (돌려받기)'};
   var PAY_LABEL={pending:'지급대기',sched:'지급예정',paid:'지급완료'};
   var OV_KEYS=['행사명','행사목적','일시','주관','주최/협력','세부장소','참석인원','기타(요청)사항'];
   var OV_LETTER=['가','나','다','라','마','바','사','자'];
