@@ -169,8 +169,18 @@ export interface Bank {
 export interface Person {
   id: string;
   name: string;
+  /** 이 사람의 ERP 계정(members.uid). 명부와 계정을 잇는 끈은 이 한 칸뿐이다.
+   *  비어 있으면 정산표에 이름은 올라 있는데 「팀원 확인」을 누를 수가 없다. */
+  uid?: string;
   phone?: string;
+  email?: string;
   bank?: string;
+  /** 계좌번호. 옛 ERP 가 'acct' 로 넣어 둬서 그 이름을 그대로 쓴다. */
+  acct?: string;
+  /** 지급명세서에 신고하는 역할 */
+  taxRole?: string;
+  note?: string;
+  /** 옛 이름. 실제 자료에는 거의 없다 — acct 를 쓴다. */
   bankNo?: string;
   memo?: string;
 }

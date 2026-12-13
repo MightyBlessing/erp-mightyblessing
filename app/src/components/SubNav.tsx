@@ -6,6 +6,7 @@ import {
   acctTabs, acctTabLabel,
   reportTabs, reportTabLabel,
   confTabs, confTabLabel,
+  roleTabs, roleTabLabel,
 } from '../routes/paths'
 import type { Adv } from '../features/acct/adv'
 
@@ -89,11 +90,20 @@ function ConfSub() {
   )
 }
 
+function RolesSub() {
+  return (
+    <Row
+      items={roleTabs.map((t) => ({ to: paths.roleTab(t), label: roleTabLabel[t] }))}
+    />
+  )
+}
+
 /** 지금 보고 있는 큰 메뉴의 하위 항목. 하위가 없는 메뉴면 아무것도 안 그린다. */
 export function SubNav({ section }: { section: string }) {
   if (section === 'docs') return <DocsSub />
   if (section === 'acct') return <AcctSub />
   if (section === 'report') return <ReportSub />
   if (section === 'conf') return <ConfSub />
+  if (section === 'roles') return <RolesSub />
   return null
 }

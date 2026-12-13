@@ -1,4 +1,7 @@
 import { useRef, useState } from 'react'
+import { Link } from 'react-router-dom'
+import { paths } from '../routes/paths'
+import { linkCount, linkRows, type PersonFull } from '../features/people/link'
 import { useAuth } from '../services/auth'
 import { useRoles, useMembers, nameOfWith } from '../hooks/useOrg'
 import { useCollection } from '../hooks/useCollection'
@@ -19,6 +22,7 @@ export function RolesPage() {
   const roles = useRoles()
   const members = useMembers()
   const { byId: profiles } = useCollection<Profile & { id: string }>('profiles')
+  const { byId: peopleById } = useCollection<PersonFull>('people')
   const [err, setErr] = useState('')
 
   const isAdmin = me?.role === 'admin'
@@ -38,6 +42,12 @@ export function RolesPage() {
       setErr(e instanceof Error ? e.message : String(e))
     }
   }
+
+  /* 역할만 맞춰 놓고 명부가 안 이어져 있으면, 결재선은 멀쩡해 보이는데
+     정산의 「팀원 확인」이 영영 안 찬다. 여기서 한 줄로 알려준다. */
+  const unlinked = linkCount(
+    linkRows(Object.fromEntries(peopleById) as Record<string, PersonFull>, members),
+  ).unlinked
 
   const accN = Object.values(roles).filter((r) => r === 'accounting').length
   const ceoN = Object.values(roles).filter((r) => r === 'ceo').length
@@ -65,6 +75,16 @@ export function RolesPage() {
             </b>
             <br />
             역할이 비어 있으면 정산이 결재 단계에서 멈춥니다.
+          </div>
+        ) : null}
+        {unlinked ? (
+          <div className="note n-warn" style={{ marginTop: 10 }}>
+            <b>명부의 {unlinked}명이 아직 ERP 계정과 안 이어져 있습니다.</b>
+            <br />
+            이분들은 정산의 「팀원 확인」을 누를 수 없어 과반 셈에서 빠집니다 —{' '}
+            <Link to={paths.people()} style={{ textDecoration: 'underline' }}>
+              명부에서 잇기
+            </Link>
           </div>
         ) : null}
         {err ? <div className="note n-bad" style={{ marginTop: 10 }}>{err}</div> : null}

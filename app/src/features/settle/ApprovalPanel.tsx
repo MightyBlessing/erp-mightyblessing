@@ -1,4 +1,6 @@
 import { useState } from 'react'
+import { Link } from 'react-router-dom'
+import { paths } from '../../routes/paths'
 import { useAuth } from '../../services/auth'
 import { useCollection } from '../../hooks/useCollection'
 import { useRoles, useMembers, usePeople, nameOfWith } from '../../hooks/useOrg'
@@ -188,6 +190,16 @@ export function ApprovalPanel({ ev }: { ev: MbEvent }) {
           {p.noAcct
             ? ` · 계정 없는 분 ${p.noAcct}명 (${p.noAcctNames.join(', ')})`
             : ''}
+          {/* 「계정이 없다」만 적어 두면 어디서 고치는지를 모른다.
+              고치는 자리로 보내 준다. */}
+          {p.noAcct ? (
+            <>
+              {' '}
+              <Link to={paths.people()} style={{ textDecoration: 'underline' }}>
+                명부에서 잇기
+              </Link>
+            </>
+          ) : null}
           {/* 왜 두 명이 빠졌는지 적어 두지 않으면, 명단은 다섯인데
               확인 대상은 셋인 게 빠뜨린 것처럼 보인다. */}
           {p.skipped ? ` · 회계·대표 ${p.skipped}명은 결재에서 봅니다` : ''}
