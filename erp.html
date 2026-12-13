@@ -594,9 +594,10 @@ try{
      두 자리가 다른 숫자를 말하면 둘 다 못 믿게 된다. 없으면 0 을 준다. */
   function navSubCount(view,k){
     if(view==='docs')   return k==='new'?0:docList(k).length;
-    if(view==='acct')   return k==='book'?Object.keys(S.ledger).length
-                             :k==='adv' ?advOpen().length
-                             :k==='banks'?Object.keys(S.banks).length:0;
+    /* 장부와 통장에도 숫자를 달았었다. 몇 줄 있냐는 숫자일 뿐인데
+       대신결제의 밀린 건수와 똑같이 생겨서 할 일처럼 보였다.
+       여기서 세어 알려줄 것은 아직 안 끝난 대신결제뿐이다. */
+    if(view==='acct')   return k==='adv'?advOpen().length:0;
     if(view==='settle') return k==='people'?Object.keys(S.people).length:0;
     return 0;
   }
