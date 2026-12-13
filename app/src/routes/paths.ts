@@ -80,12 +80,9 @@ export const confTabLabel: Record<ConfTab, string> = {
   seal: '직인 · 테마',
 }
 
-/* 옛 ERP 는 같은 주소의 /old/ 에 같이 올라가 있다 (DEPLOY.md).
-   새 앱이 /  를 덮어썼으니 예전처럼 맨 주소로 보내면 자기 자신으로
-   돌아온다. 한 군데서만 만들어 두고 전부 여기를 쓴다. */
-export function oldErp(hash = ''): string {
-  return '/old/' + (hash ? '#' + hash : '')
-}
+/* 옛 ERP 로 보내는 길은 여기 없다. 화면을 다 옮긴 뒤로는 새 앱에서
+   /old/ 로 보낼 일이 없고, 길을 남겨 두면 「아직 안 옮겼나」로 읽힌다.
+   /old/ 쪽에는 「여기는 예전 ERP 입니다」 한 줄이 떠 있다 (erp.html). */
 
 function qs(params?: Record<string, string | number | undefined | null>): string {
   if (!params) return ''

@@ -523,6 +523,14 @@ try{
       <button type="button" class="bell" id="themeBtn" aria-label="화면 테마"></button>
       <span class="bellwrap"><button type="button" class="bell" id="bellBtn" aria-label="알림" aria-expanded="false" hidden></button></span>
       <span class="who" id="who"></span></div>
+    <!-- ── 여기는 옛 ERP 다 ──
+         「안 되는 버튼들도 있고 올드 과거 ERP 들도 그대로 살아 있고」
+         — 2026-12-13 회의. 주소만 보고는 어느 쪽에 있는지 알 수가 없어서,
+         새 ERP 에서 고친 것이 안 보인다고 생각하게 된다. 한 줄 띄운다.
+         자료는 같은 곳을 보니 어느 쪽에서 고쳐도 똑같이 반영된다.
+         새 ERP 가 / 에 올라가 있을 때만 띄운다 — 아티팩트나 혼자 띄운
+         사본에서는 갈 곳이 없다. -->
+    <div class="page" id="oldbar" hidden></div>
     <div class="page" id="app"><div class="card"><div class="empty"><strong>불러오는 중</strong>잠시만 기다려 주세요.</div></div></div>
   </div>
 </div>
@@ -8229,7 +8237,26 @@ try{
   }
 
   /* ============ 부팅 ============ */
+  /* 새 ERP 가 / 에, 이 화면이 /old/ 에 올라가 있다 (DEPLOY.md).
+     둘이 같은 자료를 보기 때문에 어느 쪽에 있는지 모른 채로 쓰다가,
+     새 ERP 에서 고친 화면이 여기 없으면 「안 고쳐졌네」가 된다. */
+  function oldBar(){
+    var el=document.getElementById('oldbar'); if(!el) return;
+    var p=String(location.pathname||'');
+    if(p.indexOf('/old')<0) return;        /* 아티팩트·사본에서는 안 띄운다 */
+    el.hidden=false;
+    el.innerHTML=
+      '<div class="note n-warn" style="margin:0">'+
+        '<b>여기는 예전 ERP 입니다.</b> 새 ERP 에서 고친 화면은 여기 없습니다 — '+
+        '명부와 계정 잇기, 행사 세부내역, 가져오기 검산 같은 것들입니다. '+
+        '자료는 같은 곳을 보고 있어 어느 쪽에서 고쳐도 똑같이 반영됩니다.'+
+        '<div class="actions" style="margin-top:10px">'+
+          '<a class="btn primary sm" href="/">새 ERP 로 가기</a></div>'+
+      '</div>';
+  }
+
   function boot(){
+    oldBar();
     try{var s=JSON.parse(localStorage.getItem('mb-erp-nav')||'{}');
       if(s.v)S.view=s.v; if(s.s)S.sel=s.s; if(s.d)S.docSel=s.d;}catch(e){}
     hashNav();          /* 주소에 적힌 자리가 있으면 그쪽이 이긴다 */
