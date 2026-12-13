@@ -17,7 +17,7 @@ cleanup(){
   "$ENGINE" compose -f "$dir/compose.yml" -p "$TEST_PROJECT" down --volumes >/dev/null
   rm -rf "$dir"
 }
-sed -e 's!/etc/mb-erp/!./!g' -e '/^    restart:/d' deploy/compose.yml > "$dir/compose.yml"
+sed -e '/^networks:/,/^      com.docker.network.bridge.name:/d' -e 's!/etc/mb-erp/!./!g' -e '/^    restart:/d' deploy/compose.yml > "$dir/compose.yml"
 cat >> "$dir/compose.yml" <<'YAML'
   db:
     image: postgres:17-alpine
@@ -32,7 +32,7 @@ cp "$dir/runtime.env" "$dir/migrate.env"
 printf 'ERP_REPOSITORY=mock/erp\nAWS_REGION=test\nERP_ALB_DNS=test.ap-northeast-2.elb.amazonaws.com\n' > "$dir/limits.env"
 sed -e 's/ERP_PORT=4101/ERP_PORT="$TEST_PORT"/' -e 's/ps -q)/ps -q web worker)/' deploy/release.sh > "$dir/release.sh"
 touch "$dir/capacity.py"
-for name in aws flock; do printf '#!/bin/bash\nexit 0\n' > "$dir/bin/$name"; done
+for name in aws flock nft; do printf '#!/bin/bash\nexit 0\n' > "$dir/bin/$name"; done
 cat > "$dir/bin/docker" <<'SH'
 #!/bin/bash
 set -eu

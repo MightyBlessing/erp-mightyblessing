@@ -53,6 +53,7 @@ test('순차 교체, 자원 부족, 실패 복구와 최초 설치 잠금', asyn
     const fake = async (name, body) =>
       writeFile(join(bin, name), '#!/bin/bash\n' + body + '\n', { mode: 0o700 })
     await fake('flock', 'exit 0')
+    await fake('nft', '[[ "$FAIL" != metadata ]]')
     await fake('sleep', 'exit 0')
     await fake('aws', 'echo fake')
     await fake(
@@ -120,6 +121,8 @@ test('순차 교체, 자원 부족, 실패 복구와 최초 설치 잠금', asyn
     assert.match(locked.stderr, /operator hold/)
     await assert.rejects(access(file('calls')))
     await rm(file('hold'))
+    assert.notEqual(run('metadata', true).status, 0)
+    await assert.rejects(access(file('calls')))
     const boot = run('', true)
     assert.equal(boot.status, 0, boot.stderr)
     await access(file('control/paused'))

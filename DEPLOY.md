@@ -62,18 +62,27 @@ ERP 변경을 처음 병합하기 전에 기존 Vercel 운영이 마지막 정�
 ## 2026-12-13 AWS 준비 기록
 
 - 서울 리전에 ERP 전용 비공개 S3 버킷을 만들고 공개 차단 4개와 SSE-S3를 확인했다. `_provision/`은 인프라 템플릿 전용으로 구분한다. 런타임에 이 경로의 읽기·쓰기 권한을 부여하지 않는다. 실제 증빙은 아직 이관하지 않았다.
-- [기본 스택](deploy/foundation.yml) `mb-erp-foundation`은 CREATE_COMPLETE 상태다. ECR 태그는 변경할 수 없고 최근 태그 이미지 세 개를 유지한다. 태그 없는 이미지는 하루 뒤부터 만료 대상이다. 기존 CLI 계정에 ECR 로그인 권한이 없어 이미지 업로드는 보류했다.
+- [기본 스택](deploy/foundation.yml) `mb-erp-foundation`은 CREATE_COMPLETE 상태다. ECR 태그는 변경할 수 없고 최근 태그 이미지 세 개를 유지한다. 태그 없는 이미지는 하루 뒤부터 만료 대상이다. 임시 AWS CLI 인증으로 ARM64 시험 이미지 2개를 올린 뒤 로그아웃했다. 기존 배포 계정의 권한은 변경하지 않았다.
 - [연결 설정](deploy/access.yml) `mb-erp-access`는 CREATE_COMPLETE 상태다. 기존 RDS 인바운드를 유지하고 FE 보안 그룹에서 TCP 5432를 허용했다. FE에서 RDS 호스트명과 인증서 체인을 검증했다. 이 규칙은 FE 전체에 적용된다. DB별 권한 검증 전까지 ERP 로그인을 열지 않는다.
 - FE에 `mb-erp-host`를 연결하고 ERP ECR 조회와 SSM 온라인 상태를 확인했다. 전용 문서로 시험한 명령은 `ERP deployment blocked: operator hold`로 중단됐다. GitHub 역할은 `AllowRelease=false`다.
 - FE의 `/etc/mb-erp`에 Compose, 배포 스크립트, 용량 검사기, 전용 AWS CLI, limits.env와 공개 RDS CA를 설치했다. ERP 도메인의 ACM 인증서는 발급됐고 인증용 CNAME만 추가했다. ALB와 활성 nginx 및 서비스 DNS는 그대로다. 비활성 nginx 설정의 문법 검사를 통과했다.
 - GitHub `production` 환경은 main만 허용하고 대상 변수 6개를 등록했다. 저장소 변수 `ERP_PRODUCTION_ENABLED=false`. `ERP main PR and verify`는 승인 0명, 최신 상태와 verify 성공 필수, 강제 푸시·삭제 차단으로 준비했다. 기존 main에는 검사 워크플로가 없어 규칙을 아직 활성화하지 않았다. 첫 검사가 실제로 등록되고 기존 Vercel 보호 조치가 끝난 후 적용한다.
 - 로컬 `./scripts/verify` 332건 통과. ALB 연결을 모의한 교체 시험은 9초, 오류 후 복구는 21초였다. `./scripts/test-db-isolation`으로 임시 PostgreSQL 17에서 역할 잠금, 중복 생성 방지, 업무 쓰기, DDL과 결재 이력 삭제 차단을 확인했다.
-- EC2 격리 시험은 외부 통신 없는 Docker 네트워크와 임시 PostgreSQL 17을 사용했다. 웹 또는 워커와 DB를 합쳐 CPU 0.4개·384 MiB 이내에서 순차 실행했다. 신·구 웹과 헬스 응답 200, 미인증 API 401, 연결 실패 후 동일 이미지 재기동, 예시 문서 보존, 워커 heartbeat를 확인했다. 기존 서비스의 시작 시각과 정상 상태가 유지됐고 테스트 리소스는 정리했다. ECR·SSM·RDS·HTTPS 전체 경로의 배포와 직전 이미지 복구는 미검증이다.
+- EC2 격리 시험은 외부 통신 없는 Docker 네트워크와 임시 PostgreSQL 17을 사용했다. 웹 또는 워커와 DB를 합쳐 CPU 0.4개·384 MiB 이내에서 순차 실행했다. 신·구 웹과 헬스 응답 200, 미인증 API 401, 연결 실패 후 동일 이미지 재기동, 예시 문서 보존, 워커 heartbeat를 확인했다. 기존 서비스의 시작 시각과 정상 상태가 유지됐고 테스트 리소스는 정리했다. 이후 실제 RDS를 연결한 시험 결과는 아래에 기록했다.
 - 월 추가 비용 목표는 5천 원이다. 신규 EC2·RDS·ALB·NAT Gateway는 생성하지 않았다. 보관 이미지 수는 바이트 기준 지출 상한이 아니다. 실제 사용량, 전송량, 공유 자원 초과 과금 및 환율을 운영 개방 전에 다시 확인한다.
 
-### 남은 RDS 준비 순서
+### 3-8 공유 서버 통합 시험
 
-1. 관리 자격 사용 승인 후 postgres 관리 DB에서 [최초 생성 SQL](deploy/prepare-erp-db.sql)을 psql로 한 번 실행한다. 생성 중 실패하면 기존 객체를 지우지 않고 중단 지점을 확인한다.
-2. 두 역할은 NOLOGIN으로 시작한다. 기존 DB의 PUBLIC 상속과 역할별 실제 접근 권한을 확인한다. 기존 업무 데이터에 접근 가능하면 잠금을 유지한다. 기존 DB의 권한은 변경하지 않는다.
-3. 격리가 확인된 역할만 별도 비밀번호로 개방한다. migrate.env와 runtime.env에 각각 전용 URL(실제 RDS 호스트명, mb_erp, sslmode=verify-full)과 `NODE_EXTRA_CA_CERTS=/run/erp-control/rds-ca.pem`을 설정한다. 관리 자격은 주입하지 않는다.
-4. 마이그레이션 역할로 스키마 설치 후 [업무 권한 SQL](deploy/erp-grants.sql)을 같은 역할로 적용한다. 새 테이블 도입 시 권한도 함께 검토한다. 런타임 계정으로 권한 및 연결 상한을 검증한다. 실제 RDS와 S3 런타임 권한, 외부 연동, 배포 및 복구 시험은 아직 남아 있다.
+- PostgreSQL 17.9에 [최초 생성 SQL](deploy/prepare-erp-db.sql)로 mb_erp와 두 역할을 생성했다. 재생성하지 않는다. 마이그레이션 2개와 [업무 권한](deploy/erp-grants.sql)을 적용했다. 기존 DB 2곳의 권한 카탈로그를 조회한 결과 두 역할 모두 CONNECT가 허용됐지만 일반 업무 테이블·뷰에 대한 직접 DML 및 SELECT 권한은 0건이었다. 기존 DB 권한은 변경하지 않았다. 함수나 향후 PUBLIC 권한 부여까지 차단됨을 보장하지 않는다.
+- 전용 실행 계정의 TLS 연결, 예시 문서 쓰기와 롤백, DDL·결재 이력 및 버전 삭제 거부를 확인했다. 종료 시 문서, 명부, Slack 작업은 각 0건이었다. 두 역할 모두 비밀번호 제거와 NOLOGIN을 적용했다. 연결 상한은 마이그레이션 1개, 실행 5개다.
+- 비공개 S3에 임시 관리 세션으로 예시 파일 1개를 올려 AES256과 내용 일치를 확인하고 삭제했다. 시험 경로 잔여 객체는 0개다. 앱용 S3 자격 시험은 별도다.
+- ECR의 qa-e664664…(sha256:d3b924c6c9a50f9e46700b81fe9027a95a72b4a22f0b214ed37664b08186e28d)와 qa-96fb4bf…(sha256:9d133572754bbd95f2309f7c7dbb569cfc9c30a613911a61e30489a4e2580281)를 사용했다. 두 커밋의 업무 코드는 같다. 실제 FE에서 다운로드 전후 각각 60초 자원 검사를 통과했다.
+- 운영 hold를 유지했다. 시험 복사본은 mb-erp-qa 프로젝트, 127.0.0.1:24101, 임시 환경 파일을 사용했다. 자동 재시작을 끄고 미리 받은 이미지를 사용했으며 외부 HTTPS 검사를 루프백으로 대체했다. 새 버전 상태 검사 실패를 주입해 직전 SHA 복귀 34초, 정상 교체 19초를 확인했다. 다운로드와 사전 검사는 시간에서 제외했다. ERP 전용 방화벽 적용 전과 후 각 1회 결과가 같았다. QA 컨테이너, 네트워크, 호스트 시험 이미지 참조와 임시 파일을 정리했다.
+- 메타데이터에 대한 TCP 연결이 가능해 전용 브리지 mb-erp0와 [nftables 규칙](deploy/metadata.nft)을 적용했다. IPv4 연결 거부 및 차단 카운터 증가, RDS 접속 유지를 확인했다. 호스트의 IPv6 메타데이터는 비활성 상태였다. GrapeTree 컨테이너 시작 시각은 동일했고 점검 시 HTTP 200이었다.
+- 로컬 이관 검사 2건에서 MinIO 연결이 끊겼다. 인프라 조회용 AWS_MAX_ATTEMPTS=1을 해제한 기본 환경에서 Node 24 전체 verify와 test-cutover 재실행에 성공했다.
+
+### 운영 개방 전 남은 준비
+
+1. FE에 설치한 [부팅용 서비스](deploy/mb-erp-metadata.service)는 아직 비활성이다. Docker 자동 재시작 전 규칙이 복원되도록 등록하고 재부팅 시 차단을 검증한다. 공용 서버 재시작은 이번 시험에서 제외했다. 배포 스크립트는 매번 규칙 설치 실패 시 중단한다. QA와 운영에서 같은 브리지 이름을 동시 사용하지 않는다.
+2. 권한을 재확인하고 ERP 역할에 새 전용 자격을 발급한다. migrate.env와 runtime.env에 각각 전용 URL(실제 RDS 호스트명, mb_erp, sslmode=verify-full)과 NODE_EXTRA_CA_CERTS=/run/erp-control/rds-ca.pem을 설정한다. 관리 자격은 주입하지 않는다. 새 테이블 도입 시 업무 권한도 검토한다.
+3. ERP 전용 S3 런타임 권한과 외부 연동, 실제 자료 이관·독립 복원 대조를 검증한다. GitHub OIDC → SSM → ALB HTTPS 전체 경로는 아직 미검증이다. 전환 승인 전까지 main 병합, 자동배포, 서비스 DNS, 기존 운영 변경을 보류한다.

@@ -1,6 +1,13 @@
+networks:
+  default:
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.name: mb-erp0
 x-app: &app
   image: ${ERP_IMAGE:?}
   env_file: /etc/mb-erp/runtime.env
+  environment: &safe_env
+    AWS_EC2_METADATA_DISABLED: "true"
   volumes: ["./control:/run/erp-control:ro"]
   init: true
   cpuset: "1"
@@ -22,6 +29,7 @@ services:
     restart: unless-stopped
     ports: ["127.0.0.1:${ERP_PORT:?}:8080"]
     environment:
+      <<: *safe_env
       DB_POOL_SIZE: "3"
       RELEASE_SHA: ${ERP_SHA:?}
   worker:
@@ -30,7 +38,7 @@ services:
     cpus: ${ERP_WORKER_CPUS:?}
     mem_limit: ${ERP_WORKER_MEMORY:?}
     memswap_limit: ${ERP_WORKER_MEMORY:?}
-    environment: {DB_POOL_SIZE: "1"}
+    environment: {<<: *safe_env, DB_POOL_SIZE: "1"}
     command: ["node","server/index.ts","worker"]
     healthcheck:
       test: ["CMD-SHELL", "test -s /tmp/erp-worker-heartbeat && test $$(( $$(date +%s) - $$(stat -c %Y /tmp/erp-worker-heartbeat) )) -lt 60"]
@@ -39,6 +47,6 @@ services:
       retries: 6
   migrate:
     <<: *app
-    environment: {DB_POOL_SIZE: "1"}
+    environment: {<<: *safe_env, DB_POOL_SIZE: "1"}
     env_file: /etc/mb-erp/migrate.env
     command: ["node","server/index.ts","migrate"]

@@ -17,6 +17,8 @@ export ERP_CPUS=0.3 ERP_MEMORY=256m ERP_WORKER_CPUS=0.1 ERP_WORKER_MEMORY=128m
 export ERP_PORT=4101 ERP_IMAGE="$ERP_REPOSITORY@$digest" ERP_SHA="$sha"
 exec 9>release.lock
 flock -w 120 9
+# Check the dedicated metadata block before starting any ERP container.
+nft -f metadata.nft
 mkdir -p control
 compose=(docker compose -f compose.yml -p mb-erp)
 base=http://127.0.0.1:$ERP_PORT

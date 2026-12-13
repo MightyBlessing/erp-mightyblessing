@@ -1,0 +1,12 @@
+[Unit]
+Description=Isolate the ERP Docker bridge from instance metadata
+After=nftables.service
+Before=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/nft -f /etc/mb-erp/metadata.nft
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

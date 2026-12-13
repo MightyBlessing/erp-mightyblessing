@@ -1,0 +1,10 @@
+# Only ERP bridge traffic. Never flush shared host rules.
+table inet mb_erp
+flush table inet mb_erp
+table inet mb_erp {
+    chain forward {
+        type filter hook forward priority -10; policy accept;
+        iifname "mb-erp0" ip daddr 169.254.169.254 counter reject
+        iifname "mb-erp0" ip6 daddr fd00:ec2::254 counter reject
+    }
+}
