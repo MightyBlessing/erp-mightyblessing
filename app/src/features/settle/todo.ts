@@ -48,6 +48,7 @@ export function settleTodos({
       approvals: mine,
       confirmUids: cl.uids,
       noAcct: cl.noAcct,
+      noAcctNames: cl.noAcctNames,
       skipped: cl.skipped,
     })
     /* 순서대로 본다. 한 사람이 두 가지를 들고 있는 경우는 없다 —

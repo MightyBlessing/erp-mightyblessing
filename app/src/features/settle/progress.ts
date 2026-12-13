@@ -35,6 +35,8 @@ export interface ProgressInput {
   /** 이름은 올라 있는데 계정이 없어서 못 누르는 사람 수.
    *  confirmListOf 가 세어 준다. 안 주면 옛 방식대로 빼서 센다. */
   noAcct?: number
+  /** 계정이 없는 사람들의 이름 */
+  noAcctNames?: string[]
   /** 회계·대표라서 확인 대상에서 뺀 사람 수 */
   skipped?: number
 }
@@ -50,6 +52,8 @@ export interface ProgressOut {
   noAcct: number
   /** 회계·대표라서 확인 대상에서 뺀 사람 수 */
   skipped: number
+  /** 계정이 없어서 못 누르는 사람들의 이름 */
+  noAcctNames: string[]
   confirmNeed: number
   confirmDone: boolean
   payees: number
@@ -73,7 +77,7 @@ export function payeeCount(ev: CalcEvent): number {
 
 export function progress(
   ev: CalcEvent & { id?: string; status?: string; members?: CalcMember[] },
-  { roles, approvals, confirmUids, noAcct: noAcctIn, skipped }: ProgressInput,
+  { roles, approvals, confirmUids, noAcct: noAcctIn, noAcctNames, skipped }: ProgressInput,
 ): ProgressOut {
   const list = [...approvals].sort((a, b) =>
     (a.at ?? '') < (b.at ?? '') ? -1 : 1,
@@ -126,6 +130,7 @@ export function progress(
     missConf,
     noAcct: noAcct < 0 ? 0 : noAcct,
     skipped: skipped ?? 0,
+    noAcctNames: noAcctNames ?? [],
     confirmNeed,
     confirmDone,
     payees,

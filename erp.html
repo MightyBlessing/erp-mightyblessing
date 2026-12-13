@@ -1301,15 +1301,31 @@ try{
 
      목록도 이메일 표시도 이미 sameHuman 으로 묶고 있다. 여기만 다르게
      세면 화면에서는 한 사람인데 확인 대상에서만 빠진다. */
-  function evConfirmUids(ev){
-    var seen={},out=[];
+  /* ─── 팀원 확인 대상 ───
+     빈 줄은 사람이 아니다. 「+ 팀원 추가」를 눌러 두고 이름을 안 적은
+     줄이 표 끝에 남는데, 그걸 세는 바람에 「계정 없는 분 5명」 같은
+     말이 떴다 — 명부에 없는 사람이 다섯이나 있는 줄 알고 찾아다니게
+     된다.
+     회계와 대표는 뺀다. 회계는 2 단계에서 전원이 검토하고 대표는
+     기안하고 4 단계에서 최종결재를 한다. 그 사람들을 여기에도 넣으면
+     같은 사람이 두 번 세어진다 — 회계 둘이 검토를 누른 것만으로
+     과반이 차서, 정작 돈을 받는 팀원은 한 명도 안 보고 넘어갔다.
+     팀원 확인은 「받는 사람이 제 금액을 봤는가」를 묻는 자리다. */
+  function evConfirmList(ev){
+    var seen={},out=[],skip={},noAcct=[];
+    var accs=accountingUids(),ceos=ceoUids();
     ((ev&&ev.members)||[]).forEach(function(m){
+      var nm=String((m&&m.n)||'').trim();
+      if(!nm&&!(m&&m.pid)) return;
       var pr=S.people[livePid(m&&m.pid)];
       var u=memberUidOfPerson(pr);
-      if(u&&!seen[u]){ seen[u]=1; out.push(u); }
+      if(!u){ if(noAcct.indexOf(nm||'이름 없음')<0) noAcct.push(nm||'이름 없음'); return; }
+      if(accs.indexOf(u)>=0||ceos.indexOf(u)>=0){ skip[u]=1; return; }
+      if(!seen[u]){ seen[u]=1; out.push(u); }
     });
-    return out;
+    return {uids:out,noAcct:noAcct,skipped:Object.keys(skip).length};
   }
+  function evConfirmUids(ev){ return evConfirmList(ev).uids; }
   /* ─── 회계는 언제나 전원이다 (2026-12-10, 현빈님) ───
      12월 8일에 「지급 대상이 3명 이하면 회계 한 명만」 이라는 지름길을
      넣었었다. 정해진 결재 순서는 그게 아니다 —
@@ -1334,10 +1350,13 @@ try{
     var okAcc=acc.filter(function(u){return list.some(function(a){return a.kind==='accounting'&&a.uid===u;});});
     var okCeo=list.filter(function(a){return a.kind==='ceo';});
     var confirms=list.filter(function(a){return a.kind==='confirm';});
-    var need=evConfirmUids(ev),cu=confirms.map(function(a){return a.uid;});
+    var cl=evConfirmList(ev);
+    var need=cl.uids,cu=confirms.map(function(a){return a.uid;});
     var okConf=need.filter(function(u){return cu.indexOf(u)>=0;});
     var missConf=need.filter(function(u){return cu.indexOf(u)<0;});
-    var noAcct=((ev&&ev.members)||[]).length-need.length;
+    /* 한 줄씩 보고 센다. 빼서 세면 일부러 뺀 회계·대표까지
+       계정 없는 사람으로 둔갑한다. */
+    var noAcct=cl.noAcct.length;
     /* 과반이면 넘어간다 (2026-12-08). 전원을 기다리게 했더니 한 사람이
        답을 안 해도 정산 전체가 멈췄다. 다만 ノ열어주는 것ハ 과 ノ없던 일로
        하는 것ハ 은 다르다 — 확인 안 한 사람은 과반을 넘겼든 아니든
@@ -1349,7 +1368,8 @@ try{
     var accDone=acc.length>0&&okAcc.length>=accNeed, ceoDone=okCeo.length>0;
     var derived=ev.status==='paid'?'paid':(ev.status==='submitted'&&accDone&&ceoDone)?'approved':(ev.status||'draft');
     return {list:list,acc:acc,ceo:ceo,okAcc:okAcc,confirms:confirms,
-            need:need,okConf:okConf,missConf:missConf,noAcct:noAcct<0?0:noAcct,
+            need:need,okConf:okConf,missConf:missConf,noAcct:noAcct,
+            noAcctNames:cl.noAcct,skipped:cl.skipped,
             confirmNeed:confirmNeed,confirmDone:confirmDone,
             payees:payees,small:small,accNeed:accNeed,
             accDone:accDone,ceoDone:ceoDone,status:derived};
@@ -5275,7 +5295,10 @@ try{
         p.need.length?(p.okConf.length+' / '+p.need.length+'명 확인 · '+
             (p.confirmDone?(p.missConf.length?('과반 넘음 · '+p.missConf.length+'명 미확인'):'전원 확인')
                           :('과반 '+p.confirmNeed+'명 필요'))+
-            (p.noAcct?(' · 계정 없는 '+p.noAcct+'명은 제외'):''))
+            /* 몇 명인지만 적으면 어느 줄을 고쳐야 하는지 알 수가 없어
+               정산표를 한 줄씩 짚어 가며 찾게 된다. 이름을 적는다. */
+            (p.noAcct?(' · 계정 없는 '+p.noAcct+'명 ('+esc(p.noAcctNames.join(', '))+') 은 제외'):'')+
+            (p.skipped?(' · 회계·대표 '+p.skipped+'명은 결재에서 봅니다'):''))
                      :'계정이 연결된 팀원이 없어 건너뜁니다'),
       stp(p.ceoDone,'4','대표 최종결재',p.ceoDone?'승인됨':(!p.accDone?'회계 승인을 기다립니다':(!p.confirmDone?('팀원 확인 과반을 기다립니다 · '+p.confirmNeed+'명 중 '+p.okConf.length+'명'):'대표 결재 대기'))),
       stp(p.status==='paid','5','지급 완료',p.status==='paid'?('이체일 '+(evPaidOn(ev)||'—')):'지급 대기')

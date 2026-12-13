@@ -14,6 +14,9 @@ export interface ConfirmList {
   uids: string[]
   /** 이름은 올라 있는데 계정이 없어서 누를 방법이 없는 사람 수 */
   noAcct: number
+  /** 그 사람들의 이름. 「여섯 명」만 적으면 어느 줄을 고쳐야 하는지
+   *  알 수가 없어서, 정산표를 한 줄씩 짚어 가며 찾게 된다. */
+  noAcctNames: string[]
   /** 회계·대표라서 뺀 사람 수 */
   skipped: number
 }
@@ -27,7 +30,7 @@ export function confirmListOf(
   const seen = new Set<string>()
   const uids: string[] = []
   const skippedUids = new Set<string>()
-  let noAcct = 0
+  const noAcctNames: string[] = []
 
   for (const m of ev.members ?? []) {
     /* ── 빈 줄은 사람이 아니다 ──
@@ -41,7 +44,9 @@ export function confirmListOf(
     const pr = m.pid ? people[m.pid] : undefined
     const u = pr?.uid && members[pr.uid] ? pr.uid : ''
     if (!u) {
-      noAcct++
+      if (!noAcctNames.includes(nm || '이름 없음')) {
+        noAcctNames.push(nm || '이름 없음')
+      }
       continue
     }
     /* ── 결재 단계에 이미 들어간 사람은 빼고 센다 ──
@@ -60,7 +65,12 @@ export function confirmListOf(
       uids.push(u)
     }
   }
-  return { uids, noAcct, skipped: skippedUids.size }
+  return {
+    uids,
+    noAcct: noAcctNames.length,
+    noAcctNames,
+    skipped: skippedUids.size,
+  }
 }
 
 /** uid 목록만 필요한 자리를 위한 지름길. */

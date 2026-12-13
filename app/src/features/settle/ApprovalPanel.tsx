@@ -77,6 +77,7 @@ export function ApprovalPanel({ ev }: { ev: MbEvent }) {
     approvals: mine,
     confirmUids,
     noAcct: cl.noAcct,
+    noAcctNames: cl.noAcctNames,
     skipped: cl.skipped,
   })
   const c = compute(ev)
@@ -182,7 +183,11 @@ export function ApprovalPanel({ ev }: { ev: MbEvent }) {
             ? `${p.okConf.length}/${p.need.length} · 과반 ${p.confirmNeed}명이면 넘어갑니다`
             : '계정이 연결된 사람이 없습니다'}
           {p.missConf.length ? ` — 아직 ${p.missConf.map(name).join(', ')}` : ''}
-          {p.noAcct ? ` · 계정 없는 분 ${p.noAcct}명` : ''}
+          {/* 몇 명인지만 적으면 어느 줄을 고쳐야 하는지 알 수가 없어
+              정산표를 한 줄씩 짚어 가며 찾게 된다. 이름을 적는다. */}
+          {p.noAcct
+            ? ` · 계정 없는 분 ${p.noAcct}명 (${p.noAcctNames.join(', ')})`
+            : ''}
           {/* 왜 두 명이 빠졌는지 적어 두지 않으면, 명단은 다섯인데
               확인 대상은 셋인 게 빠뜨린 것처럼 보인다. */}
           {p.skipped ? ` · 회계·대표 ${p.skipped}명은 결재에서 봅니다` : ''}

@@ -125,6 +125,7 @@ export function SettlePage() {
     approvals: apprRows.filter((a) => a.eventId === ev.id),
     confirmUids: cl.uids,
     noAcct: cl.noAcct,
+    noAcctNames: cl.noAcctNames,
     skipped: cl.skipped,
   })
   /* 지급이 끝난 정산은 못 고친다. 이미 돈이 나갔고 신고도 그 숫자로
@@ -275,11 +276,6 @@ export function SettlePage() {
         ) : null}
       </div>
 
-      {ro ? (
-        <div className="note n-info" style={{ margin: '0 0 14px' }}>
-          지급 완료된 정산이라 수정할 수 없습니다.
-        </div>
-      ) : null}
       {err ? (
         <div className="note n-bad" style={{ margin: '0 0 14px' }}>
           {err}

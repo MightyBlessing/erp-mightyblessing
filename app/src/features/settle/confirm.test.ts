@@ -54,6 +54,8 @@ describe('팀원 확인 대상', () => {
     )
     expect(r.uids).toEqual(['u3'])
     expect(r.noAcct).toBe(2)
+    /* 「두 명」만 적으면 어느 줄인지 못 찾는다. */
+    expect(r.noAcctNames).toEqual(['넷사람', '명부에도 없는 사람'])
   })
 
   it('명부에는 uid 가 있어도 구성원 목록에 없으면 못 누른다', () => {
