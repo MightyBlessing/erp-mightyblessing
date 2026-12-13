@@ -20,7 +20,10 @@ export const TABLE_HEAD = [
 ]
 
 export interface TableNums {
-  rate: number
+  /** 사람마다 실제로 나갈 당일 일급. 등급(정상·부분·예외)마다 단가가
+   *  달라서 「일수 × 단가」 하나로는 못 센다 — compute() 가 사람마다
+   *  계산해 둔 값을 그대로 받는다. */
+  dayPay: number[]
   /** 사람마다 실제로 나갈 준비 사례비. 줄여서 주는 경우 이미 줄어든 값이다. */
   alloc: number[]
   workedCount: number
@@ -34,7 +37,7 @@ export interface TableNums {
  *  표에 보이는 것과 붙여 넣은 것이 다르면 그게 제일 나쁘다. */
 export function tableTsv(ms: EventMember[], c: TableNums): string {
   const body = ms.map((m, i) => {
-    const day = memberDays(m) * c.rate
+    const day = c.dayPay[i] ?? 0
     const prep = c.alloc[i] ?? 0
     return [
       m.n ?? '',

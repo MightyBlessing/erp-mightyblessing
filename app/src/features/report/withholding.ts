@@ -6,7 +6,7 @@
    따로 신고한다. 그러니 여기 나오는 세금은 「받는 사람에게서 뗀 돈」이
    아니라 「회사가 내야 할 돈」이다. */
 
-import { compute, memberDays, num, INC_RATE, LOC_RATE } from '../settle/compute'
+import { compute, num, INC_RATE, LOC_RATE } from '../settle/compute'
 import type { MbEvent, Won, Ym } from '../../types/db'
 
 /** 1원 단위까지 쓴다. 국세청이 신고 때 임의로 반올림하므로
@@ -45,8 +45,12 @@ export function whRows(
       /* 계산서를 끊는 사업자는 신고할 것이 없다. 여기 끼면
          지급명세서에 낼 일 없는 사람이 한 줄 들어간다. */
       if (!c.wh[i]) return
-      /* 받은 돈 = 당일 일급(근무했으면) + 준비 사례비 */
-      const amt = memberDays(m) * c.rate + num(c.alloc[i], 0)
+      /* 받은 돈 = 당일 일급(근무했으면) + 준비 사례비.
+         일급은 등급마다 단가가 다르다(정상·부분·예외). 일수 × 정상
+         단가로 세면 부분·예외로 나온 날까지 15만 원으로 쳐서, 실제로
+         이체한 적 없는 돈을 국세청에 신고하게 된다. compute() 가
+         등급별로 계산해 둔 c.dayPay[i] 를 그대로 쓴다. */
+      const amt = num(c.dayPay[i], 0) + num(c.alloc[i], 0)
       if (amt <= 0) return
       out.push({
         pid: m.pid ?? '',

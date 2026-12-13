@@ -119,3 +119,59 @@ describe('신고 기한', () => {
     expect(whDue('2026-11')).toBe('2026-12-10')
   })
 })
+
+describe('일급은 등급마다 단가가 다르다', () => {
+  /* 정상 15만 · 부분 10만 · 예외 5만 (2026-12-11 규정안).
+     모든 날을 정상으로 치면 실제로 이체한 적 없는 금액을
+     국세청에 신고하게 된다 — 고치기 가장 급했던 자리다. */
+  const graded = (members: MbEvent['members']) =>
+    ev({
+      net: 10_000_000,
+      ratio: 100,
+      rate: 150_000,
+      rate2: 100_000,
+      rate3: 50_000,
+      members,
+    })
+
+  it('부분·예외가 섞이면 등급별 단가로 합산한다', () => {
+    const evs = [
+      graded([{ pid: 'p1', n: '김', days: 1, d2: 1, d3: 1 }]),
+    ] as MbEvent[]
+    const rows = whRows(evs, '2026-12', paidOnOf, personName)
+    /* 15만 + 10만 + 5만 = 30만.
+       3일 × 15만으로 세면 45만 — 15만 원을 더 신고하게 된다. */
+    expect(rows[0].amount).toBe(300_000)
+    expect(rows[0].amount).not.toBe(3 * 150_000)
+  })
+
+  it('예외적 지원만 나온 사람도 그 단가로 올라간다', () => {
+    const evs = [graded([{ pid: 'p2', n: '이', d3: 2 }])] as MbEvent[]
+    const rows = whRows(evs, '2026-12', paidOnOf, personName)
+    expect(rows[0].amount).toBe(100_000)
+  })
+
+  it('준비 사례비는 등급별 일급 위에 더한다', () => {
+    const evs = [
+      graded([
+        { pid: 'p1', n: '김', days: 1, d2: 1, d3: 1, fix: 100_000 },
+        { pid: 'p2', n: '이', d2: 2 },
+      ]),
+    ] as MbEvent[]
+    const rows = whRows(evs, '2026-12', paidOnOf, personName)
+    const by = Object.fromEntries(rows.map((r) => [r.pid, r.amount]))
+    expect(by.p1).toBe(400_000)
+    expect(by.p2).toBe(200_000)
+  })
+
+  it('세금도 등급별 일급 기준으로 나온다', () => {
+    const evs = [
+      graded([{ pid: 'p1', n: '김', days: 1, d2: 1, d3: 1 }]),
+    ] as MbEvent[]
+    const ppl = whPeople(whRows(evs, '2026-12', paidOnOf, personName))
+    expect(ppl[0].amount).toBe(300_000)
+    expect(ppl[0].incCalc).toBe(taxOf(300_000).inc)
+    /* 45만으로 셌다면 소득세가 4,500원 더 나갔다. */
+    expect(ppl[0].incCalc).not.toBe(taxOf(450_000).inc)
+  })
+})

@@ -1319,11 +1319,13 @@ try{
      새 앱(app/)도 같이 고쳤다. 두 앱이 한 DB 를 보기 때문에, 여기만
      느슨하면 같은 정산이 한쪽에선 「승인 완료」로 다른 쪽에선 「대기」로
      보인다. small 은 화면이 아직 읽고 있어서 자리만 남겨 둔다. */
-  /* 명단에 올라 있어도 0원이면 지급 대상이 아니다. */
+  /* 명단에 올라 있어도 0원이면 지급 대상이 아니다.
+     일급은 등급(정상·부분·예외)마다 단가가 달라서 「일수 × 단가」로는
+     못 센다 — compute() 가 사람마다 계산해 둔 c.dayPay[i] 를 쓴다. */
   function payeeCount(ev){
     var c=compute(ev),n=0;
     ((ev&&ev.members)||[]).forEach(function(m,i){
-      if(memberDays(m)*c.rate+num(c.alloc[i])>0) n++;
+      if(num(c.dayPay[i])+num(c.alloc[i])>0) n++;
     });
     return n;
   }
@@ -4666,7 +4668,7 @@ try{
         var on=evPaidOn(ev);
         if(ym&&String(on).slice(0,7)!==ym) return;
         if(!c) c=compute(ev);
-        var day=memberDays(m)*c.rate, prep=num(c.alloc[i],0);
+        var day=num(c.dayPay[i],0), prep=num(c.alloc[i],0);
         if(day+prep<=0) return;
         out.push({evId:k, evName:ev.name||'(이름 없음)', on:on,
                   day:day, prep:prep, amt:day+prep, capped:!!c.capped[i],
@@ -5779,7 +5781,7 @@ try{
       var c=compute(ev);
       (ev.members||[]).forEach(function(m,i){
         /* 받은 돈 = 당일 일급(근무했으면) + 준비 사례비 */
-        var amt=(memberDays(m)*c.rate)+num(c.alloc[i],0);
+        var amt=num(c.dayPay[i],0)+num(c.alloc[i],0);
         if(amt<=0) return;
         out.push({pid:m.pid||'', name:(m.pid&&personName(m.pid))||String(m.n||'').trim()||'(이름 없음)',
                   evId:k, evName:ev.name||'(이름 없음)', on:on, amount:amt, role:m.r||''});
@@ -7294,7 +7296,7 @@ try{
     Array.prototype.forEach.call(tb.rows,function(tr,i){
       var m=ev.members&&ev.members[i]; if(!m)return;
       if(!tr.querySelector('[data-f="n"]')) return;   /* 정산표 줄이 아니다 */
-      var day=memberDays(m)*c.rate,prep=c.alloc[i]||0;
+      var day=num(c.dayPay[i],0),prep=c.alloc[i]||0;
       if(tr.cells[5])tr.cells[5].textContent=day?day.toLocaleString('ko-KR'):'—';
       if(tr.cells[7])tr.cells[7].textContent=(day+prep).toLocaleString('ko-KR');
     });
@@ -7492,7 +7494,7 @@ try{
          지급명세서와 어긋난다 — 신고 서류와 통장 잔액이 안 맞는다. */
       var cc=compute(ev), txTot=0;
       (ev.members||[]).forEach(function(m,i){
-        var a=(memberDays(m)*cc.rate)+num(cc.alloc[i],0);
+        var a=num(cc.dayPay[i],0)+num(cc.alloc[i],0);
         if(a<=0) return;
         var t=taxOf(a); txTot+=t.inc+t.loc;
       });
@@ -7591,7 +7593,7 @@ try{
          공문에 늘 빈 칸이 하나 선다. */
       ['팀원','사전 준비 및 실제 기여','공연 당일 역할','참가일수','당일 일급','준비 사례비','지급액'].join('\t')];
     (ev.members||[]).forEach(function(m,i){
-      var d=memberDays(m)*c.rate;
+      var d=num(c.dayPay[i],0);
       L.push([m.n, togText('prep',m)||m.p||'', togText('day',m)||m.r||'',
               memberDays(m), d, c.alloc[i], d+c.alloc[i]].join('\t'));
     });

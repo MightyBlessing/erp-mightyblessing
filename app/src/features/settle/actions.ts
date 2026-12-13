@@ -1,5 +1,5 @@
 import { put, patch, newId } from '../../services/docs'
-import { compute, memberDays, num } from './compute'
+import { compute, num } from './compute'
 import { INC_RATE, LOC_RATE } from './compute'
 import { won } from '../format'
 import type { MbEvent, LedgerRow } from '../../types/db'
@@ -44,8 +44,10 @@ export function taxOf(amount: number) {
 export function whTotalOf(ev: MbEvent): number {
   const c = compute(ev)
   let t = 0
-  ;(ev.members ?? []).forEach((m, i) => {
-    const a = memberDays(m) * c.rate + num(c.alloc[i], 0)
+  ;(ev.members ?? []).forEach((_m, i) => {
+    /* 일급은 등급별 단가로 이미 계산돼 있다. 일수 × 정상 단가로
+       다시 세면 부분·예외 참석이 섞인 행사에서 세금이 부풀려진다. */
+    const a = num(c.dayPay[i], 0) + num(c.alloc[i], 0)
     if (a <= 0) return
     const x = taxOf(a)
     t += x.inc + x.loc
