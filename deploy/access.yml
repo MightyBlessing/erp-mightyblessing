@@ -1,0 +1,125 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: ERP only. No DNS traffic record, listener changes, EC2 replacement or cross-service deployment.
+Parameters:
+  AllowRelease:
+    Type: String
+    Default: 'false'
+    AllowedValues: ['true', 'false']
+  FrontendId:
+    Type: AWS::EC2::Instance::Id
+  FrontendGroup:
+    Type: AWS::EC2::SecurityGroup::Id
+  DatabaseGroup:
+    Type: AWS::EC2::SecurityGroup::Id
+  PublicZone:
+    Type: AWS::Route53::HostedZone::Id
+Conditions:
+  Locked:
+    Fn::Equals: [{Ref: AllowRelease}, 'false']
+Resources:
+  DatabaseAccess:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: {Ref: DatabaseGroup}
+      SourceSecurityGroupId: {Ref: FrontendGroup}
+      IpProtocol: tcp
+      FromPort: 5432
+      ToPort: 5432
+      Description: mb-erp PostgreSQL from frontend only
+  Certificate:
+    Type: AWS::CertificateManager::Certificate
+    Properties:
+      DomainName: erp.mightyblessing.com
+      ValidationMethod: DNS
+      DomainValidationOptions:
+        - DomainName: erp.mightyblessing.com
+          HostedZoneId: {Ref: PublicZone}
+      Tags:
+        - {Key: Project, Value: mb-erp}
+  HostRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: mb-erp-host
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Service: ec2.amazonaws.com}
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: ERPAgent
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - ssm:UpdateInstanceInformation
+                  - ssmmessages:CreateControlChannel
+                  - ssmmessages:CreateDataChannel
+                  - ssmmessages:OpenControlChannel
+                  - ssmmessages:OpenDataChannel
+                  - ecr:GetAuthorizationToken
+                Resource: '*'
+              - Effect: Allow
+                Action: ["ecr:BatchCheckLayerAvailability", "ecr:GetDownloadUrlForLayer", "ecr:BatchGetImage"]
+                Resource:
+                  Fn::Sub: arn:aws:ecr:${AWS::Region}:${AWS::AccountId}:repository/mb-erp
+              - Effect: Allow
+                Action: ["ssm:GetDocument", "ssm:DescribeDocument"]
+                Resource:
+                  Fn::Sub: arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:document/mb-erp-release
+  HostProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      InstanceProfileName: mb-erp-host
+      Roles: [{Ref: HostRole}]
+  DeploymentRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: mb-erp-deploy
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Action: sts:AssumeRoleWithWebIdentity
+            Principal:
+              Federated:
+                Fn::Sub: arn:aws:iam::${AWS::AccountId}:oidc-provider/token.actions.githubusercontent.com
+            Condition:
+              StringEquals:
+                token.actions.githubusercontent.com:aud: sts.amazonaws.com
+                token.actions.githubusercontent.com:sub: repo:MightyBlessing/erp-mightyblessing:environment:production
+      Policies:
+        - Fn::If:
+            - Locked
+            - PolicyName: ERPReleaseHold
+              PolicyDocument:
+                Version: '2012-10-17'
+                Statement:
+                  - Effect: Deny
+                    Action: '*'
+                    Resource: '*'
+            - Ref: AWS::NoValue
+        - PolicyName: ERPRelease
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: ["ecr:GetAuthorizationToken", "ssm:GetCommandInvocation"]
+                Resource: '*'
+              - Effect: Allow
+                Action:
+                  - ecr:BatchCheckLayerAvailability
+                  - ecr:InitiateLayerUpload
+                  - ecr:UploadLayerPart
+                  - ecr:CompleteLayerUpload
+                  - ecr:PutImage
+                  - ecr:BatchGetImage
+                  - ecr:GetDownloadUrlForLayer
+                Resource:
+                  Fn::Sub: arn:aws:ecr:${AWS::Region}:${AWS::AccountId}:repository/mb-erp
+              - Effect: Allow
+                Action: ssm:SendCommand
+                Resource:
+                  - Fn::Sub: arn:aws:ec2:${AWS::Region}:${AWS::AccountId}:instance/${FrontendId}
+                  - Fn::Sub: arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:document/mb-erp-release

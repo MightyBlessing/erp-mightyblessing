@@ -1,0 +1,42 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: ERP isolated registry and release document. Does not start any workload.
+Resources:
+  Registry:
+    Type: AWS::ECR::Repository
+    Properties:
+      RepositoryName: mb-erp
+      ImageTagMutability: IMMUTABLE
+      EncryptionConfiguration:
+        EncryptionType: AES256
+      LifecyclePolicy:
+        LifecyclePolicyText: >-
+          {"rules":[{"rulePriority":1,"description":"Keep three recent builds including their referenced layers","selection":{"tagStatus":"tagged","tagPatternList":["*"],"countType":"imageCountMoreThan","countNumber":3},"action":{"type":"expire"}},{"rulePriority":2,"selection":{"tagStatus":"untagged","countType":"sinceImagePushed","countUnit":"days","countNumber":1},"action":{"type":"expire"}}]}
+      Tags:
+        - {Key: Project, Value: mb-erp}
+  ReleaseDocument:
+    Type: AWS::SSM::Document
+    Properties:
+      Name: mb-erp-release
+      DocumentType: Command
+      DocumentFormat: YAML
+      UpdateMethod: NewVersion
+      Tags:
+        - {Key: Project, Value: mb-erp}
+      Content:
+        schemaVersion: '2.2'
+        description: Deploy an immutable ERP release
+        parameters:
+          Digest:
+            type: String
+            allowedPattern: '^sha256:[0-9a-f]{64}$'
+            interpolationType: ENV_VAR
+          Revision:
+            type: String
+            allowedPattern: '^[0-9a-f]{40}$'
+            interpolationType: ENV_VAR
+        mainSteps:
+          - action: aws:runShellScript
+            name: release
+            inputs:
+              runCommand:
+                - '/etc/mb-erp/release.sh "$SSM_Digest" "$SSM_Revision"'
