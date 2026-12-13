@@ -1225,3 +1225,50 @@ test('신·구 정산표의 저장 대기, 실패 시 상신 차단, 단가 기�
     await browser.close()
   }
 })
+
+test('회계 시트 재입력은 기존 장부 한 줄만 갱신하고 팀원 쓰기는 차단한다', async () => {
+  const { chromium } = await import('playwright')
+  const { existsSync } = await import('node:fs')
+  const chrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
+  const browser = await chromium.launch({
+    executablePath: existsSync(chrome) ? chrome : undefined,
+  })
+  try {
+    const ctx = await browser.newContext()
+    await ctx.addCookies([{ name: 'erp_session', value: 'acct1', url: base }])
+    const page = await ctx.newPage()
+    page.setDefaultTimeout(6000)
+    page.on('dialog', (dialog) => dialog.accept())
+    await page.goto(base + '/acct/import', { waitUntil: 'domcontentloaded' })
+    const sheet = page.locator('textarea')
+    for (const amount of [12000, 14500]) {
+      await sheet.fill(
+        '순번\t월별\t날짜\t사업명\t세부항목\t거래처\t사용내역\t입/출금\t금액(원)\t계좌\t결제방법\t대신결제\t비고\n' +
+          '9527\t12\t2026-12-12\t운영\t인쇄\t테스트\t검수\t출금\t' +
+          amount +
+          '\ttest\t카드\t\t',
+      )
+      const saved = page.waitForResponse(
+        (r) =>
+          r.request().method() === 'PUT' &&
+          r.url().endsWith('/api/docs/ledger/lsh9527'),
+      )
+      await page.getByRole('button', { name: '장부에 1줄 넣기' }).click()
+      assert.equal((await saved).status(), 200)
+      await page.waitForFunction(
+        () => document.querySelector('textarea')?.value === '',
+      )
+    }
+    const { rows } = await pool.query(
+      "select data,version from docs where collection='ledger' and data->>'src'='sheet:9527'",
+    )
+    assert.equal(rows.length, 1)
+    assert.equal(rows[0].data.amt, 14500)
+    const denied = await request('/api/docs/ledger/lsh9527', 'PUT', rows[0], {
+      cookie: 'erp_session=team',
+    })
+    assert.equal(denied.status, 403)
+  } finally {
+    await browser.close()
+  }
+})

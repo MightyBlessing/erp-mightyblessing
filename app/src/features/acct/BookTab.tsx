@@ -355,7 +355,10 @@ export function BookTab({ canEdit }: { canEdit: boolean }) {
                       <span
                         style={{ color: 'var(--faint)', fontSize: 12, marginLeft: 6 }}
                       >
-                        자동
+                        {/* 어디서 온 줄인지 구분한다. 시트에서 가져온 줄은
+                            시트를 고쳐 다시 가져오면 되고, 행사에서 생긴 줄은
+                            그 행사를 고쳐야 한다. */}
+                        {String(r.src).startsWith('sheet:') ? '시트' : '자동'}
                       </span>
                     ) : null}
                   </td>

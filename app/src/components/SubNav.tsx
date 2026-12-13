@@ -7,9 +7,7 @@ import {
   reportTabs, reportTabLabel,
   confTabs, confTabLabel,
 } from '../routes/paths'
-import type { LedRowFull } from '../features/acct/ledger'
 import type { Adv } from '../features/acct/adv'
-import type { Bank } from '../types/db'
 
 /* ── 왼쪽 메뉴의 하위 항목 ──
    예전에는 전자결재에만 붙어 있었다. 회계·재무는 탭이 일곱 개인데
@@ -55,18 +53,15 @@ function DocsSub() {
   )
 }
 
-/* 숫자를 붙이려면 장부·대신결제·통장을 읽어야 한다. 그래서 이 묶음을
-   따로 뒀다 — 회계·재무에 들어가 있을 때만 그려지므로, 대시보드만
-   보는 사람은 이 세 가지를 읽지 않는다. */
+/* 옆에 붙는 숫자는 「처리할 게 몇 건」일 때만 단다.
+   한때 장부에 754, 통장에 3 이 붙어 있었다. 그냥 몇 줄 있냐는 숫자인데
+   대신결제의 밀린 건수와 똑같이 생겨서, 가서 봐야 할 일처럼 보였다.
+   세어서 알려줄 가치가 있는 건 아직 안 끝난 대신결제뿐이다. */
 function AcctSub() {
-  const { rows: ledger } = useCollection<LedRowFull>('ledger')
   const { rows: adv } = useCollection<Adv>('adv')
-  const { rows: banks } = useCollection<Bank>('banks')
 
   const n: Partial<Record<(typeof acctTabs)[number], number>> = {
-    book: ledger.length,
     adv: adv.filter((a) => a.state !== 'done').length,
-    banks: banks.length,
   }
 
   return (
