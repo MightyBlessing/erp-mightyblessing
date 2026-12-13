@@ -9,6 +9,7 @@ import { EvPlTab } from '../features/acct/EvPlTab'
 import { AdvTab } from '../features/acct/AdvTab'
 import { BudgetTab } from '../features/acct/BudgetTab'
 import { BanksTab } from '../features/acct/BanksTab'
+import { ImportTab } from '../features/acct/ImportTab'
 
 export function AcctPage() {
   const { tab } = useParams<{ tab: string }>()
@@ -32,6 +33,7 @@ export function AcctPage() {
       {t === 'adv' ? <AdvTab canEdit={canEdit} /> : null}
       {t === 'budget' ? <BudgetTab canEdit={canEdit} /> : null}
       {t === 'banks' ? <BanksTab canEdit={canEdit} /> : null}
+      {t === 'import' ? <ImportTab canEdit={canEdit} /> : null}
     </div>
   )
 }

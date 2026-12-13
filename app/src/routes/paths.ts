@@ -21,6 +21,7 @@ export const acctTabs = [
   'adv',
   'budget',
   'banks',
+  'import',
 ] as const
 export type AcctTab = (typeof acctTabs)[number]
 
@@ -52,6 +53,7 @@ export const acctTabLabel: Record<AcctTab, string> = {
   adv: '대신결제',
   budget: '예산',
   banks: '통장',
+  import: '가져오기',
 }
 
 export const reportTabLabel: Record<ReportTab, string> = {
