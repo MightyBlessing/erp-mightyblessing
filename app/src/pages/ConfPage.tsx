@@ -175,7 +175,7 @@ function SlackTab() {
         cta: 'ERP 열기',
       },
       /* 저장 안 된 주소는 함수가 모른다. 그 주소로 바로 쏜다. */
-      typed && typed !== saved?.hook ? typed : undefined,
+      { hook: typed && typed !== saved?.hook ? typed : undefined },
     )
     setBusy(false)
     say('보냈습니다. 슬랙 채널을 확인해 주세요')
@@ -221,6 +221,25 @@ function SlackTab() {
       <p className="hint" style={{ margin: '-4px 0 14px' }}>
         여기를 채우면 <b>지급 예정 · 지급 완료 · 정산 완료</b>는 이 채널로
         갑니다. 결재는 위 채널로 갑니다. 돈 이야기를 따로 두고 싶을 때 쓰세요.
+      </p>
+
+      <div className="field">
+        <label htmlFor="slHook3">전자결재 알림만 따로 받을 주소 (선택)</label>
+        <input
+          id="slHook3"
+          type="url"
+          value={sl.hook3 ?? ''}
+          disabled={!isAdmin}
+          placeholder="비워두면 맨 위 채널로 같이 갑니다"
+          onChange={(e) => set({ hook3: e.target.value })}
+        />
+      </div>
+      <p className="hint" style={{ margin: '-4px 0 14px' }}>
+        여기를 채우면 <b>전자결재 문서</b>의 결재 요청·승인·반려·수정이 이
+        채널로 갑니다. <b>행사 정산</b>은 맨 위 채널로 갑니다. 행사 소식과
+        결재 차례가 한 채널에 섞여 흐르면 자기 차례를 지나치게 됩니다.
+        <br />
+        돈 알림(지급·정산 완료)은 위의 돈 채널이 먼저입니다.
       </p>
 
       <div className="field">

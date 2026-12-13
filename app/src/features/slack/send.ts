@@ -12,13 +12,14 @@
 import { sb } from '../../services/supabase'
 import {
   appBase,
-  isMoney,
   sayText,
+  slackCh,
   slackHook,
   slackOn,
   type Say,
   type SlackConf,
   type SlackKind,
+  type SlackTopic,
 } from './conf'
 
 export function fnUrl(): string {
@@ -54,7 +55,7 @@ async function hookPost(text: string, hook: string): Promise<boolean> {
 
 async function post(
   text: string,
-  money: boolean,
+  ch: string,
   hook: string,
   to?: string,
 ): Promise<boolean> {
@@ -66,7 +67,15 @@ async function post(
     const r = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + tok },
-      body: JSON.stringify({ action: 'notify', text, money, to: to || '' }),
+      /* money 는 옛 함수를 위해 같이 보낸다. 함수를 아직 안 올린
+         동안에도 돈 알림이 돈 채널로 가야 한다. */
+      body: JSON.stringify({
+        action: 'notify',
+        text,
+        ch,
+        money: ch === 'money',
+        to: to || '',
+      }),
     })
     const j = (await r.json().catch(() => ({ ok: r.ok }))) as { ok?: boolean }
     return j?.ok ? true : hookPost(text, hook)
@@ -90,17 +99,17 @@ export async function slackSay(
   sl: SlackConf,
   kind: SlackKind,
   o: Say,
-  hookOverride?: string,
+  opts: { hook?: string; topic?: SlackTopic } = {},
 ): Promise<boolean> {
   try {
-    const hook = hookOverride || slackHook(sl, kind)
+    const hook = opts.hook || slackHook(sl, kind, opts.topic)
     if (!hook && !fnUrl()) return false
     if (!slackOn(sl, kind)) return false
     const text = sayText(kind, o, appBase(sl, here()))
     /* 주소를 손으로 넣어 시험하는 중이면 그 주소로 바로 쏜다.
        아직 저장도 안 된 주소라 함수는 모른다. */
-    if (hookOverride) return hookPost(text, hookOverride)
-    return post(text, isMoney(kind), hook, o.to)
+    if (opts.hook) return hookPost(text, opts.hook)
+    return post(text, slackCh(kind, opts.topic), hook, o.to)
   } catch {
     return false
   }

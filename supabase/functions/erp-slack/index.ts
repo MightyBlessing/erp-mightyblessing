@@ -11,8 +11,9 @@
 //   크론이 매일 깨운다.
 //
 // 환경변수 (supabase secrets set)
-//   SLACK_WEBHOOK_URL        결재 알림 채널
+//   SLACK_WEBHOOK_URL        기본 채널 (행사 정산 알림이 여기로 간다)
 //   SLACK_WEBHOOK_MONEY      돈 알림 채널 (없으면 위와 같은 곳)
+//   SLACK_WEBHOOK_DOC        전자결재 알림 채널 (없으면 위와 같은 곳)
 //   APP_BASE_URL             알림 링크에 쓸 ERP 주소
 //   CRON_SECRET              예약 알림을 부를 때 쓰는 암호
 //   SLACK_SIGNING_SECRET     /지출 이 슬랙에서 온 게 맞는지 보는 열쇠
@@ -53,10 +54,23 @@ function addDays(ymd: string, n: number): string {
   return d.toISOString().slice(0, 10);
 }
 
-async function postSlack(text: string, money = false) {
-  const url = money
-    ? env("SLACK_WEBHOOK_MONEY") || env("SLACK_WEBHOOK_URL")
-    : env("SLACK_WEBHOOK_URL");
+/* 어느 채널로 보낼지. 「행사 알림이랑 회계·전자결재 알림이 따로
+   왔으면 좋겠어」 — 2026-12-13 회의. 돈이 먼저다: 지급·정산 완료는
+   어디서 나왔든 돈 이야기이고, 돈만 따로 보겠다고 적어 둔 뜻을
+   결재 채널이 가로채면 안 된다.
+   없는 채널은 조용히 기본 채널로 떨어진다 — 알림이 끊기는 것보다 낫다. */
+function hookVar(ch: string): string {
+  if (ch === "money") return "SLACK_WEBHOOK_MONEY";
+  if (ch === "doc") return "SLACK_WEBHOOK_DOC";
+  return "SLACK_WEBHOOK_URL";
+}
+
+async function postSlack(text: string, ch: string | boolean = "") {
+  /* 옛 호출부는 money 를 true/false 로 넘긴다. */
+  const want = ch === true ? "money" : ch === false ? "" : String(ch || "");
+  const name = hookVar(want);
+  const url = env(name) || env("SLACK_WEBHOOK_URL");
+  const money = name;
   if (!url) return { ok: false, error: "웹후크 주소가 설정되어 있지 않습니다" };
   /* 칸을 헷갈려 봇 토큰을 여기 넣는 일이 생긴다. 그대로 fetch 하면
      「Invalid URL」 한 줄만 돌아오고, 그 말로는 어느 칸이 잘못됐는지
@@ -65,9 +79,9 @@ async function postSlack(text: string, money = false) {
     return {
       ok: false,
       error: url.startsWith("xoxb-")
-        ? `${money ? "SLACK_WEBHOOK_MONEY" : "SLACK_WEBHOOK_URL"} 에 봇 토큰이 들어가 있습니다. ` +
+        ? `${money} 에 봇 토큰이 들어가 있습니다. ` +
           "웹후크 주소(https://hooks.slack.com/services/…)로 바꾸고, 토큰은 SLACK_BOT_TOKEN 에 넣어주세요."
-        : `${money ? "SLACK_WEBHOOK_MONEY" : "SLACK_WEBHOOK_URL"} 이 웹후크 주소가 아닙니다. ` +
+        : `${money} 이 웹후크 주소가 아닙니다. ` +
           "https://hooks.slack.com/services/… 로 시작해야 합니다.",
     };
   }
@@ -1146,7 +1160,9 @@ Deno.serve(async (req) => {
       if (!text) return J({ ok: false, error: "보낼 내용이 없습니다" }, 400);
       const to = String(body.to || "").trim();
       if (to && await dmByEmail(to, text)) return J({ ok: true, dm: true });
-      return J(await postSlack(text, !!body.money));
+      /* 새 앱은 ch 로, 옛 앱은 money 로 말한다. 둘 다 받는다 —
+         함수를 먼저 올리고 앱을 나중에 올려도 알림이 끊기지 않는다. */
+      return J(await postSlack(text, String(body.ch || "") || !!body.money));
     }
 
     return J({ ok: false, error: `모르는 요청입니다: ${action}` }, 400);

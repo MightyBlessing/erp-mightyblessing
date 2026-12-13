@@ -186,6 +186,7 @@ export function DocPage({ edit = false }: { edit?: boolean }) {
         slack,
         here(),
       ),
+      { topic: 'doc' },
     )
     notify(
       [String(d!.drafter ?? '')],
@@ -225,7 +226,7 @@ export function DocPage({ edit = false }: { edit?: boolean }) {
       },
       slack,
     )
-    if (out) void slackSay(slack, out.kind, out.say)
+    if (out) void slackSay(slack, out.kind, out.say, { topic: 'doc' })
 
     /* 슬랙을 안 쓰는 사람도, 채널을 나간 사람도 있다.
        「나한테 온 것」은 앱 안에도 남아 있어야 한다. */
@@ -632,6 +633,7 @@ export function DocPage({ edit = false }: { edit?: boolean }) {
                                 slack,
                                 'due',
                                 dueSay(d!, sched, slack, here()),
+                                { topic: 'doc' },
                               )
                             })
                           }

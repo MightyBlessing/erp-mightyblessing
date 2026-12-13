@@ -127,7 +127,9 @@ export function ApprovalPanel({ ev }: { ev: MbEvent }) {
        — 조용히 사라지는 것보다 낫다. */
     const mails = to.length ? to.map((u) => members[u]?.email ?? '') : ['']
     for (const mail of mails) {
-      void slackSay(slack, kind, settleSay(ev, sub, cta, mail, slack, here()))
+      void slackSay(slack, kind, settleSay(ev, sub, cta, mail, slack, here()), {
+        topic: 'settle',
+      })
     }
   }
 
@@ -494,7 +496,7 @@ export function ApprovalPanel({ ev }: { ev: MbEvent }) {
                   slack,
                   here(),
                 )
-                void slackSay(slack, out.kind, out.say)
+                void slackSay(slack, out.kind, out.say, { topic: 'settle' })
               })
             }
           >
