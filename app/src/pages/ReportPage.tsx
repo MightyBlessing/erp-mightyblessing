@@ -7,13 +7,13 @@ import {
   filterLedger, sumLedger, ledgerMonths, bankBalance, type LedRowFull,
 } from '../features/acct/ledger'
 import {
-  totalOf, lastMonth, type ByMonth, type GroupTotal,
+  totalOf, lastMonth, ofYear, rowYear, type ByMonth, type GroupTotal,
 } from '../features/report/total'
+import { useYear, YearPick } from '../features/report/YearPick'
 import { DetailTab } from '../features/report/DetailTab'
 import { TaxTab } from '../features/report/TaxTab'
 import { saveXlsx } from '../features/report/xlsx'
 import { totalSheets, fileName } from '../features/report/exports'
-import { yearOf } from '../features/report/tax'
 import { useLists } from '../features/conf/lists'
 import { won, thisMonth, num } from '../features/format'
 import type { Bank, MbEvent, Person } from '../types/db'
@@ -118,16 +118,33 @@ function TotalTab() {
   const { rows: ledger } = useCollection<LedRowFull>('ledger')
   const { rows: banks } = useCollection<Bank>('banks')
   const lists = useLists()
+  const { year, years, setYear } = useYear(ledger)
+  const rows = ofYear(ledger, year)
+
   /* 누계는 이월금액에서 출발한다. 그래야 마지막 달 누계가 통장 잔액
-     합계와 같아지고, 둘이 다르면 어디가 어긋났는지 바로 보인다. */
-  const opening = banks.reduce(
+     합계와 같아지고, 둘이 다르면 어디가 어긋났는지 바로 보인다.
+     해를 고를 수 있게 되면서 출발점에 지난 해들의 수지를 더한다 —
+     안 더하면 2027 년 누계가 2026 년 벌이를 빼고 시작한다. */
+  const banksOpen = banks.reduce(
     (a, b) => a + num((b as BankOpen).open ?? b.opening, 0),
     0,
   )
+  let before = 0
+  for (const r of ledger) {
+    if (r.dir === 'move') continue
+    const y = rowYear(r)
+    if (!y || y >= year) continue
+    before += (r.dir === 'in' ? 1 : -1) * num(r.amt, 0)
+  }
+  const opening = banksOpen + before
+
   const bal = banks.map((b) => ({ b, v: bankBalance(b, b.id, ledger) }))
   const balAll = bal.reduce((a, x) => a + x.v, 0)
-  const t = totalOf(ledger, lists.biz, opening)
+  const t = totalOf(rows, lists.biz, opening)
   const upto = Math.max(lastMonth(t), 1)
+  /* 잔액 견주기는 가장 나중 해에서만 뜻이 있다. 지난 해를 열어 두면
+     그 뒤에 오간 돈이 빠져 있으니 당연히 다르고, 그 빨간 글은 거짓말이다. */
+  const latest = !years.length || year === years[0]
 
   if (!ledger.length) {
     return (
@@ -148,9 +165,15 @@ function TotalTab() {
         <h2>
           총괄
           <span className="gradefee" style={{ marginLeft: 8 }}>
-            회계 시트 「2026년」 탭과 같은 표입니다
+            회계 시트의 해마다 있는 탭과 같은 표입니다
           </span>
         </h2>
+        <div className="filterbar" style={{ marginBottom: 12 }}>
+          <YearPick year={year} years={years} setYear={setYear} />
+          <span style={{ color: 'var(--muted)', fontSize: 13 }}>
+            {rows.length}줄
+          </span>
+        </div>
         <div className="scroll">
           <table>
             <thead>
@@ -167,7 +190,7 @@ function TotalTab() {
             </thead>
             <tbody>
               {t.biz.map((b) => (
-                <Biz key={b.biz} b={b} upto={upto} />
+                <Biz key={b.biz} b={b} year={year} upto={upto} />
               ))}
               <tr>
                 <th colSpan={2} style={{ whiteSpace: 'nowrap' }}>합계</th>
@@ -201,7 +224,11 @@ function TotalTab() {
           </p>
         ) : null}
         <p className="hint" style={{ marginTop: 8 }}>
-          월 누계는 통장 이월금액 합계 {won(t.opening)}에서 출발합니다. 달은
+          월 누계는{' '}
+          {before
+            ? `${year}년이 시작될 때의 잔액 ${won(t.opening)}(통장 이월금액 + 지난 해들의 수지)`
+            : `통장 이월금액 합계 ${won(t.opening)}`}
+          에서 출발합니다. 달은
           거래가 일어난 날이 아니라 그 돈이 속한 달(장부의 「귀속 월」)로
           묶습니다. 통장 이동은 수입도 지출도 아니라 빼고 셉니다. 환불처럼
           금액이 마이너스인 줄은 반대쪽으로 넘겨서 셉니다 — 시트는 적힌
@@ -215,7 +242,7 @@ function TotalTab() {
             className="btn sm"
             onClick={() =>
               saveXlsx(
-                fileName('마이티블레싱', '총괄', yearOf(ledger)),
+                fileName('마이티블레싱', '총괄', year),
                 totalSheets(t, upto),
               )
             }
@@ -244,7 +271,7 @@ function TotalTab() {
         </table>
         {/* 둘이 다르면 장부 어딘가가 통장과 어긋난 것이다. 맞을 때는
             굳이 말하지 않는다 — 늘 뜨는 글은 읽히지 않는다. */}
-        {balAll === t.running[Math.max(upto - 1, 0)] ? null : (
+        {!latest || balAll === t.running[Math.max(upto - 1, 0)] ? null : (
           <p className="hint" style={{ marginTop: 8, color: 'var(--bad)' }}>
             월 누계의 마지막 값({won(t.running[Math.max(upto - 1, 0)])})과 통장
             잔액 합계({won(balAll)})가 다릅니다. 통장의 이월금액이나 장부 줄
@@ -256,7 +283,9 @@ function TotalTab() {
   )
 }
 
-function Grp({ g, biz, upto }: { g: GroupTotal; biz: string; upto: number }) {
+function Grp({
+  g, biz, year, upto,
+}: { g: GroupTotal; biz: string; year: string; upto: number }) {
   const [open, setOpen] = useState(false)
   const kids = g.items.length
   return (
@@ -278,7 +307,7 @@ function Grp({ g, biz, upto }: { g: GroupTotal; biz: string; upto: number }) {
           )}
           <Link
             style={GO}
-            to={paths.report('detail', { biz, item: g.group })}
+            to={paths.report('detail', { year, biz, item: g.group })}
             title="이 항목의 거래를 하나씩 보기"
           >
             내역
@@ -295,6 +324,7 @@ function Grp({ g, biz, upto }: { g: GroupTotal; biz: string; upto: number }) {
                 <Link
                   style={GO}
                   to={paths.report('detail', {
+                    year,
                     biz,
                     /* 장부에 적힌 세부항목은 「행사코드_항목」 한 칸이다.
                        화면에서는 둘로 쪼개 보이지만 거를 때는 붙여야 한다. */
@@ -314,7 +344,9 @@ function Grp({ g, biz, upto }: { g: GroupTotal; biz: string; upto: number }) {
   )
 }
 
-function Biz({ b, upto }: { b: ReturnType<typeof totalOf>['biz'][number]; upto: number }) {
+function Biz({
+  b, year, upto,
+}: { b: ReturnType<typeof totalOf>['biz'][number]; year: string; upto: number }) {
   /* 세부항목은 접어 둔다. 「가. 운영비」만 해도 열두 가지라
      다 펴 두면 사업 네 줄을 찾는 데 화면을 한참 내려야 한다. */
   const [open, setOpen] = useState(false)
@@ -336,7 +368,7 @@ function Biz({ b, upto }: { b: ReturnType<typeof totalOf>['biz'][number]; upto: 
           </button>
           <Link
             style={GO}
-            to={paths.report('detail', { biz: b.biz })}
+            to={paths.report('detail', { year, biz: b.biz })}
             title="이 사업의 사용내역을 통으로 보기"
           >
             내역
@@ -371,7 +403,7 @@ function Biz({ b, upto }: { b: ReturnType<typeof totalOf>['biz'][number]; upto: 
           한 행사가 얼마를 남겼는지는 거기서 직접 더해야 한다. */}
       {open
         ? b.groups.map((g) => (
-            <Grp key={g.group} g={g} biz={b.biz} upto={upto} />
+            <Grp key={g.group} g={g} biz={b.biz} year={year} upto={upto} />
           ))
         : null}
     </>
@@ -380,10 +412,12 @@ function Biz({ b, upto }: { b: ReturnType<typeof totalOf>['biz'][number]; upto: 
 
 /** 달마다 들어온 돈과 나간 돈. 통장 이동은 빼고 센다. */
 function PlTab() {
-  const { rows: ledger } = useCollection<LedRowFull>('ledger')
+  const { rows: all } = useCollection<LedRowFull>('ledger')
+  const { year, years, setYear } = useYear(all)
+  const ledger = ofYear(all, year)
   const months = ledgerMonths(ledger)
 
-  if (!months.length) {
+  if (!all.length) {
     return (
       <section className="card">
         <div className="empty">
@@ -406,6 +440,14 @@ function PlTab() {
   return (
     <section className="card">
       <h2>달별 손익</h2>
+      <div className="filterbar" style={{ marginBottom: 12 }}>
+        <YearPick year={year} years={years} setYear={setYear} />
+      </div>
+      {!months.length ? (
+        <div className="empty">
+          <strong>{year}년에는 거래가 없습니다</strong>
+        </div>
+      ) : null}
       <div className="scroll">
         <table>
           <thead>

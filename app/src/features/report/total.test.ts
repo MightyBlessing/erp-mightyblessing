@@ -2,7 +2,10 @@
    모양만 시트와 같게 두면 총괄이 맞는지는 똑같이 확인된다. */
 
 import { describe, it, expect } from 'vitest'
-import { totalOf, rowMonth, lastMonth, splitItem, NO_ITEM } from './total'
+import {
+  totalOf, rowMonth, lastMonth, splitItem, NO_ITEM,
+  rowYear, ledgerYears, defaultYear, ofYear,
+} from './total'
 import type { LedRowFull } from '../acct/ledger'
 
 const BIZ = ['가. 운영비', '나. 컨테이너', '다. 예배운영', '라. 사업비']
@@ -331,5 +334,52 @@ describe('행사별 묶음', () => {
     expect(g[0].group).toBe('기타회비')
     expect(g[0].items).toEqual([])
     expect(g[0].inAll).toBe(7)
+  })
+})
+
+describe('해', () => {
+  it('보통은 날짜의 해다', () => {
+    expect(rowYear(row({ on: '2026-07-01' }))).toBe('2026')
+    expect(rowYear(row({ on: '2026-07-01', ym: 5 }))).toBe('2026')
+  })
+
+  it('12 월 몫을 1 월에 이체했으면 작년이다', () => {
+    expect(rowYear(row({ on: '2027-01-05', ym: 12 }))).toBe('2026')
+    expect(rowYear(row({ on: '2027-02-28', ym: 11 }))).toBe('2026')
+  })
+
+  it('1 월 몫을 12 월에 미리 보냈으면 다음 해다', () => {
+    expect(rowYear(row({ on: '2026-12-28', ym: 1 }))).toBe('2027')
+  })
+
+  it('날짜가 없으면 빈 글자다', () => {
+    expect(rowYear(row({ on: '' as never }))).toBe('')
+  })
+
+  it('해 목록은 나중 해가 먼저다', () => {
+    const rows = [
+      row({ on: '2026-03-01' }),
+      row({ on: '2027-03-01' }),
+      row({ on: '2026-09-01' }),
+      row({ on: '' as never }),
+    ]
+    expect(ledgerYears(rows)).toEqual(['2027', '2026'])
+  })
+
+  it('그 해 줄만 거른다 — 넘나드는 줄도 제자리로 간다', () => {
+    const rows = [
+      row({ on: '2026-03-01' }),
+      row({ on: '2027-01-05', ym: 12 }),
+      row({ on: '2027-03-01' }),
+    ]
+    expect(ofYear(rows, '2026').length).toBe(2)
+    expect(ofYear(rows, '2027').length).toBe(1)
+  })
+
+  it('처음에는 올해를 연다 — 올해 줄이 없으면 가장 나중 해', () => {
+    const now = String(new Date().getFullYear())
+    expect(defaultYear([row({ on: now + '-05-01' }), row({ on: '2019-05-01' })])).toBe(now)
+    expect(defaultYear([row({ on: '2019-05-01' }), row({ on: '2021-05-01' })])).toBe('2021')
+    expect(defaultYear([])).toBe(now)
   })
 })

@@ -1,4 +1,4 @@
-import { NavLink, useLocation } from 'react-router-dom'
+import { NavLink, useLocation, useSearchParams } from 'react-router-dom'
 import { useCollection } from '../hooks/useCollection'
 import {
   paths,
@@ -77,9 +77,17 @@ function AcctSub() {
 }
 
 function ReportSub() {
+  /* 고른 해를 들고 다닌다. 2027 년 총괄을 보다가 왼쪽에서 사용내역을
+     누르면 말없이 2026 년이 열려서, 두 화면을 견주는 사람이 다른 해를
+     견주게 된다. */
+  const [sp] = useSearchParams()
+  const year = sp.get('year') ?? ''
   return (
     <Row
-      items={reportTabs.map((t) => ({ to: paths.report(t), label: reportTabLabel[t] }))}
+      items={reportTabs.map((t) => ({
+        to: paths.report(t, { year: /^\d{4}$/.test(year) ? year : undefined }),
+        label: reportTabLabel[t],
+      }))}
     />
   )
 }

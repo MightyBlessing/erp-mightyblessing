@@ -12,10 +12,10 @@ import { useCollection } from '../../hooks/useCollection'
 import { useLists } from '../conf/lists'
 import { won } from '../format'
 import { paths } from '../../routes/paths'
-import { rowMonth } from './total'
+import { rowMonth, ofYear } from './total'
+import { useYear, YearPick } from './YearPick'
 import { saveXlsx } from './xlsx'
 import { detailSheets, fileName } from './exports'
-import { yearOf } from './tax'
 import {
   detailOf,
   bizNames,
@@ -43,13 +43,16 @@ function money(n: number, dir?: 'in' | 'out') {
 }
 
 export function DetailTab() {
-  const { rows: ledger } = useCollection<LedRowFull>('ledger')
+  const { rows: all } = useCollection<LedRowFull>('ledger')
   const { rows: banks } = useCollection<Bank>('banks')
   const lists = useLists()
 
   /* 고른 조건은 주소에 둔다. 「다. 예배운영 8월」을 그대로 복사해서
      보낼 수 있어야 회계 담당과 같은 화면을 보고 이야기한다. */
   const [sp, setSp] = useSearchParams()
+  const { year, years, setYear } = useYear(all)
+  /* 해를 먼저 거르고 센다. 총괄도 같은 해만 세므로 두 화면이 맞는다. */
+  const ledger = ofYear(all, year)
   const names = bizNames(ledger, lists.biz)
   /* 아무것도 안 고르면 첫 사업으로 연다. 시트도 탭 하나가 열린 채로
      뜨지, 네 탭을 한꺼번에 보여주지 않는다. */
@@ -79,7 +82,6 @@ export function DetailTab() {
   const months = monthsOf(
     biz === ALL ? ledger : ledger.filter((r) => (r.biz ?? '').trim() === biz),
   )
-  const year = yearOf(ledger)
 
   function download() {
     saveXlsx(
@@ -100,7 +102,7 @@ export function DetailTab() {
     )
   }
 
-  if (!ledger.length) {
+  if (!all.length) {
     return (
       <section className="card">
         <div className="empty">
@@ -115,6 +117,7 @@ export function DetailTab() {
     <div className="stack">
       <section className="card">
         <div className="filterbar">
+          <YearPick year={year} years={years} setYear={setYear} />
           {names.map((b) => (
             <button
               key={b}

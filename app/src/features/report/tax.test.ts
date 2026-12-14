@@ -6,7 +6,6 @@ import {
   termMonths,
   termYms,
   isProof,
-  yearOf,
   NO_WAY,
 } from './tax'
 import type { LedRowFull } from '../acct/ledger'
@@ -115,20 +114,5 @@ describe('기초자료', () => {
       '2026-03-03',
       '2026-03-04',
     ])
-  })
-})
-
-describe('해 고르기', () => {
-  it('줄이 가장 많은 해를 고른다', () => {
-    const rows = [
-      row({ on: '2025-12-30' }),
-      row({ on: '2026-01-02' }),
-      row({ on: '2026-02-02' }),
-    ]
-    expect(yearOf(rows)).toBe('2026')
-  })
-
-  it('날짜가 없으면 올해로 둔다', () => {
-    expect(yearOf([row({ on: '' as never })])).toMatch(/^\d{4}$/)
   })
 })

@@ -11,10 +11,11 @@ import { useCollection } from '../../hooks/useCollection'
 import { won } from '../format'
 import { saveXlsx } from './xlsx'
 import { taxSheets, fileName, type WhMonth } from './exports'
+import { ofYear } from './total'
+import { useYear, YearPick } from './YearPick'
 import {
   taxBook,
   termYms,
-  yearOf,
   TERMS,
   TERM_LABEL,
   TERM_DUE,
@@ -31,7 +32,7 @@ function isTerm(v: string): v is Term {
 }
 
 export function TaxTab() {
-  const { rows: ledger } = useCollection<LedRowFull>('ledger')
+  const { rows: all } = useCollection<LedRowFull>('ledger')
   const { rows: banks } = useCollection<Bank>('banks')
   const { rows: events } = useCollection<MbEvent>('events')
   const { byId: people } = useCollection<Person>('people')
@@ -48,7 +49,8 @@ export function TaxTab() {
     setSp(next, { replace: true })
   }
 
-  const year = yearOf(ledger)
+  const { year, years, setYear } = useYear(all)
+  const ledger = ofYear(all, year)
   const b = taxBook(ledger, term)
   const bankName = (id?: string) => banks.find((x) => x.id === id)?.name ?? '—'
 
@@ -84,7 +86,7 @@ export function TaxTab() {
     )
   }
 
-  if (!ledger.length) {
+  if (!all.length) {
     return (
       <section className="card">
         <div className="empty">
@@ -99,6 +101,7 @@ export function TaxTab() {
     <div className="stack">
       <section className="card">
         <div className="filterbar">
+          <YearPick year={year} years={years} setYear={setYear} />
           {TERMS.map((t) => (
             <button
               key={t}

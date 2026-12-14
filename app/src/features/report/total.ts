@@ -270,3 +270,55 @@ export function lastMonth(t: Total): number {
   }
   return last
 }
+
+/* ── 해 ──
+   2026 년 한 해만 있던 자료가 해를 넘기면 총괄이 두 해를 한 칸에
+   더하기 시작한다. 1 월 칸에 작년 1 월과 올해 1 월이 같이 들어가는
+   것이라, 눈에 띄지도 않는다. 그래서 보고서는 해를 먼저 고른다. */
+
+/** 그 줄이 속한 해. 보통은 날짜의 해다.
+ *
+ *  해를 넘나드는 줄만 옮긴다 — 12 월 몫을 1 월에 이체하거나(귀속은
+ *  작년), 1 월 몫을 12 월에 미리 보내는 경우다. 장부에는 귀속 「월」만
+ *  있고 귀속 해는 없어서, 달 차이로 가린다. */
+export function rowYear(r: LedRowFull): string {
+  const on = String(r.on ?? '')
+  const y = Number(on.slice(0, 4))
+  if (!y) return ''
+  const m = Number(on.slice(5, 7)) || 0
+  const ym = num(r.ym, 0)
+  if (m && ym >= 1 && ym <= MONTHS) {
+    if (m <= 2 && ym >= 11) return String(y - 1)
+    if (m >= 11 && ym <= 2) return String(y + 1)
+  }
+  return String(y)
+}
+
+/** 장부에 줄이 있는 해들. 나중 해가 먼저. */
+export function ledgerYears(rows: Iterable<LedRowFull>): string[] {
+  const s = new Set<string>()
+  for (const r of rows) {
+    const y = rowYear(r)
+    if (y) s.add(y)
+  }
+  return [...s].sort().reverse()
+}
+
+/** 처음 열었을 때 보여줄 해. 올해에 줄이 있으면 올해, 없으면 줄이
+ *  있는 가장 나중 해. 둘 다 없으면 올해.
+ *
+ *  「줄이 가장 많은 해」로 고르지 않는다 — 해가 바뀌고 몇 달은 작년이
+ *  계속 열려서, 올해 숫자를 보려면 매번 손으로 바꿔야 한다. */
+export function defaultYear(rows: Iterable<LedRowFull>): string {
+  const ys = ledgerYears(rows)
+  const now = String(new Date().getFullYear())
+  if (ys.includes(now)) return now
+  return ys[0] ?? now
+}
+
+/** 그 해의 줄만. 보고서는 전부 이걸 먼저 거치고 센다. */
+export function ofYear(rows: Iterable<LedRowFull>, year: string): LedRowFull[] {
+  const out: LedRowFull[] = []
+  for (const r of rows) if (rowYear(r) === year) out.push(r)
+  return out
+}

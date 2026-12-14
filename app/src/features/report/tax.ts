@@ -154,25 +154,6 @@ export function taxBook(rows: Iterable<LedRowFull>, t: Term): TaxBook {
   }
 }
 
-/** 장부가 적고 있는 해. 줄이 가장 많은 해를 고른다 — 한 해 자료에
- *  작년 12월 줄이 몇 개 섞여 있어도 파일 이름이 흔들리지 않는다. */
-export function yearOf(rows: Iterable<LedRowFull>): string {
-  const m = new Map<string, number>()
-  for (const r of rows) {
-    const y = String(r.on ?? '').slice(0, 4)
-    if (/^\d{4}$/.test(y)) m.set(y, (m.get(y) ?? 0) + 1)
-  }
-  let best = ''
-  let n = 0
-  for (const [y, c] of m) {
-    if (c > n) {
-      best = y
-      n = c
-    }
-  }
-  return best || String(new Date().getFullYear())
-}
-
 /** 기간 안의 달 목록을 'YYYY-MM' 으로. 원천세는 달마다 신고하므로
  *  달을 하나씩 돌며 세야 한다 — 반기를 통째로 더해서 세금을 매기면
  *  내림이 한 번만 일어나서 실제 신고액과 어긋난다. */
