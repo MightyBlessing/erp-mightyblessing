@@ -268,12 +268,16 @@ export function sameMoney(
   const out: Clash[] = []
   const amt = Math.abs(Number(want.amt) || 0)
   if (!amt) return out
+  /* 지급일이 안 적힌 지난 정산이 있다. 날짜를 모르면 금액만으로
+     찾는다 — 아예 안 보여주는 것보다 낫다. gap 을 -1 로 두어
+     「날짜는 못 맞춰 봤다」를 부르는 쪽에서 알 수 있게 한다. */
+  const noDate = !/^\d{4}-\d{2}-\d{2}$/.test(String(want.on ?? ''))
   for (const r of ledger) {
     if (!r) continue
     if (skipSrc && String(r.src ?? '') === skipSrc) continue
     if (r.dir !== want.dir) continue
     if (Math.abs(Number(r.amt) || 0) !== amt) continue
-    const gap = dayGap(String(r.on ?? ''), String(want.on ?? ''))
+    const gap = noDate ? -1 : dayGap(String(r.on ?? ''), String(want.on ?? ''))
     if (gap > GAP) continue
     out.push({
       id: String((r as { id?: string }).id ?? ''),

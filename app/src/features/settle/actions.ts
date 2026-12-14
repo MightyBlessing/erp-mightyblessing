@@ -158,10 +158,15 @@ export async function markPaid(
   })
 }
 
-/** 통장을 안 고르고 지급해서 장부에 빠진 정산을 나중에 넣는다. */
+/** 통장을 안 고르고 지급해서 장부에 빠진 정산을 나중에 넣는다.
+ *
+ *  지급일이 비어 있는 지난 정산이 있다 (마피스피스·에버랜드, 2026-12-14).
+ *  지급이 끝난 정산은 고칠 수 없으니 지급일을 채울 길이 없어서, 여기서
+ *  이체일을 같이 받는다. 받은 날은 행사에도 적어 둔다 — 안 그러면
+ *  장부에는 날이 있는데 행사에는 없는 채로 갈린다. */
 export async function fixLedger(
   ev: MbEvent,
-  opts: { bank: string; ledger: Map<string, LedgerRow> },
+  opts: { bank: string; ledger: Map<string, LedgerRow>; on?: string },
 ) {
   if (ev.status !== 'paid') throw new Error('지급 완료된 정산만 넣을 수 있습니다')
   if (ledIdBySrc(opts.ledger, `ev:${ev.id}`)) {
@@ -170,8 +175,17 @@ export async function fixLedger(
   if (!opts.bank) throw new Error('나간 통장을 골라주세요')
 
   const c = compute(ev)
-  const on = String(ev.paidOn ?? '').slice(0, 10)
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(on)) throw new Error('지급일이 없습니다')
+  const had = String(ev.paidOn ?? '').slice(0, 10)
+  const on = /^\d{4}-\d{2}-\d{2}$/.test(had)
+    ? had
+    : String(opts.on ?? '').slice(0, 10)
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(on)) throw new Error('이체일을 넣어주세요')
+  if (on !== had) {
+    await patch<MbEvent>('events', ev.id, {
+      paidOn: on,
+      updatedAt: nowISO(),
+    } as Partial<MbEvent>)
+  }
 
   await postLedger(opts.ledger, `ev:${ev.id}`, {
     on,

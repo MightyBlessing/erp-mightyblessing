@@ -491,6 +491,14 @@ describe('sameMoney — 장부에 같은 돈이 이미 있나', () => {
     expect(got.map((d) => d.id)).toEqual(['near', 'far'])
   })
 
+  it('지급일이 비어 있으면 금액만으로 찾고 그렇게 표시한다', () => {
+    /* 지난 정산 중에 지급일이 안 적힌 것이 있다. 날짜를 못 맞춰 보면
+       아예 안 보여주는 것보다 금액만으로라도 띄우는 게 낫다. */
+    const got = sameMoney([L({ on: '2026-01-01' })], { ...want, on: '' })
+    expect(got).toHaveLength(1)
+    expect(got[0].gap).toBe(-1)
+  })
+
   it('금액이 0이면 아무것도 안 잡는다 — 0원끼리 다 걸린다', () => {
     expect(sameMoney([L({ amt: 0 })], { ...want, amt: 0 })).toHaveLength(0)
   })

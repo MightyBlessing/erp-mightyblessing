@@ -70,6 +70,8 @@ export function ApprovalPanel({ ev }: { ev: MbEvent }) {
   const [payOn, setPayOn] = useState(today())
   const [payBank, setPayBank] = useState('')
   const [fixBank, setFixBank] = useState('')
+  /* 지급일이 비어 있는 지난 정산은 여기서 이체일을 받는다. */
+  const [fixOn, setFixOn] = useState('')
   const [nudged, setNudged] = useState('')
 
   const mine = apprRows.filter((a) => a.eventId === ev.id)
@@ -536,6 +538,12 @@ export function ApprovalPanel({ ev }: { ev: MbEvent }) {
               >
                 <b>장부에 같은 돈이 이미 있습니다.</b> 넣으면 두 줄이 됩니다 —
                 먼저 확인해 주세요.
+                {dup[0].gap < 0 ? (
+                  <>
+                    {' '}
+                    지급일이 비어 있어 금액만으로 찾았습니다.
+                  </>
+                ) : null}
                 <ul style={{ margin: '6px 0 0', paddingLeft: 18 }}>
                   {dup.slice(0, 3).map((d) => (
                     <li key={d.id}>
@@ -556,6 +564,15 @@ export function ApprovalPanel({ ev }: { ev: MbEvent }) {
                   marginTop: 10,
                 }}
               >
+                {!ev.paidOn ? (
+                  <input
+                    type="date"
+                    aria-label="이체일"
+                    value={fixOn}
+                    onChange={(e) => setFixOn(e.target.value)}
+                    style={{ width: 150 }}
+                  />
+                ) : null}
                 <select
                   value={fixBank}
                   onChange={(e) => setFixBank(e.target.value)}
@@ -572,13 +589,16 @@ export function ApprovalPanel({ ev }: { ev: MbEvent }) {
                   className="btn primary"
                   disabled={busy}
                   onClick={() =>
-                    void run(() => fixLedger(ev, { bank: fixBank, ledger }))
+                    void run(() =>
+                      fixLedger(ev, { bank: fixBank, ledger, on: fixOn }),
+                    )
                   }
                 >
                   장부에 넣기
                 </button>
                 <span style={{ fontSize: 12.5, color: 'var(--muted)' }}>
-                  {ev.paidOn ?? '—'} 출금 {won(c.payTotal)}
+                  {ev.paidOn ? `${ev.paidOn} ` : ''}출금 {won(c.payTotal)}
+                  {!ev.paidOn ? ' · 지급일이 비어 있어 이체일을 받습니다' : ''}
                 </span>
               </div>
             ) : (
