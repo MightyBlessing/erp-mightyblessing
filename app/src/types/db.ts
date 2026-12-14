@@ -127,6 +127,9 @@ export interface MbEvent {
   memo?: string;
   createdBy?: string;
   createdAt?: string;
+  /** 결재가 도는 동안 무엇이 바뀌었는지. 옛 erp.html 이 쌓던 모양을
+   *  그대로 쓴다 — 같은 DB 라 옛 행사에 이미 들어 있는 줄이 있다. */
+  log?: { at: string; by: string; fields: { k: string; l: string; from: string; to: string }[] }[];
 }
 
 /* ── 회계장부 ── */

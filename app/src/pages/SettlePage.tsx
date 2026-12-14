@@ -18,6 +18,7 @@ import { progress, type ApprovalRec } from '../features/settle/progress'
 import { confirmListOf } from '../features/settle/confirm'
 import { ItemsCard } from '../features/settle/ItemsCard'
 import { settleLockWhy } from '../features/settle/edit'
+import { evDiff } from '../features/settle/evdiff'
 import { ApprovalPanel } from '../features/settle/ApprovalPanel'
 import { addRcv, delRcv } from '../features/settle/rcv'
 import { canDeleteEvent, deleteEvent } from '../features/settle/event'
@@ -104,8 +105,27 @@ export function SettlePage() {
      글자마다 보내면 왕복이 수십 번이고, 엇갈려 도착하면 옛 글자가
      새 글자를 덮어쓴다. */
   const { pending, edit, flush } = usePendingEdit<MbEvent>((part) => {
+    /* ── 결재가 돌기 시작한 뒤의 수정은 이력에 남긴다 ──
+       확인을 누른 팀원이 본 숫자와 지급되는 숫자가 달라질 수 있다.
+       막지는 않는다 — 결재중에 틀린 걸 고치는 건 회계가 할 일이다.
+       대신 무엇이 언제 누구 손에 바뀌었는지가 남아야 한다.
+
+       작성중에는 안 쌓는다. 아직 아무도 안 본 숫자라 되짚을 것이
+       없고, 글자를 칠 때마다 줄이 늘면 정작 볼 것이 묻힌다. */
+    const rows =
+      ev && ev.status && ev.status !== 'draft'
+        ? evDiff(ev, { ...ev, ...part })
+        : []
+    const log = rows.length
+      ? [
+          ...(ev?.log ?? []),
+          { at: new Date().toISOString(), by: uid, fields: rows },
+        ]
+      : undefined
+
     void patch<MbEvent>('events', id!, {
       ...part,
+      ...(log ? { log } : {}),
       updatedAt: new Date().toISOString(),
     })
   })

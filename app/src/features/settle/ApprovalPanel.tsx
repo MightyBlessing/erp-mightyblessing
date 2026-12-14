@@ -76,8 +76,10 @@ export function ApprovalPanel({ ev }: { ev: MbEvent }) {
   const [nudged, setNudged] = useState('')
   /* 결재에 올라간 정산을 못 고치는 사람도 할 말은 있다. */
   const [note, setNote] = useState('')
+  const [showLog, setShowLog] = useState(false)
 
   const mine = apprRows.filter((a) => a.eventId === ev.id)
+  const evLog = ev.log ?? []
   const cl = confirmListOf(ev, people, members, roles)
   const confirmUids = cl.uids
   const p = progress(ev, {
@@ -698,6 +700,40 @@ export function ApprovalPanel({ ev }: { ev: MbEvent }) {
           <div className="hint">
             기록에 남고 올린 사람과 회계에게 알림이 갑니다.
           </div>
+        </div>
+      ) : null}
+
+      {/* ── 고친 내역 ──
+          확인을 누른 뒤에도 숫자는 바뀔 수 있다. 막지 않는 대신
+          무엇이 언제 누구 손에 바뀌었는지를 여기서 펼쳐 본다.
+          접어 두는 까닭은 평소에는 볼 일이 없기 때문이다. */}
+      {evLog.length ? (
+        <div style={{ marginTop: 14 }}>
+          <button
+            className="btn sm"
+            aria-expanded={showLog}
+            onClick={() => setShowLog((v) => !v)}
+          >
+            {showLog ? '고친 내역 접기' : `고친 내역 ${evLog.length}번`}
+          </button>
+          {showLog ? (
+            <ul className="log" style={{ marginTop: 8 }}>
+              {[...evLog]
+                .sort((a, b) => (b.at ?? '').localeCompare(a.at ?? ''))
+                .map((r, i) => (
+                  <li key={`${r.at}_${i}`}>
+                    <b>
+                      {ymdhm(r.at)} · {name(r.by) || '누군가'}
+                    </b>
+                    {(r.fields ?? []).map((f, j) => (
+                      <div key={j} style={{ paddingLeft: 10 }}>
+                        {f.l} <s>{f.from}</s> → <b>{f.to}</b>
+                      </div>
+                    ))}
+                  </li>
+                ))}
+            </ul>
+          ) : null}
         </div>
       ) : null}
 

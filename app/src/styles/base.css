@@ -259,7 +259,10 @@
   .row4{display:grid; grid-template-columns:repeat(4,1fr); gap:10px}
   @media(max-width:620px){ .row3,.row4{grid-template-columns:1fr} }
   @media(min-width:621px) and (max-width:900px){ .row4{grid-template-columns:1fr 1fr} }
-  .hint{font-size:11.5px; color:var(--muted); margin:-5px 0 11px}
+  /* 라벨 바로 밑에 붙는 안내라 위로 5px 당겨 둔 것인데, 적는 칸
+     밑에 올 때는 그 칸에 들러붙는다. 뒤에 올 때만 떼어 놓는다. */
+  .hint{font-size:11.5px; color:var(--muted); margin:-5px 0 11px; line-height:1.6}
+  .inrow + .hint,.row2 + .hint,.actions + .hint{margin-top:7px}
 
   .seg{display:flex; border:1px solid var(--line); border-radius:6px; overflow:hidden}
   .seg button{flex:1; border:0; background:var(--paper); color:var(--muted); font-family:inherit;
