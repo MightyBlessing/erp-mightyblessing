@@ -12,6 +12,7 @@ import {
 } from './ledger'
 import { won, today } from '../format'
 import { useLists } from '../conf/lists'
+import { itemNames } from '../report/detail'
 import type { Bank, MbEvent } from '../../types/db'
 
 type BankFull = Bank & { open?: number; openOn?: string }
@@ -251,11 +252,23 @@ export function BookTab({ canEdit }: { canEdit: boolean }) {
             <div className="row2">
               <div className="field">
                 <label htmlFor="ldItem">항목</label>
+                {/* 쓰던 이름이 추천으로 뜬다. 새 항목은 그냥 치면 된다 —
+                    고르는 칸으로 바꾸면 행사가 생길 때마다 설정에
+                    들어가서 항목을 먼저 만들어야 한다. */}
                 <input
                   id="ldItem"
+                  list="ldItemHints"
                   value={draft.item ?? ''}
                   onChange={(e) => setDraft({ ...draft, item: e.target.value })}
                 />
+                <datalist id="ldItemHints">
+                  {itemNames(ledger, draft.biz).map((it) => (
+                    <option key={it} value={it} />
+                  ))}
+                </datalist>
+                <p className="hint" style={{ margin: '6px 0 0' }}>
+                  쓰던 이름 그대로 넣으셔야 보고서에서 한 줄로 묶입니다.
+                </p>
               </div>
               <div className="field">
                 <label htmlFor="ldWay">결제수단</label>

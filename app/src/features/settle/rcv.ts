@@ -9,6 +9,7 @@
 
 import { patch, remove, newId } from '../../services/docs'
 import { ledIdBySrc, postLedger } from './actions'
+import { fullItem } from './items'
 import type { LedgerRow, MbEvent, Rcv } from '../../types/db'
 
 /** 이 수입 줄이 만든 장부 줄의 이름표. 같은 이름표면 같은 줄이다. */
@@ -67,7 +68,7 @@ export async function addRcv(
     bank: row.bank,
     ev: ev.id,
     biz: '다. 예배운영',
-    item: '행사 수입',
+    item: fullItem(ev.code ?? '', '행사 수입'),
     party: (ev.name ?? '').slice(0, 40),
     memo: (ev.name || '행사') + ' 수입' + (row.memo ? ' · ' + row.memo : ''),
     way: '계좌이체',

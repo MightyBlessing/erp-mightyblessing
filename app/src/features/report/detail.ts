@@ -161,6 +161,30 @@ export function detailOf(rows: Iterable<LedRowFull>, f: DetailFilter): DetailRes
   return { rows: list, items: itemBriefs(base), ...sumRows(list) }
 }
 
+/** 거래를 넣을 때 추천할 세부항목들. 많이 쓴 것이 앞에 온다.
+ *
+ *  「세부 항목을 선택할 수 있어야 함」 — 2026-12-13 회의. 빈 칸에
+ *  그냥 치게 두면 「세금공과금」과 「세금 공과금」이 다른 항목이 되고,
+ *  보고서에서 두 줄로 갈라진다. 고르는 자리는 아니고 치면서 보이는
+ *  추천이다 — 새 항목은 그냥 쳐서 만들 수 있어야 한다.
+ *
+ *  사업을 고르면 그 사업에서 쓰던 것만 보여 준다. 운영비 칸에
+ *  행사 항목까지 섞어 놓으면 고르는 게 더 느리다. */
+export function itemNames(rows: Iterable<LedRowFull>, biz?: string): string[] {
+  const n = new Map<string, number>()
+  const want = String(biz ?? '').trim()
+  for (const r of rows) {
+    if (r.dir === 'move') continue
+    if (want && bizOf(r) !== want) continue
+    const it = String(r.item ?? '').trim()
+    if (!it) continue
+    n.set(it, (n.get(it) ?? 0) + 1)
+  }
+  return [...n.keys()].sort(
+    (a, b) => n.get(b)! - n.get(a)! || a.localeCompare(b, 'ko'),
+  )
+}
+
 /** 장부에 값이 있는 달들, 1~12 중에서. 귀속 월 기준이다. */
 export function monthsOf(rows: Iterable<LedRowFull>): number[] {
   const s = new Set<number>()

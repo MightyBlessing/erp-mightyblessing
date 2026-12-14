@@ -2,6 +2,7 @@ import { put, patch, newId } from '../../services/docs'
 import { compute, num } from './compute'
 import { INC_RATE, LOC_RATE } from './compute'
 import { won } from '../format'
+import { fullItem } from './items'
 import type { MbEvent, LedgerRow } from '../../types/db'
 import type { ApprovalKind } from './progress'
 
@@ -144,7 +145,10 @@ export async function markPaid(
     bank: opts.bank,
     ev: ev.id,
     biz: '다. 예배운영',
-    item: '사례비',
+    /* 코드를 붙여야 총괄에서 그 행사 묶음 밑으로 들어간다. 그냥
+       '사례비'로 두면 행사마다 따로 선 「사례비」가 쌓인다.
+       (2026-12-13 회의 — 세부 항목별로 손익을 본다) */
+    item: fullItem(ev.code ?? '', '사례비'),
     party: `${(ev.members ?? []).length}명`,
     memo: `${ev.name || '행사'} 사례비`,
     way: '계좌이체',
@@ -176,7 +180,10 @@ export async function fixLedger(
     bank: opts.bank,
     ev: ev.id,
     biz: '다. 예배운영',
-    item: '사례비',
+    /* 코드를 붙여야 총괄에서 그 행사 묶음 밑으로 들어간다. 그냥
+       '사례비'로 두면 행사마다 따로 선 「사례비」가 쌓인다.
+       (2026-12-13 회의 — 세부 항목별로 손익을 본다) */
+    item: fullItem(ev.code ?? '', '사례비'),
     party: `${(ev.members ?? []).length}명`,
     memo: `${ev.name || '행사'} 사례비`,
     way: '계좌이체',

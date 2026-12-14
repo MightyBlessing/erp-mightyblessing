@@ -6,7 +6,7 @@
    지급이 끝난 정산은 못 고치고, 예산을 넘은 채로는 못 올린다. */
 
 import { useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../services/auth'
 import { useCollection, useDoc } from '../hooks/useCollection'
 import { usePeople, useRoles, useMembers, nameOfWith } from '../hooks/useOrg'
@@ -65,9 +65,22 @@ function whDiv(share: number): string {
   return v
 }
 
+/* ── 한 화면에 쌓여 있던 두 가지 일을 가른다 (2026-12-13 회의) ──
+   「행사 회계 정산과 내부 인건비·사례비 전자결재를 분리」.
+   행사 손익을 보러 온 사람은 팀원 일급표를 지나쳐 내려가야 했고,
+   사례비를 결재하러 온 사람은 매출 표를 지나쳐야 했다. */
+type EvTab = 'pay' | 'acct'
+const EV_TABS: { k: EvTab; label: string }[] = [
+  { k: 'pay', label: '사례비 정산' },
+  { k: 'acct', label: '행사 회계' },
+]
+
 export function SettlePage() {
   const { id } = useParams<{ id: string }>()
   const nav = useNavigate()
+  /* 어느 자리를 보고 있는지 주소에 남긴다 — 링크로 바로 열린다. */
+  const [sp, setSp] = useSearchParams()
+  const tab: EvTab = sp.get('tab') === 'acct' ? 'acct' : 'pay'
   const { session, me } = useAuth()
   const uid = session?.user.id ?? ''
   const ev = useDoc<MbEvent>('events', id)
@@ -283,8 +296,26 @@ export function SettlePage() {
         </div>
       ) : null}
 
-      <div className="evcols">
+      <div className="filterbar" style={{ marginBottom: 14 }}>
+        {EV_TABS.map((t) => (
+          <button
+            key={t.k}
+            className={'btn sm' + (tab === t.k ? ' primary' : '')}
+            onClick={() => {
+              const next = new URLSearchParams(sp)
+              if (t.k === 'pay') next.delete('tab')
+              else next.set('tab', t.k)
+              setSp(next, { replace: true })
+            }}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      <div className={tab === 'pay' ? 'evcols' : 'stack'}>
         <div className="stack" style={{ minWidth: 0 }}>
+          {tab === 'pay' ? (
           <section className="card">
             <h2>행사</h2>
             <div className="field">
@@ -412,7 +443,10 @@ export function SettlePage() {
               </div>
             )}
           </section>
+          ) : null}
 
+          {tab === 'acct' ? (
+          <>
           {/* ── 받은 수입 ── */}
           <section className="card">
             <h2 style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -618,8 +652,11 @@ export function SettlePage() {
               매출·공연비·운영비는 회계 시트에만 있었다. 행사를 맡은
               사람이 자기 행사 숫자를 넣을 자리가 행사 안에 없었다. */}
           <ItemsCard ev={cur} ro={ro} />
+          </>
+          ) : null}
 
           {/* ── 정산표 ── */}
+          {tab === 'pay' ? (
           <section className="card">
             {/* ── 수빈님 시안 4쪽: 정산표 옆에 「계산 과정 · 계산 설정 ·
                 작성 안내」 ──
@@ -1081,11 +1118,14 @@ export function SettlePage() {
 
             <SettleNote c={c} />
           </section>
+          ) : null}
         </div>
 
-        <aside className="stack evside">
-          <ApprovalPanel ev={ev} />
-        </aside>
+        {tab === 'pay' ? (
+          <aside className="stack evside">
+            <ApprovalPanel ev={ev} />
+          </aside>
+        ) : null}
       </div>
     </div>
   )

@@ -11,6 +11,7 @@ import {
   itemBriefs,
   bizNames,
   matchItem,
+  itemNames,
   monthsOf,
   sumRows,
   NO_BIZ,
@@ -195,5 +196,51 @@ describe('장부에 있는 달', () => {
       row({ on: '2026-07-09', dir: 'move' }),
     ]
     expect(monthsOf(rows)).toEqual([1, 3, 7])
+  })
+})
+
+describe('itemNames — 거래를 넣을 때 추천할 세부항목', () => {
+  const rows = [
+    row({ biz: '가. 운영비', item: '식비' }),
+    row({ biz: '가. 운영비', item: '식비' }),
+    row({ biz: '가. 운영비', item: '식비' }),
+    row({ biz: '가. 운영비', item: '통신비' }),
+    row({ biz: '가. 운영비', item: '간식비' }),
+    row({ biz: '가. 운영비', item: '간식비' }),
+    row({ biz: '다. 예배운영', item: '사례비' }),
+    row({ biz: '가. 운영비', item: '' }),
+    row({ biz: '가. 운영비', item: '   ' }),
+    row({ dir: 'move', biz: '가. 운영비', item: '옮김' }),
+  ]
+
+  it('많이 쓴 것이 앞에 온다', () => {
+    expect(itemNames(rows, '가. 운영비')).toEqual(['식비', '간식비', '통신비'])
+  })
+
+  it('사업을 안 고르면 전부 모은다', () => {
+    expect(itemNames(rows)).toContain('사례비')
+  })
+
+  it('고른 사업 것만 준다 — 운영비 칸에 행사 항목을 섞지 않는다', () => {
+    expect(itemNames(rows, '가. 운영비')).not.toContain('사례비')
+  })
+
+  it('빈 항목과 통장 이동은 추천하지 않는다', () => {
+    const got = itemNames(rows)
+    expect(got).not.toContain('')
+    expect(got).not.toContain('옮김')
+    expect(got.some((x) => !x.trim())).toBe(false)
+  })
+
+  it('쓴 적 없는 사업이면 빈 목록이다 — 엉뚱한 추천보다 낫다', () => {
+    expect(itemNames(rows, '라. 사업비')).toEqual([])
+  })
+
+  it('같은 횟수면 이름순이다', () => {
+    const r2 = [
+      row({ biz: 'X', item: '나중' }),
+      row({ biz: 'X', item: '가장' }),
+    ]
+    expect(itemNames(r2, 'X')).toEqual(['가장', '나중'])
   })
 })
