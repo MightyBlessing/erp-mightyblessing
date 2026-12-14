@@ -652,15 +652,19 @@ export function ApprovalPanel({ ev }: { ev: MbEvent }) {
               .map((a) => (
                 <li key={a.id}>
                   {ymdhm(a.at)} · {name(a.uid)} ·{' '}
-                  {{
-                    accounting: '회계 승인',
-                    confirm: '팀원 확인',
-                    ceo: '최종결재',
-                    paid: '지급',
-                    reject: '돌려보냄',
-                  }[
-                    a.kind
-                  ] ?? a.kind}
+                  {/* submit 은 ApprovalKind 에 없는데 기록에는 남아 있다
+                      — 옛 앱이 상신을 그렇게 적었다. 이름이 없으면
+                      기록에 영어가 그대로 나온다. */}
+                  {(
+                    {
+                      accounting: '회계 승인',
+                      confirm: '팀원 확인',
+                      ceo: '최종결재',
+                      paid: '지급',
+                      reject: '돌려보냄',
+                      submit: '상신',
+                    } as Record<string, string>
+                  )[a.kind] ?? a.kind}
                   {(a as { note?: string }).note
                     ? ` — ${(a as { note?: string }).note}`
                     : ''}
