@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Navigate, useParams, useSearchParams } from 'react-router-dom'
+import { Link, Navigate, useParams, useSearchParams } from 'react-router-dom'
 import { useCollection } from '../hooks/useCollection'
 import { reportTabs, paths, type ReportTab } from '../routes/paths'
 import { whRows, whPeople, whDue } from '../features/report/withholding'
@@ -9,6 +9,7 @@ import {
 import {
   totalOf, lastMonth, type ByMonth, type GroupTotal,
 } from '../features/report/total'
+import { DetailTab } from '../features/report/DetailTab'
 import { useLists } from '../features/conf/lists'
 import { won, thisMonth, num } from '../features/format'
 import type { Bank, MbEvent, Person } from '../types/db'
@@ -22,6 +23,7 @@ export function ReportPage() {
   return (
     <div className="stack">
       {t === 'total' ? <TotalTab /> : null}
+      {t === 'detail' ? <DetailTab /> : null}
       {t === 'pl' ? <PlTab /> : null}
       {t === 'wh' ? <WhTab /> : null}
     </div>
@@ -69,6 +71,17 @@ const GRPBTN = {
   color: 'inherit',
   cursor: 'pointer',
   padding: 0,
+  whiteSpace: 'nowrap',
+} as const
+
+/* 숫자에서 내역으로 건너가는 길. 총괄은 「가. 운영비 2,046,417원」까지만
+   말해 주고, 그게 무엇이었는지는 사용내역 탭에 있다. 글자를 작게 두어
+   사업 이름과 섞이지 않게 한다. */
+const GO = {
+  marginLeft: 8,
+  fontSize: 11.5,
+  fontWeight: 400,
+  color: 'var(--muted)',
   whiteSpace: 'nowrap',
 } as const
 
@@ -223,7 +236,7 @@ function TotalTab() {
   )
 }
 
-function Grp({ g, upto }: { g: GroupTotal; upto: number }) {
+function Grp({ g, biz, upto }: { g: GroupTotal; biz: string; upto: number }) {
   const [open, setOpen] = useState(false)
   const kids = g.items.length
   return (
@@ -243,6 +256,13 @@ function Grp({ g, upto }: { g: GroupTotal; upto: number }) {
           ) : (
             g.group
           )}
+          <Link
+            style={GO}
+            to={paths.report('detail', { biz, item: g.group })}
+            title="이 항목의 거래를 하나씩 보기"
+          >
+            내역
+          </Link>
         </td>
         <td className="num">{cell(g.netAll)}</td>
         <Cells v={g.net} upto={upto} />
@@ -252,6 +272,18 @@ function Grp({ g, upto }: { g: GroupTotal; upto: number }) {
             <tr key={it.item}>
               <td colSpan={2} style={SUBITEM}>
                 {it.item}
+                <Link
+                  style={GO}
+                  to={paths.report('detail', {
+                    biz,
+                    /* 장부에 적힌 세부항목은 「행사코드_항목」 한 칸이다.
+                       화면에서는 둘로 쪼개 보이지만 거를 때는 붙여야 한다. */
+                    item: g.group + '_' + it.item,
+                  })}
+                  title="이 항목의 거래를 하나씩 보기"
+                >
+                  내역
+                </Link>
               </td>
               <td className="num">{cell(it.netAll)}</td>
               <Cells v={it.net} upto={upto} />
@@ -282,6 +314,13 @@ function Biz({ b, upto }: { b: ReturnType<typeof totalOf>['biz'][number]; upto: 
             </span>{' '}
             {b.biz}
           </button>
+          <Link
+            style={GO}
+            to={paths.report('detail', { biz: b.biz })}
+            title="이 사업의 사용내역을 통으로 보기"
+          >
+            내역
+          </Link>
         </td>
         <td style={LBL}>입금</td>
         <td className="num">{cell(b.inAll)}</td>
@@ -312,7 +351,7 @@ function Biz({ b, upto }: { b: ReturnType<typeof totalOf>['biz'][number]; upto: 
           한 행사가 얼마를 남겼는지는 거기서 직접 더해야 한다. */}
       {open
         ? b.groups.map((g) => (
-            <Grp key={g.group} g={g} upto={upto} />
+            <Grp key={g.group} g={g} biz={b.biz} upto={upto} />
           ))
         : null}
     </>

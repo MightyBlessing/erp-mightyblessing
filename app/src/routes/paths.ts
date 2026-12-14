@@ -25,7 +25,7 @@ export const acctTabs = [
 ] as const
 export type AcctTab = (typeof acctTabs)[number]
 
-export const reportTabs = ['total', 'pl', 'wh'] as const
+export const reportTabs = ['total', 'detail', 'pl', 'wh'] as const
 export type ReportTab = (typeof reportTabs)[number]
 
 export const confTabs = ['org', 'slack', 'forms', 'seal'] as const
@@ -64,6 +64,7 @@ export const acctTabLabel: Record<AcctTab, string> = {
 
 export const reportTabLabel: Record<ReportTab, string> = {
   total: '총괄',
+  detail: '사용내역',
   pl: '손익',
   wh: '원천세 · 지급명세서',
 }
@@ -121,8 +122,17 @@ export const paths = {
     },
   ) => `/acct/${tab}${qs(q)}`,
 
-  report: (tab: ReportTab = 'total', q?: { month?: string; year?: string }) =>
-    `/report/${tab}${qs(q)}`,
+  report: (
+    tab: ReportTab = 'total',
+    q?: {
+      month?: string | number
+      year?: string
+      /* 사용내역 탭이 쓰는 것들. 총괄에서 사업·행사를 눌러 들어온다. */
+      biz?: string
+      item?: string
+      q?: string
+    },
+  ) => `/report/${tab}${qs(q)}`,
 
   roles: () => '/roles',
   people: () => '/roles/people',
