@@ -674,11 +674,11 @@ export function ApprovalPanel({ ev }: { ev: MbEvent }) {
           <div style={{ fontSize: 12.5, color: 'var(--muted)', marginBottom: 6 }}>
             의견
           </div>
-          <div className="row2">
+          <div className="inrow">
             <input
               value={note}
               onChange={(e) => setNote(e.target.value)}
-              placeholder="금액이나 역할에 할 말이 있으면 적어주세요"
+              placeholder="할 말을 적어주세요"
               aria-label="의견"
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && note.trim() && !busy) {
@@ -696,8 +696,7 @@ export function ApprovalPanel({ ev }: { ev: MbEvent }) {
             </button>
           </div>
           <div className="hint">
-            기록에 남고 올린 사람과 회계에게 알림이 갑니다. 숫자를 고치는
-            것은 올린 사람이나 회계가 합니다.
+            기록에 남고 올린 사람과 회계에게 알림이 갑니다.
           </div>
         </div>
       ) : null}
