@@ -130,9 +130,22 @@ export function ItemsCard({ ev, ro }: { ev: EvFull; ro: boolean }) {
       {/* ── 행사 코드 ──
           회계 시트에서 온 과거 줄은 ev 가 비어 있다. 세부항목 앞에 붙은
           코드가 같은 행사라는 유일한 표시라, 코드를 정해 둬야 과거 줄이
-          여기로 모인다. */}
+          여기로 모인다.
+
+          「행사코드는 어디에 넣어?」 — 2026-12-14. 칸은 여기 있었는데
+          그냥 입력칸 하나라 눈에 안 띄었다. 비어 있으면 왜 넣어야
+          하는지부터 띄운다. */}
+      {!code ? (
+        <div className="note n-warn" style={{ margin: '0 0 12px' }}>
+          <b>행사 코드를 먼저 정해 주세요.</b> 바로 아래 칸입니다. 코드가
+          없으면 이 행사가 총괄 보고서에서 한 묶음으로 안 잡히고, 회계
+          시트에서 온 지난 줄도 여기로 안 모입니다.
+        </div>
+      ) : null}
       <div className="field" style={{ maxWidth: 420 }}>
-        <label htmlFor="evCode">행사 코드 (총괄 세부항목 앞자리)</label>
+        <label htmlFor="evCode">
+          <b>행사 코드</b> (총괄 세부항목 앞자리)
+        </label>
         <input
           id="evCode"
           list="evcodes"

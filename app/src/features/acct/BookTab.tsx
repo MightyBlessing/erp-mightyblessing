@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useCollection } from '../../hooks/useCollection'
 import { put, remove, newId } from '../../services/docs'
@@ -7,7 +7,11 @@ import {
   sumLedger,
   ledgerMonths,
   bankBalance,
+  groupOf,
+  LED_SORTS,
+  LED_SORT_LABEL,
   type LedRowFull,
+  type LedSort,
   type Dir,
 } from './ledger'
 import { won, today } from '../format'
@@ -35,6 +39,9 @@ export function BookTab({ canEdit }: { canEdit: boolean }) {
   const month = sp.get('month') ?? ''
   const bank = sp.get('bank') ?? ''
   const biz = sp.get('biz') ?? ''
+  const sort = (LED_SORTS as string[]).includes(sp.get('sort') ?? '')
+    ? (sp.get('sort') as LedSort)
+    : 'new'
 
   const [draft, setDraft] = useState<Partial<LedRowFull> | null>(null)
   const [err, setErr] = useState('')
@@ -64,9 +71,23 @@ export function BookTab({ canEdit }: { canEdit: boolean }) {
     )
   }
 
-  const rows = filterLedger(ledger, { month, bank, biz })
+  const rows = filterLedger(ledger, { month, bank, biz, sort })
   const { inSum, outSum, moveN } = sumLedger(rows)
   const months = ledgerMonths(ledger)
+
+  /* 머리글마다 그 묶음의 건수와 금액. 끊어만 주고 숫자가 없으면
+     「이 사업에 얼마 썼지」를 또 다른 화면에서 세야 한다. */
+  const cols = 6 + (canEdit ? 1 : 0)
+  const gsum = new Map<string, { n: number; i: number; o: number }>()
+  for (const r of rows) {
+    const g = groupOf(r, sort)
+    if (!g) continue
+    const v = gsum.get(g) ?? { n: 0, i: 0, o: 0 }
+    v.n++
+    if (r.dir === 'in') v.i += Number(r.amt) || 0
+    else if (r.dir === 'out') v.o += Number(r.amt) || 0
+    gsum.set(g, v)
+  }
 
   async function save() {
     const d = draft
@@ -337,6 +358,20 @@ export function BookTab({ canEdit }: { canEdit: boolean }) {
               </option>
             ))}
           </select>
+          {/* ── 보는 차례 ──
+              사업별로 모아 보기, 오래된 것부터, 금액 큰 것부터.
+              한 덩어리로 쌓여 있으면 몇 줄이든 안 읽힌다. */}
+          <select
+            aria-label="보는 차례"
+            value={sort}
+            onChange={(e) => setParam('sort', e.target.value === 'new' ? '' : e.target.value)}
+          >
+            {LED_SORTS.map((k) => (
+              <option key={k} value={k}>
+                {LED_SORT_LABEL[k]}
+              </option>
+            ))}
+          </select>
           <span style={{ flex: 1 }} />
           {canEdit ? (
             <button
@@ -369,24 +404,58 @@ export function BookTab({ canEdit }: { canEdit: boolean }) {
             <thead>
               <tr>
                 <th>날짜</th>
-                <th>구분</th>
-                <th>통장</th>
+                <th>사업</th>
+                <th>항목</th>
                 <th>적요</th>
+                <th>통장</th>
                 <th style={{ textAlign: 'right' }}>금액</th>
                 {canEdit ? <th /> : null}
               </tr>
             </thead>
             <tbody>
-              {rows.map((r) => (
-                <tr key={r.id}>
+              {rows.map((r, i) => {
+                const g = groupOf(r, sort)
+                const head =
+                  !!g && (i === 0 || groupOf(rows[i - 1], sort) !== g)
+                const v = gsum.get(g)
+                return (
+                <Fragment key={r.id}>
+                {head ? (
+                  <tr>
+                    <th
+                      colSpan={cols}
+                      style={{
+                        textAlign: 'left',
+                        background: 'var(--soft, rgba(0,0,0,.035))',
+                        fontSize: 12.5,
+                        padding: '7px 10px',
+                      }}
+                    >
+                      {g}
+                      {v ? (
+                        <span
+                          style={{
+                            color: 'var(--muted)',
+                            fontWeight: 400,
+                            marginLeft: 8,
+                          }}
+                        >
+                          {v.n}건
+                          {v.i ? ` · 입금 ${won(v.i)}` : ''}
+                          {v.o ? ` · 출금 ${won(v.o)}` : ''}
+                        </span>
+                      ) : null}
+                    </th>
+                  </tr>
+                ) : null}
+                <tr>
                   <td style={{ whiteSpace: 'nowrap' }}>{r.on}</td>
-                  <td>{DIR_LABEL[r.dir] ?? r.dir}</td>
-                  <td>
-                    {bankName(r.bank)}
-                    {r.dir === 'move' ? ` → ${bankName(r.to)}` : ''}
+                  <td style={{ whiteSpace: 'nowrap' }}>
+                    {r.dir === 'move' ? '통장 이동' : r.biz || '—'}
                   </td>
+                  <td>{r.dir === 'move' ? '—' : r.item || '—'}</td>
                   <td>
-                    {r.memo || r.item || '—'}
+                    {r.memo || r.party || '—'}
                     {r.src ? (
                       <span
                         style={{ color: 'var(--faint)', fontSize: 12, marginLeft: 6 }}
@@ -397,6 +466,10 @@ export function BookTab({ canEdit }: { canEdit: boolean }) {
                         {String(r.src).startsWith('sheet:') ? '시트' : '자동'}
                       </span>
                     ) : null}
+                  </td>
+                  <td style={{ whiteSpace: 'nowrap' }}>
+                    {bankName(r.bank)}
+                    {r.dir === 'move' ? ` → ${bankName(r.to)}` : ''}
                   </td>
                   <td
                     style={{
@@ -422,7 +495,9 @@ export function BookTab({ canEdit }: { canEdit: boolean }) {
                     </td>
                   ) : null}
                 </tr>
-              ))}
+                </Fragment>
+                )
+              })}
             </tbody>
           </table>
         )}
