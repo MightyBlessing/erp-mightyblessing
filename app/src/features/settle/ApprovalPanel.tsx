@@ -371,7 +371,14 @@ export function ApprovalPanel({ ev }: { ev: MbEvent }) {
           </button>
         ) : null}
 
-        {iConfirm && !didConf ? (
+        {/* ── 회계가 먼저다 ──
+            정해진 순서는 회계 검토 → 팀원 확인 → 대표 최종결재다.
+            알림도 대표 단추도 그 순서를 지키는데, 이 단추만 상신
+            직후부터 열려 있었다. 팀원이 슬랙 링크를 타고 들어와
+            확인을 누른 뒤에 회계가 금액을 고치면, 확인은 그대로
+            남는다 — 보지 않은 금액에 도장이 찍힌다. 회계가 끝나기
+            전에는 열지 않는다. */}
+        {iConfirm && !didConf && p.accDone ? (
           <button
             className="btn"
             disabled={busy}
@@ -379,6 +386,13 @@ export function ApprovalPanel({ ev }: { ev: MbEvent }) {
           >
             내 금액 확인했습니다
           </button>
+        ) : null}
+
+        {iConfirm && !didConf && !p.accDone && ev.status === 'submitted' ? (
+          <span className="hint">
+            회계 검토가 끝나면 확인 단추가 열립니다. 금액이 아직 바뀔 수
+            있습니다.
+          </span>
         ) : null}
 
         {/* ── 팀원 확인 다음이 대표 최종결재다 ──
