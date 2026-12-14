@@ -72,6 +72,12 @@ export const NO_BIZ_LABEL = '(사업 없음)'
 
 const txt = (v: unknown) => String(v ?? '').trim()
 
+/** 0 사업이 적힌 줄 · 1 사업이 빈 줄 · 2 통장 이동. 큰 쪽이 밑이다. */
+function bizRank(r: LedRowFull): number {
+  if (r.dir === 'move') return 2
+  return txt(r.biz) ? 0 : 1
+}
+
 export function sortRows(rows: LedRowFull[], s: LedSort = 'new'): LedRowFull[] {
   if (s === 'new') return sortLedger(rows)
   if (s === 'old') return sortLedger(rows).reverse()
@@ -83,15 +89,19 @@ export function sortRows(rows: LedRowFull[], s: LedSort = 'new'): LedRowFull[] {
     )
   }
   /* 사업 → 항목 → 날짜. 사업이나 항목이 빈 줄은 맨 밑으로 — 위에
-     섞여 있으면 「어디 사업이지?」 하고 눈이 멈춘다. */
+     섞여 있으면 「어디 사업이지?」 하고 눈이 멈춘다.
+
+     줄 세우는 열쇠는 머리글과 똑같아야 한다. 운영 장부의 통장 이동
+     줄에는 사업이 「가. 운영비」로 적혀 있어서, biz 로만 세웠더니
+     이동 줄이 운영비 사이사이에 끼어 머리글이 일곱 번 갈렸다
+     (2026-12-14, 운영에서 잡음). */
   return [...rows].sort((a, b) => {
-    const ab = txt(a.biz)
-    const bb = txt(b.biz)
-    if (ab !== bb) {
-      if (!ab) return 1
-      if (!bb) return -1
-      return ab.localeCompare(bb, 'ko')
-    }
+    const ar = bizRank(a)
+    const br = bizRank(b)
+    if (ar !== br) return ar - br
+    const ab = groupOf(a, 'biz')
+    const bb = groupOf(b, 'biz')
+    if (ab !== bb) return ab.localeCompare(bb, 'ko')
     const ai = txt(a.item)
     const bi = txt(b.item)
     if (ai !== bi) {

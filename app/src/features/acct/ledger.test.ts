@@ -148,6 +148,26 @@ describe('보는 차례', () => {
     expect(ids('biz').at(-1)).toBe('d')
   })
 
+  it('통장 이동은 사업 사이에 끼지 않고 맨 밑으로 모인다', () => {
+    /* 운영 장부의 이동 줄에는 사업이 「가. 운영비」로 적혀 있었다.
+       biz 로만 세웠더니 운영비 사이사이에 끼어 머리글이 일곱 번
+       갈렸다 (2026-12-14, 운영에서 잡음). */
+    const r2 = [
+      row({ id: 'm1', dir: 'move', biz: '가. 운영비', on: '2026-01-02' }),
+      row({ id: 'o1', biz: '가. 운영비', item: '식비', on: '2026-01-01' }),
+      row({ id: 'm2', dir: 'move', biz: '가. 운영비', on: '2026-01-03' }),
+      row({ id: 'o2', biz: '가. 운영비', item: '식비', on: '2026-01-04' }),
+      row({ id: 'n1', biz: '', item: '', on: '2026-01-05' }),
+    ]
+    expect(sortRows(r2, 'biz').map((r) => r.id)).toEqual([
+      'o1',
+      'o2',
+      'n1',
+      'm1',
+      'm2',
+    ])
+  })
+
   it('원래 배열을 건드리지 않는다', () => {
     const before = rows.map((r) => r.id)
     sortRows(rows, 'amt')
