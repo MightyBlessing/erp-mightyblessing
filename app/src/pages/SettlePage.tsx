@@ -18,7 +18,11 @@ import { progress, type ApprovalRec } from '../features/settle/progress'
 import { confirmListOf } from '../features/settle/confirm'
 import { ItemsCard } from '../features/settle/ItemsCard'
 import { settleLockWhy } from '../features/settle/edit'
-import { evDiff } from '../features/settle/evdiff'
+import { diffLine, evDiff, moneyHit } from '../features/settle/evdiff'
+import { settleSay } from '../features/slack/settle'
+import { here, slackSay } from '../features/slack/send'
+import { useNotify } from '../hooks/useNotif'
+import type { SlackConf } from '../features/slack/conf'
 import { ApprovalPanel } from '../features/settle/ApprovalPanel'
 import { addRcv, delRcv } from '../features/settle/rcv'
 import { canDeleteEvent, deleteEvent } from '../features/settle/event'
@@ -91,6 +95,8 @@ export function SettlePage() {
   const roles = useRoles()
   const members = useMembers()
   const { rows: apprRows } = useCollection<ApprovalRec & { id: string }>('approvals')
+  const slack = useDoc<SlackConf>('config', 'slack') ?? {}
+  const notify = useNotify()
 
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState(false)
@@ -128,6 +134,45 @@ export function SettlePage() {
       ...(log ? { log } : {}),
       updatedAt: new Date().toISOString(),
     })
+
+    /* ── 도장을 찍은 사람에게는 알려야 한다 ──
+       이미 승인하거나 확인한 사람은 「무엇에 찍었는지」가 달라진다.
+       옛 erp.html 은 이걸 보냈는데 옮기면서 빠졌다. 기록에만 남기고
+       아무도 안 부르면, 바뀐 걸 알려면 들어와서 눌러 봐야 한다. */
+    if (rows.length && ev) {
+      const signed = [
+        ...new Set(
+          apprRows
+            .filter(
+              (a) =>
+                a.eventId === ev.id &&
+                (a.kind === 'accounting' ||
+                  a.kind === 'ceo' ||
+                  a.kind === 'confirm'),
+            )
+            .map((a) => a.uid),
+        ),
+      ].filter((u) => u && u !== uid)
+      if (signed.length) {
+        const who = me?.name || '누군가'
+        const sub =
+          who + ' 님이 결재 중에 고쳤습니다' +
+          (moneyHit(rows) ? ' · 돈에 관한 칸입니다' : '')
+        const after = { ...ev, ...part }
+        for (const u of signed) {
+          void slackSay(
+            slack,
+            'edit',
+            settleSay(after, sub, '바뀐 내용 보기', members[u]?.email ?? '', slack, here()),
+            { topic: 'settle' },
+          )
+        }
+        notify(
+          signed,
+          `${who} 님이 「${ev.name || '행사'} 정산」을 고쳤습니다 — ${diffLine(rows)}`,
+        )
+      }
+    }
   })
 
   if (!ev) {

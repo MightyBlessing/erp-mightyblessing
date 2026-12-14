@@ -60,6 +60,33 @@ function applyMidLoad(col: Collection, m: Map<string, Row>) {
   midLoad.delete(col)
 }
 
+/* ── 끊겼던 동안 놓친 것을 따라잡는다 ──
+   읽기는 collection 마다 딱 한 번 일어나고, 그 뒤로는 realtime 이
+   유일한 갱신 길이다. 그런데 그 연결은 끊긴다 — 노트북을 덮거나,
+   네트워크가 바뀌거나, 탭을 오래 묻어 두면 조용히 죽는다. 되살리는
+   길이 없어서 화면은 그대로 선 채 낡아 간다.
+
+   결재가 바로 그 화면이다. 대표가 화면을 열어 둔 사이 팀원이 확인을
+   눌러도 안 들어오고, 「아직 확인 안 한 사람」 명단이 낡은 채로
+   결재 기록에 박힌다. 실제로 22시 28분에 찍힌 확인이 22시 31분
+   기록에 미확인으로 남아 있었다.
+
+   그래서 다시 읽을 길을 둔다. 탭이 다시 보일 때와 연결이 새로
+   붙을 때 — 사람이 돌아오는 그 순간이 가장 낡아 있는 때다. */
+function reloadLoaded() {
+  if (isDemo || !sb) return
+  for (const col of [...loaded]) {
+    loaded.delete(col)
+    loadCol(col)
+  }
+}
+
+if (typeof document !== 'undefined') {
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') reloadLoaded()
+  })
+}
+
 function loadCol(col: Collection) {
   if (loading.has(col) || loaded.has(col)) return
   if (isDemo) {
@@ -101,6 +128,7 @@ function loadCol(col: Collection) {
 /* 변경 알림은 테이블 전체로 한 번만 받고, 들어온 줄의 collection 을 보고
    해당 구독자들만 깨운다. 화면 수만큼 채널을 열면 연결이 금방 바닥난다. */
 let channelUp = false
+let seenSubscribed = false
 function ensureChannel() {
   if (channelUp || !sb || isDemo) return
   channelUp = true
@@ -125,7 +153,12 @@ function ensureChannel() {
         fire(col)
       },
     )
-    .subscribe()
+    .subscribe((status) => {
+      /* 다시 붙었다는 것은 끊겨 있었다는 뜻이다. 그동안 들어온
+         변경은 아무도 안 받았으니 처음부터 다시 읽는다. */
+      if (status === 'SUBSCRIBED' && seenSubscribed) reloadLoaded()
+      if (status === 'SUBSCRIBED') seenSubscribed = true
+    })
 }
 
 /* ── 고칠 때는 Map 을 통째로 새로 만든다 ──

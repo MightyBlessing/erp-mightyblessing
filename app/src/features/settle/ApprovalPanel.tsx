@@ -4,6 +4,7 @@ import { paths } from '../../routes/paths'
 import { useAuth } from '../../services/auth'
 import { useCollection } from '../../hooks/useCollection'
 import { useRoles, useMembers, usePeople, nameOfWith } from '../../hooks/useOrg'
+import { useNotify } from '../../hooks/useNotif'
 import { progress, evTurn, type ApprovalRec } from './progress'
 import { confirmListOf } from './confirm'
 import {
@@ -65,6 +66,7 @@ export function ApprovalPanel({ ev }: { ev: MbEvent }) {
   const { byId: ledger } = useCollection<LedgerRow>('ledger')
   const { rows: banks } = useCollection<Bank>('banks')
   const slack = useDoc<SlackConf>('config', 'slack') ?? {}
+  const notify = useNotify()
 
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
@@ -129,8 +131,14 @@ export function ApprovalPanel({ ev }: { ev: MbEvent }) {
 
      여러 명이면 각자에게 한 통씩 간다. 결재는 당사자 일이라 채널에
      다 뿌리면 남의 일이 흘러가다 자기 차례도 같이 흘려보낸다. */
+  /* ── 슬랙만으로는 모자라다 ──
+     슬랙을 안 쓰는 사람도 있고 채널을 나간 사람도 있다. notif.ts 가
+     앱 안 알림을 두고 있는 까닭이 그것인데, 정산 쪽은 한 번도 그걸
+     부르지 않고 슬랙으로만 보내고 있었다 — 문서(DocPage)만 쓰고
+     있었다. 슬랙을 못 보면 ERP 에 들어와도 알 길이 없었다. */
   function tell(kind: 'ask' | 'ok' | 'no', uids: string[], sub: string, cta: string) {
     const to = uids.filter(Boolean)
+    if (to.length) notify(to, `「${ev.name || '행사'} 정산」 ${sub}`, '', { v: 'settle', uid: ev.id })
     /* 보낼 사람을 못 찾았다고 입을 다물면 안 된다. 그때는 채널로 간다
        — 조용히 사라지는 것보다 낫다. */
     const mails = to.length ? to.map((u) => members[u]?.email ?? '') : ['']
