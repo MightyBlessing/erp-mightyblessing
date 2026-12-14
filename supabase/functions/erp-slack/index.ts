@@ -385,9 +385,39 @@ async function digest() {
       };
     });
 
+  /* 행사 정산 — 아직 결재가 도는 중인데 하루 넘게 안 움직인 것.
+     여태 아침 알림은 「결재가 다 끝났는데 지급이 안 된 것」만 봤다.
+     그래서 회계 차례나 팀원 확인 차례나 대표 차례에 서 있는 정산은
+     어디에도 안 나왔다. 그 자리에서 보내는 알림을 한 번 놓치면
+     아무도 다시 부르지 않는다 — 아침에 한 번은 짚어야 한다.
+
+     문서는 사흘인데 정산은 하루로 둔다. 돈이 나가야 끝나는 일이고,
+     사람이 열 명 걸려 있어 하루만 멈춰도 다 같이 기다린다. */
+  const evStuck = dev.map((x) => ({ id: x.id, d: x.data as D }))
+    .filter((x) => {
+      const e = x.d;
+      if (!e || e.status !== "submitted") return false;
+      if (!dAcc.length) return false;
+      const accDone = dAcc.every((u) => (dOkAcc[x.id] || []).indexOf(u) >= 0);
+      /* 둘 다 끝났으면 지급 대기라 payWait 가 본다. */
+      if (accDone && dOkCeo[x.id]) return false;
+      const at = String(e.updatedAt || e.createdAt || "").slice(0, 10);
+      return !!at && at < addDays(t, -1);
+    })
+    .map((x) => {
+      const accDone = dAcc.every((u) => (dOkAcc[x.id] || []).indexOf(u) >= 0);
+      const n = daysBetween(String(x.d.updatedAt || "").slice(0, 10), t);
+      return {
+        id: x.id,
+        name: `${x.d.name || "행사"} 정산`,
+        whose: accDone ? "팀원 확인 · 대표 결재 차례" : "회계 검토 차례",
+        age: n > 0 ? ` · ${n}일째` : "",
+      };
+    });
+
   if (
     !dueToday.length && !dueSoon.length && !late.length && !stuck.length &&
-    !payWait.length
+    !payWait.length && !evStuck.length
   ) {
     return { ok: true, skipped: "알릴 것이 없습니다" };
   }
@@ -438,6 +468,12 @@ async function digest() {
     L.push(`*결재가 끝났는데 아직 지급 전입니다 — ${payWait.length}건*`);
     payWait.slice(0, 8).forEach((x) =>
       L.push(`• <${base()}#settle/${x.id}|${x.name}>${x.age}`)
+    );
+  }
+  if (evStuck.length) {
+    L.push(`*정산 결재가 멈춰 있습니다 — ${evStuck.length}건*`);
+    evStuck.slice(0, 8).forEach((x) =>
+      L.push(`• <${base()}#settle/${x.id}|${x.name}> · ${x.whose}${x.age}`)
     );
   }
   L.push(`:arrow_upper_right: <${base()}#acct|지출 현황 보기>`);

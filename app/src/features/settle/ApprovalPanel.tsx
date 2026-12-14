@@ -409,7 +409,32 @@ export function ApprovalPanel({ ev }: { ev: MbEvent }) {
           <button
             className="btn"
             disabled={busy}
-            onClick={() => void run(() => logApproval(ev.id, 'confirm', uid))}
+            onClick={() =>
+              void run(async () => {
+                await logApproval(ev.id, 'confirm', uid)
+                /* ── 과반을 채운 사람이 대표를 부른다 ──
+                   회계가 끝날 때 대표에게 「과반까지 N명 남았습니다」가
+                   가고, 그걸로 끝이었다. 그 N명이 다 누르고 차례가
+                   넘어와도 대표는 모른 채였다 — 정산이 대표 손에
+                   와 있는데 아무도 부르지 않았다.
+
+                   과반을 채우는 그 한 번만 보낸다. 누를 때마다 보내면
+                   남은 사람이 누를수록 대표 쪽이 시끄러워진다. */
+                const pz = progress(ev, {
+                  roles,
+                  approvals: withMe('confirm'),
+                  confirmUids,
+                })
+                if (pz.confirmDone && !pz.ceoDone && !p.confirmDone) {
+                  tell(
+                    'ask',
+                    pz.ceo,
+                    `팀원 확인이 끝났습니다 · 최종결재 차례입니다 · 올린 사람 ${drafter}`,
+                    '최종결재하러 가기',
+                  )
+                }
+              })
+            }
           >
             내 금액 확인했습니다
           </button>
