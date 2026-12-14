@@ -45,6 +45,7 @@ export function BookTab({ canEdit }: { canEdit: boolean }) {
 
   const [draft, setDraft] = useState<Partial<LedRowFull> | null>(null)
   const [err, setErr] = useState('')
+  const [del, setDel] = useState('')
 
   function setParam(k: string, v: string) {
     const next = new URLSearchParams(sp)
@@ -483,15 +484,36 @@ export function BookTab({ canEdit }: { canEdit: boolean }) {
                   </td>
                   {canEdit ? (
                     <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
-                      <button className="btn sm" onClick={() => setDraft(r)}>
-                        고치기
-                      </button>{' '}
-                      <button
-                        className="btn sm"
-                        onClick={() => void remove('ledger', r.id)}
-                      >
-                        지우기
-                      </button>
+                      {/* ── 한 번 더 묻는다 ──
+                          누르는 즉시 지워지고 있었다. 되돌릴 길이 없는데
+                          「고치기」 바로 옆이라, 한 칸 어긋나면 그대로
+                          사라진다. 옛 erp.html 은 물었다. 행사 정산표의
+                          거래 줄도 묻는다 — 운영 장부만 안 물었다. */}
+                      {del === r.id ? (
+                        <>
+                          <button
+                            className="btn danger sm"
+                            onClick={() => {
+                              setDel('')
+                              void remove('ledger', r.id)
+                            }}
+                          >
+                            지움
+                          </button>{' '}
+                          <button className="btn sm" onClick={() => setDel('')}>
+                            그만
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          <button className="btn sm" onClick={() => setDraft(r)}>
+                            고치기
+                          </button>{' '}
+                          <button className="btn sm" onClick={() => setDel(r.id)}>
+                            지우기
+                          </button>
+                        </>
+                      )}
                     </td>
                   ) : null}
                 </tr>

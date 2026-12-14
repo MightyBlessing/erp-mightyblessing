@@ -22,6 +22,9 @@ export function BudgetTab({ canEdit }: { canEdit: boolean }) {
 
   const [draft, setDraft] = useState<Partial<Budget> | null>(null)
   const [err, setErr] = useState('')
+  /* 지우기는 한 번 더 묻는다. 「고치기」 바로 옆이라 한 칸
+     어긋나면 예산이 그대로 사라진다. */
+  const [del, setDel] = useState('')
 
   const list = all.filter((b) => String(b.y ?? '') === y)
   const T = budgetTotals(list, ledger)
@@ -95,12 +98,31 @@ export function BudgetTab({ canEdit }: { canEdit: boolean }) {
         </td>
         {canEdit ? (
           <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
-            <button className="btn sm" onClick={() => setDraft(b)}>
-              고치기
-            </button>{' '}
-            <button className="btn sm" onClick={() => void remove('budgets', b.id)}>
-              지우기
-            </button>
+            {del === b.id ? (
+              <>
+                <button
+                  className="btn danger sm"
+                  onClick={() => {
+                    setDel('')
+                    void remove('budgets', b.id)
+                  }}
+                >
+                  지움
+                </button>{' '}
+                <button className="btn sm" onClick={() => setDel('')}>
+                  그만
+                </button>
+              </>
+            ) : (
+              <>
+                <button className="btn sm" onClick={() => setDraft(b)}>
+                  고치기
+                </button>{' '}
+                <button className="btn sm" onClick={() => setDel(b.id)}>
+                  지우기
+                </button>
+              </>
+            )}
           </td>
         ) : null}
       </tr>

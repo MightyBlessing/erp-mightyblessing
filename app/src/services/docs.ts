@@ -18,7 +18,46 @@ const loading = new Set<Collection>()
 const loaded = new Set<Collection>()
 const errors = new Map<Collection, string>()
 
+/* ── 못 읽었으면 어디선가는 말해야 한다 ──
+   읽기가 실패하면 그 collection 의 error 에 적히는데, 그걸 보는
+   화면은 예순여섯 곳 중 한 곳뿐이었다. 나머지는 빈 목록을 그린다 —
+   「거래가 없습니다」와 「거래를 못 읽었습니다」가 같은 얼굴이다.
+   장부가 비어 보이면 다시 넣게 되고, 잔액은 0 으로 읽힌다.
+
+   그래서 collection 과 상관없이 듣는 자리를 둔다. 껍데기가 이걸
+   듣고 띠를 띄운다. 어느 화면에 있든 한 번은 눈에 걸린다. */
+const anyListeners = new Set<Listener>()
+
+export function subscribeAny(fn: Listener): () => void {
+  anyListeners.add(fn)
+  return () => {
+    anyListeners.delete(fn)
+  }
+}
+
+/** 지금 못 읽고 있는 것들. 없으면 빈 배열이다. */
+let failedSnap: string[] = []
+
+export function failedCols(): string[] {
+  return failedSnap
+}
+
+function refreshFailed() {
+  const now = [...errors.keys()].sort()
+  /* 같은 내용이면 같은 배열을 돌려줘야 리액트가 덜 그린다. */
+  if (now.length === failedSnap.length && now.every((c, i) => c === failedSnap[i])) return
+  failedSnap = now
+}
+
 function fire(col: Collection) {
+  refreshFailed()
+  anyListeners.forEach((fn) => {
+    try {
+      fn()
+    } catch {
+      /* 한 곳이 터져도 나머지는 계속 받는다 */
+    }
+  })
   listeners.get(col)?.forEach((fn) => {
     try {
       fn()

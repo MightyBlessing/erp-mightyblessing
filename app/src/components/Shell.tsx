@@ -4,7 +4,7 @@ import { Bell } from './Bell'
 import { SubNav } from './SubNav'
 import { useAuth } from '../services/auth'
 import { paths } from '../routes/paths'
-import { useCollection } from '../hooks/useCollection'
+import { useCollection, useLoadErrors } from '../hooks/useCollection'
 import { useJoinAnnounce } from '../hooks/useNotif'
 import type { MbDoc } from '../types/db'
 import logo from '../assets/logo.png'
@@ -39,10 +39,28 @@ function sectionOf(pathname: string): string {
   return seg || 'dash'
 }
 
+/* 띠에 적을 이름. collection 이름을 그대로 보여주면 「ledger 를
+   못 읽었습니다」가 되어 아무도 못 알아본다. */
+const COL_KO: Record<string, string> = {
+  events: '행사',
+  docs: '전자결재 문서',
+  ledger: '장부',
+  banks: '통장',
+  people: '명부',
+  approvals: '결재 기록',
+  config: '설정',
+  budgets: '예산',
+  withholding: '원천세',
+  profiles: '프로필',
+  notifs: '알림',
+  adv: '대신결제',
+}
+
 export function Shell() {
   /* 처음 들어온 사람은 여기서 자기를 알린다. 로그인한 뒤 어느
      화면으로 가든 이 껍데기는 지나가므로, 놓칠 자리가 없다. */
   useJoinAnnounce()
+  const failed = useLoadErrors()
   const loc = useLocation()
   const section = sectionOf(loc.pathname)
   const { me, signOut } = useAuth()
@@ -106,6 +124,15 @@ export function Shell() {
           </span>
         </div>
         <div className="page">
+          {/* 못 읽은 것이 있으면 어느 화면에서든 한 번은 보인다.
+              빈 목록과 못 읽은 목록은 화면에서 똑같이 생겼다 —
+              장부가 비어 보이면 다시 넣게 되고, 잔액은 0 이 된다. */}
+          {failed.length ? (
+            <div className="note n-bad" style={{ marginBottom: 12 }}>
+              {failed.map((c) => COL_KO[c] ?? c).join(', ')}을(를) 못 읽었습니다. 지금
+              보이는 숫자는 모자랄 수 있습니다 — 새로고침해 주세요.
+            </div>
+          ) : null}
           <Outlet />
         </div>
       </div>

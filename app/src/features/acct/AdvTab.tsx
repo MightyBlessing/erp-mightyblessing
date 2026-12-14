@@ -26,6 +26,7 @@ export function AdvTab({ canEdit }: { canEdit: boolean }) {
 
   const [draft, setDraft] = useState<Partial<Adv> | null>(null)
   const [err, setErr] = useState('')
+  const [del, setDel] = useState('')
 
   const name = (u: string) => nameOfWith(members, u)
   const open = advOpen(list)
@@ -262,15 +263,31 @@ export function AdvTab({ canEdit }: { canEdit: boolean }) {
                       ) : null}{' '}
                       {own(a) ? (
                         <>
-                          <button className="btn sm" onClick={() => setDraft(a)}>
-                            고치기
-                          </button>{' '}
-                          <button
-                            className="btn sm"
-                            onClick={() => void remove('adv', a.id)}
-                          >
-                            지우기
-                          </button>
+                          {del === a.id ? (
+                            <>
+                              <button
+                                className="btn danger sm"
+                                onClick={() => {
+                                  setDel('')
+                                  void remove('adv', a.id)
+                                }}
+                              >
+                                지움
+                              </button>{' '}
+                              <button className="btn sm" onClick={() => setDel('')}>
+                                그만
+                              </button>
+                            </>
+                          ) : (
+                            <>
+                              <button className="btn sm" onClick={() => setDraft(a)}>
+                                고치기
+                              </button>{' '}
+                              <button className="btn sm" onClick={() => setDel(a.id)}>
+                                지우기
+                              </button>
+                            </>
+                          )}
                         </>
                       ) : null}
                     </td>
