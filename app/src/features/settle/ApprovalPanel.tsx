@@ -22,7 +22,7 @@ import type { SlackConf } from '../slack/conf'
 import { compute } from './compute'
 import { sameMoney, clashFrom } from '../acct/import'
 import { settleEditable } from './edit'
-import { won, today } from '../format'
+import { won, today, ymdhm } from '../format'
 import type { MbEvent, LedgerRow, Bank } from '../../types/db'
 
 /** 예산을 넘어 줄었을 때 올리기 직전에 묻는 말.
@@ -651,7 +651,7 @@ export function ApprovalPanel({ ev }: { ev: MbEvent }) {
               .sort((a, b) => (a.at ?? '').localeCompare(b.at ?? ''))
               .map((a) => (
                 <li key={a.id}>
-                  {String(a.at ?? '').slice(0, 10)} · {name(a.uid)} ·{' '}
+                  {ymdhm(a.at)} · {name(a.uid)} ·{' '}
                   {{
                     accounting: '회계 승인',
                     confirm: '팀원 확인',

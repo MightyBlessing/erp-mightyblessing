@@ -46,7 +46,7 @@ import type { PreviewCtx } from '../features/docs/preview'
 import { DocPaper } from '../components/DocPaper'
 import { Evidence } from '../components/Evidence'
 import { expTotal } from '../features/docs/preview'
-import { won, today } from '../features/format'
+import { won, today, ymdhm } from '../features/format'
 import type { Bank, LedgerRow, MbEvent } from '../types/db'
 
 export function DocPage({ edit = false }: { edit?: boolean }) {
@@ -396,9 +396,9 @@ export function DocPage({ edit = false }: { edit?: boolean }) {
                     </div>
                     <div className="m">
                       {s.state === 'approved'
-                        ? `승인 · ${String(s.at ?? '').slice(0, 10)}`
+                        ? `승인 · ${ymdhm(s.at)}`
                         : s.state === 'rejected'
-                          ? `반려 · ${String(s.at ?? '').slice(0, 10)}`
+                          ? `반려 · ${ymdhm(s.at)}`
                           : /* 아직 안 올린 문서는 아무도 차례가 아니다.
                                「지금 차례」라고 적으면 기다리는 사람이
                                생긴다 — 결재는 시작도 안 했는데. */
