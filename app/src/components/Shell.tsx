@@ -5,6 +5,7 @@ import { SubNav } from './SubNav'
 import { useAuth } from '../services/auth'
 import { paths } from '../routes/paths'
 import { useCollection } from '../hooks/useCollection'
+import { useJoinAnnounce } from '../hooks/useNotif'
 import type { MbDoc } from '../types/db'
 import logo from '../assets/logo.png'
 
@@ -39,6 +40,9 @@ function sectionOf(pathname: string): string {
 }
 
 export function Shell() {
+  /* 처음 들어온 사람은 여기서 자기를 알린다. 로그인한 뒤 어느
+     화면으로 가든 이 껍데기는 지나가므로, 놓칠 자리가 없다. */
+  useJoinAnnounce()
   const loc = useLocation()
   const section = sectionOf(loc.pathname)
   const { me, signOut } = useAuth()

@@ -102,27 +102,45 @@ function loadCol(col: Collection) {
   }
   if (!sb) return
   loading.add(col)
-  void sb
-    .from('docs')
-    .select('id,data')
-    .eq('collection', col)
-    .then(({ data, error }) => {
+  void readAll(col)
+    .then((m) => {
       loading.delete(col)
-      if (error) {
-        errors.set(col, error.message)
-        fire(col)
-        return
-      }
       errors.delete(col)
-      const m = new Map<string, Row>()
-      for (const row of data ?? []) {
-        m.set(row.id as string, { ...(row.data as object), id: row.id } as Row)
-      }
       applyMidLoad(col, m)
       cache.set(col, m)
       loaded.add(col)
       fire(col)
     })
+    .catch((e: Error) => {
+      loading.delete(col)
+      errors.set(col, e.message)
+      fire(col)
+    })
+}
+
+/* ── 천 줄에서 잘린다 ──
+   한 번에 다 달라고만 하면 Supabase 는 천 줄까지만 주고 입을 닫는다.
+   오류도 안 난다 — 그냥 뒷부분이 없는 채로 온다. 장부가 그 턱밑까지
+   차 있었다. 천한 줄째부터는 화면에서 사라지는데, 사라졌다는 말도
+   어디에도 안 나오니 맞춰 보기 전에는 모른다.
+
+   그래서 천 줄씩 끊어서 끝까지 받아 온다. 덜 온 쪽이 마지막이다. */
+const PAGE = 1000
+
+async function readAll(col: Collection): Promise<Map<string, Row>> {
+  const m = new Map<string, Row>()
+  for (let from = 0; ; from += PAGE) {
+    const { data, error } = await sb!
+      .from('docs')
+      .select('id,data')
+      .eq('collection', col)
+      .range(from, from + PAGE - 1)
+    if (error) throw new Error(error.message)
+    for (const row of data ?? []) {
+      m.set(row.id as string, { ...(row.data as object), id: row.id } as Row)
+    }
+    if ((data ?? []).length < PAGE) return m
+  }
 }
 
 /* 변경 알림은 테이블 전체로 한 번만 받고, 들어온 줄의 collection 을 보고

@@ -41,6 +41,13 @@ import {
 } from '../features/docs/doc'
 import { DocEdit } from '../features/docs/DocEdit'
 import { missingFields } from '../features/docs/validate'
+import { docDiff, docDiffLine, docMoneyHit, type DocDiffRow } from '../features/docs/docdiff'
+
+interface DocLog {
+  at: string
+  by: string
+  fields: DocDiffRow[]
+}
 import { savePdf, printDoc } from '../features/docs/pdf'
 import type { PreviewCtx } from '../features/docs/preview'
 import { DocPaper } from '../components/DocPaper'
@@ -59,6 +66,7 @@ export function DocPage({ edit = false }: { edit?: boolean }) {
   const brand = useBrand()
   const slack = useDoc<SlackConf>('config', 'slack') ?? {}
   const notify = useNotify()
+  const [showLog, setShowLog] = useState(false)
   const d = useDoc<Doc>('docs', id)
   const { rows: events } = useCollection<MbEvent>('events')
   const { rows: banks } = useCollection<Bank>('banks')
@@ -141,9 +149,19 @@ export function DocPage({ edit = false }: { edit?: boolean }) {
     }
     const { id: _x, ...rest } = body as Doc & { id?: string }
     void _x
+    /* 결재가 돌기 시작한 뒤의 수정은 기록으로 남긴다. 정산에는
+       「고친 내역」이 붙었는데 문서에는 없었다 — 알림만 가고
+       무엇이 어떻게 바뀌었는지는 아무 데도 안 남았다. */
+    const rows = st !== 'draft' ? docDiff(d, body as Doc) : []
     const next: Record<string, unknown> = {
       ...rest,
       updatedAt: new Date().toISOString(),
+    }
+    if (rows.length) {
+      next.log = [
+        ...((d?.log as DocLog[] | undefined) ?? []),
+        { at: new Date().toISOString(), by: uid, fields: rows },
+      ]
     }
     if (send && st === 'draft') next.status = 'submitted'
     await put('docs', d!.id, next)
@@ -155,7 +173,22 @@ export function DocPage({ edit = false }: { edit?: boolean }) {
     }
     /* 결재가 돌기 시작한 뒤에 내용이 바뀌면, 이미 도장을 찍은 사람이
        무엇에 찍었는지 달라진다. */
-    if (st !== 'draft') tell(body, 'edit')
+    if (st !== 'draft') {
+      tell(body, 'edit')
+      /* 도장을 찍은 사람은 자기가 본 것이 달라진 것이다. 슬랙만
+         보내고 앱 안에는 안 남기면, 슬랙을 안 보는 사람은 모른다. */
+      const signed = [
+        ...new Set((d?.steps ?? []).filter((s) => s.state === 'approved').map((s) => s.uid)),
+      ].filter((u) => u && u !== uid)
+      if (signed.length && rows.length) {
+        notify(
+          signed,
+          `${me?.name || '누군가'} 님이 「${docLabel(d!)}」을(를) 고쳤습니다 — ${docDiffLine(rows)}` +
+            (docMoneyHit(rows) ? ' · 돈에 관한 칸입니다' : ''),
+          d!.id,
+        )
+      }
+    }
     if (send) nav(paths.doc(d!.id))
   }
 
@@ -253,6 +286,7 @@ export function DocPage({ edit = false }: { edit?: boolean }) {
   const bankName = (b: string) => banks.find((x) => x.id === b)?.name ?? ''
 
   const steps = d.steps ?? []
+  const docLog = (d.log as DocLog[] | undefined) ?? []
   const coop = coopPick(d, roles)
   /* 결재선은 작성중일 때만 짠다. 결재가 돌기 시작한 뒤에 사람을
      넣거나 빼면, 이미 승인한 사람이 못 본 자리가 생긴다. */
@@ -554,6 +588,36 @@ export function DocPage({ edit = false }: { edit?: boolean }) {
           {err ? (
             <div className="note n-bad" style={{ marginTop: 10 }}>
               {err}
+            </div>
+          ) : null}
+
+          {/* 결재가 도는 중에 고친 내역. 접어 두고, 궁금할 때 연다 —
+              정산 화면과 같다. 펼쳐 두면 결재선이 밀려 내려간다. */}
+          {docLog.length ? (
+            <div style={{ marginTop: 10 }}>
+              <button className="btn sm" onClick={() => setShowLog(!showLog)}>
+                고친 내역 {docLog.length}번 {showLog ? '▴' : '▾'}
+              </button>
+              {showLog ? (
+                <div className="steps" style={{ marginTop: 8 }}>
+                  {docLog.map((g, i) => (
+                    <div key={i} className="step">
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <div className="t">
+                          {ymdhm(g.at)} · {name(g.by)}
+                        </div>
+                        {g.fields.map((f, j) => (
+                          <div key={j} className="m">
+                            {f.l} {f.from ? <s>{f.from}</s> : null}{' '}
+                            {f.from ? '→ ' : ''}
+                            <b>{f.to}</b>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : null}
             </div>
           ) : null}
         </section>
