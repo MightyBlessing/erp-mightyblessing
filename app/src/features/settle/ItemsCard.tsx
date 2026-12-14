@@ -14,6 +14,7 @@ import { useCollection } from '../../hooks/useCollection'
 import { newId, patch, put, remove } from '../../services/docs'
 import { useLists } from '../conf/lists'
 import { evItemsOf, fullItem, guessCode, itemCodes } from './items'
+import { parseEvPaste, type PasteRow } from './evpaste'
 import { won, today } from '../format'
 import { paths } from '../../routes/paths'
 import type { LedRowFull } from '../acct/ledger'
@@ -53,6 +54,9 @@ export function ItemsCard({ ev, ro }: { ev: EvFull; ro: boolean }) {
   const [busy, setBusy] = useState(false)
   const [del, setDel] = useState('')
   const [open, setOpen] = useState('')
+  /* 붙여넣기. null 이면 닫혀 있다. */
+  const [paste, setPaste] = useState<string | null>(null)
+  const [pasteBank, setPasteBank] = useState('')
 
   const code = String(ev.code ?? '').trim()
   const codes = itemCodes(ledger)
@@ -109,16 +113,67 @@ export function ItemsCard({ ev, ro }: { ev: EvFull; ro: boolean }) {
     }
   }
 
+  /* ── 붙여넣기 ──
+     줄의 내용으로 장부 줄의 id 를 만든다. 같은 줄을 다시 붙여넣으면
+     같은 id 라 덮어쓰기가 된다 — 고쳐서 다시 붙여넣는 일이 반드시
+     생기는데, 그때마다 줄이 늘면 쓸 수가 없다. */
+  const pasteId = (r: PasteRow) => `lep_${ev.id}_${r.key}`
+  const pres = paste !== null && paste.trim() ? parseEvPaste(paste) : null
+  const have = new Set(ledger.map((x) => x.id))
+  const good = pres ? pres.rows.filter((x) => !x.why) : []
+  const pOver = good.filter((x) => have.has(pasteId(x))).length
+  const pNew = good.length - pOver
+
+  async function savePaste() {
+    if (!pres || busy) return
+    setErr('')
+    setBusy(true)
+    try {
+      for (const r of good) {
+        await put('ledger', pasteId(r), {
+          on: r.on,
+          ym: Number(r.on.slice(5, 7)) || undefined,
+          dir: r.dir,
+          amt: Math.round(r.amt),
+          bank: pasteBank,
+          biz: bizDef,
+          item: fullItem(code, r.item),
+          party: r.party,
+          memo: r.memo,
+          way: r.way,
+          ev: ev.id,
+          /* 손으로 넣은 'evitem:' 과 갈라 둔다. 어디서 온 줄인지
+             나중에 장부에서 가려낼 수 있어야 한다. */
+          src: `evpaste:${ev.id}:${r.key}`,
+          updatedAt: new Date().toISOString(),
+        })
+      }
+      setPaste(null)
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const bankName = (id?: string) => banks.find((b) => b.id === id)?.name ?? '—'
 
   return (
     <section className="card">
       <h2 style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
         <span style={{ flex: 1 }}>회계 세부내역</span>
-        {!ro && !draft ? (
-          <button className="btn primary sm" onClick={() => setDraft(blank(bizDef))}>
-            줄 넣기
-          </button>
+        {!ro && !draft && paste === null ? (
+          <>
+            <button className="btn sm" onClick={() => setPaste('')}>
+              붙여넣기
+            </button>
+            <button
+              className="btn primary sm"
+              onClick={() => setDraft(blank(bizDef))}
+            >
+              줄 넣기
+            </button>
+          </>
         ) : null}
       </h2>
 
@@ -178,6 +233,120 @@ export function ItemsCard({ ev, ro }: { ev: EvFull; ro: boolean }) {
       {err ? (
         <div className="note n-bad" style={{ marginTop: 10 }}>
           {err}
+        </div>
+      ) : null}
+
+      {/* ── 붙여넣기 ──
+          「하나하나 다 넣어야 됨」. 시트에서 끌어 복사하면 탭으로 나뉜
+          글자가 그대로 온다 — 그걸 그대로 받는다. 넣기 전에 무엇이
+          들어가고 무엇이 덮어써지는지 먼저 보여준다. */}
+      {paste !== null ? (
+        <div
+          style={{ marginTop: 14, paddingTop: 14, borderTop: '1px solid var(--line)' }}
+        >
+          <div className="field">
+            <label htmlFor="eiPaste">시트에서 긁어서 붙여넣기</label>
+            <textarea
+              id="eiPaste"
+              rows={6}
+              value={paste}
+              placeholder={'날짜\t세부항목\t거래처\t사용내역\t입출금\t금액'}
+              onChange={(e) => setPaste(e.target.value)}
+              style={{ fontFamily: 'var(--font-num)', fontSize: 12.5 }}
+            />
+            <p className="hint" style={{ margin: '6px 0 0' }}>
+              머리글 줄을 같이 붙여넣으면 칸 차례가 달라도 알아서 맞춥니다.
+              같은 줄을 다시 붙여넣으면 두 번 들어가지 않고 덮어씁니다.
+            </p>
+          </div>
+
+          <div className="field" style={{ maxWidth: 260 }}>
+            <label htmlFor="eiPasteBank">이 줄들이 오간 통장</label>
+            <select
+              id="eiPasteBank"
+              value={pasteBank}
+              onChange={(e) => setPasteBank(e.target.value)}
+            >
+              <option value="">— 고르지 않음 (손익만) —</option>
+              {banks.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {pres ? (
+            <>
+              {pres.warn.map((w) => (
+                <div key={w} className="note n-info" style={{ marginTop: 10 }}>
+                  {w}
+                </div>
+              ))}
+              <div style={{ margin: '12px 0 6px', fontSize: 13 }}>
+                넣을 줄 <b>{pNew}</b>개
+                {pOver ? ` · 덮어쓸 줄 ${pOver}개` : ''}
+                {pres.bad ? ` · 못 읽은 줄 ${pres.bad}개` : ''}
+              </div>
+              <div className="scroll" style={{ maxHeight: 280 }}>
+                <table>
+                  <thead>
+                    <tr>
+                      <th>날짜</th>
+                      <th>세부항목</th>
+                      <th>거래처</th>
+                      <th>사용내역</th>
+                      <th style={{ textAlign: 'right' }}>금액</th>
+                      <th />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {pres.rows.map((r) => (
+                      <tr key={r.line} style={r.why ? { opacity: 0.55 } : undefined}>
+                        <td style={{ whiteSpace: 'nowrap' }}>{r.on || '—'}</td>
+                        <td>{r.item || '—'}</td>
+                        <td>{r.party || '—'}</td>
+                        <td>{r.memo || '—'}</td>
+                        <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                          {r.dir === 'in' ? '+' : '−'}
+                          {won(r.amt)}
+                        </td>
+                        <td style={{ whiteSpace: 'nowrap', fontSize: 12 }}>
+                          {r.why ? (
+                            <span style={{ color: 'var(--bad)' }}>{r.why}</span>
+                          ) : have.has(pasteId(r)) ? (
+                            <span style={{ color: 'var(--muted)' }}>덮어씀</span>
+                          ) : (
+                            ''
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          ) : null}
+
+          <div className="actions" style={{ marginTop: 12 }}>
+            <button
+              className="btn primary"
+              disabled={busy || !(pNew + pOver)}
+              onClick={() => void savePaste()}
+            >
+              {busy ? '넣는 중…' : `장부에 ${pNew + pOver}줄 넣기`}
+            </button>
+            <button
+              className="btn"
+              disabled={busy}
+              onClick={() => {
+                setPaste(null)
+                setErr('')
+              }}
+            >
+              닫기
+            </button>
+          </div>
         </div>
       ) : null}
 

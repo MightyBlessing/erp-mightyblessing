@@ -3,10 +3,15 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../services/auth'
 import { useCollection } from '../hooks/useCollection'
 import { createEvent } from '../features/settle/event'
+import { looseCodes, codeParts } from '../features/settle/items'
+import { patch } from '../services/docs'
+import type { LedRowFull } from '../features/acct/ledger'
 import { paths } from '../routes/paths'
 import { compute } from '../features/settle/compute'
 import { won } from '../features/format'
 import type { MbEvent } from '../types/db'
+
+type EvFull = MbEvent & { code?: string }
 
 const STATUS_LABEL: Record<string, string> = {
   draft: '작성중',
@@ -19,7 +24,8 @@ const STATUS_LABEL: Record<string, string> = {
 }
 
 export function SettleListPage() {
-  const { rows, loading, error } = useCollection<MbEvent>('events')
+  const { rows, loading, error } = useCollection<EvFull>('events')
+  const { rows: ledger } = useCollection<LedRowFull>('ledger')
   const nav = useNavigate()
   const { session } = useAuth()
   const [busy, setBusy] = useState(false)
@@ -36,6 +42,26 @@ export function SettleListPage() {
     else next.delete(k)
     // 글자를 칠 때마다 뒤로가기 기록이 쌓이면 뒤로가기가 못 쓰게 된다.
     setSp(next, { replace: true })
+  }
+
+  /* 장부에는 있는데 행사가 없는 코드들. 지난 행사는 회계 시트에서
+     넘어온 세부항목 코드로만 남아 있어서 이 목록에 안 나왔다. */
+  const loose = looseCodes(ledger, rows)
+
+  async function makeFromCode(code: string) {
+    setBusy(true)
+    try {
+      const { on, name } = codeParts(code)
+      const id = await createEvent(session?.user.id ?? '')
+      await patch<EvFull>('events', id, {
+        code,
+        name,
+        ...(on ? { on } : {}),
+      } as Partial<EvFull>)
+      nav(paths.settle(id) + '?tab=acct')
+    } finally {
+      setBusy(false)
+    }
   }
 
   if (error) return <div className="note n-bad">불러오기 실패: {error}</div>
@@ -78,6 +104,71 @@ export function SettleListPage() {
           </button>
         </div>
       </section>
+
+      {loose.length ? (
+        <section className="card">
+          <h2>장부에만 있는 행사 {loose.length}개</h2>
+          <p className="hint" style={{ margin: '-4px 0 12px' }}>
+            회계 시트에서 넘어온 줄입니다. 행사로 만들어 두면 이 목록에
+            뜨고, 그 행사 화면에서 수지와 세부내역을 바로 볼 수 있습니다.
+          </p>
+          <div className="scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>행사 코드</th>
+                  <th style={{ textAlign: 'right' }}>수입</th>
+                  <th style={{ textAlign: 'right' }}>지출</th>
+                  <th style={{ textAlign: 'right' }}>수지</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {loose.map((c) => (
+                  <tr key={c.code}>
+                    <td>
+                      {c.code}
+                      <span
+                        style={{
+                          color: 'var(--muted)',
+                          fontSize: 12,
+                          marginLeft: 6,
+                        }}
+                      >
+                        {c.n}건
+                      </span>
+                    </td>
+                    <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                      {c.inn ? won(c.inn) : '—'}
+                    </td>
+                    <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                      {c.out ? won(c.out) : '—'}
+                    </td>
+                    <td
+                      style={{
+                        textAlign: 'right',
+                        whiteSpace: 'nowrap',
+                        color: c.net < 0 ? 'var(--bad)' : 'inherit',
+                      }}
+                    >
+                      {won(c.net)}
+                    </td>
+                    <td style={{ textAlign: 'right' }}>
+                      <button
+                        className="btn sm"
+                        disabled={busy}
+                        onClick={() => void makeFromCode(c.code)}
+                      >
+                        행사로 만들기
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      ) : null}
 
       <section className="card">
         {!list.length ? (

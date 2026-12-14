@@ -114,6 +114,63 @@ export function itemCodes(ledger: Iterable<LedRowFull>): string[] {
   return [...set].sort((a, b) => b.localeCompare(a, 'ko'))
 }
 
+/* ── 장부에만 있는 행사 (2026-12-14) ──
+   「행사가 쭉 다나오지가 않네, 행사를 새로 만들어야 되나 봄」.
+   맞다. 행사 목록은 ERP 안에서 만든 행사만 보여준다. 지난 행사들은
+   회계 시트에서 넘어온 세부항목 코드로만 장부에 남아 있어서, 목록
+   어디에도 안 나온다. 그 코드들을 찾아 「행사로 만들기」를 붙여 준다. */
+export interface LooseCode {
+  code: string
+  n: number
+  inn: Won
+  out: Won
+  net: Won
+}
+
+/** 코드는 장부에 있는데 그 코드를 쓰는 행사가 없는 것들. 최근 코드가 앞. */
+export function looseCodes(
+  ledger: Iterable<LedRowFull>,
+  events: Iterable<{ code?: string }>,
+): LooseCode[] {
+  const taken = new Set<string>()
+  for (const e of events) {
+    const c = String(e?.code ?? '').trim()
+    if (c) taken.add(c)
+  }
+  const acc = new Map<string, LooseCode>()
+  for (const r of ledger) {
+    if (r.dir === 'move') continue
+    const s = splitItem(String(r.item ?? ''))
+    if (!s) continue
+    const code = s[0]
+    if (taken.has(code)) continue
+    const v = acc.get(code) ?? { code, n: 0, inn: 0, out: 0, net: 0 }
+    v.n++
+    const a = num(r.amt, 0)
+    if (r.dir === 'in') v.inn += a
+    else v.out += a
+    v.net = v.inn - v.out
+    acc.set(code, v)
+  }
+  return [...acc.values()].sort((a, b) => b.code.localeCompare(a.code, 'ko'))
+}
+
+/** 「260523_WELOVE화해」 → 2026-05-23 과 「WELOVE화해」.
+ *  앞 여섯 자리가 날짜가 아니면 날짜는 비운다 — 지어내지 않는다. */
+export function codeParts(code: string): { on: string; name: string } {
+  const c = String(code ?? '').trim()
+  const i = c.indexOf('_')
+  const head = i < 0 ? c : c.slice(0, i)
+  const rest = i < 0 ? '' : c.slice(i + 1).trim()
+  if (!/^\d{6}$/.test(head)) return { on: '', name: rest || c }
+  const y = Number(head.slice(0, 2))
+  const m = Number(head.slice(2, 4))
+  const d = Number(head.slice(4, 6))
+  if (m < 1 || m > 12 || d < 1 || d > 31) return { on: '', name: rest || c }
+  const on = `20${String(y).padStart(2, '0')}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`
+  return { on, name: rest || c }
+}
+
 /** 행사 이름이 들어간 코드 하나. 둘 이상 걸리면 사람이 고른다. */
 export function guessCode(name: string, codes: string[]): string {
   const nm = String(name ?? '').replace(/\s/g, '')

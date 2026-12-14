@@ -1,7 +1,15 @@
 /* 자료는 전부 지어낸 것이다. 저장소가 공개라 실제 장부를 넣지 않는다. */
 
 import { describe, it, expect } from 'vitest'
-import { evItemsOf, fullItem, guessCode, itemCodes, rowOfEvent } from './items'
+import {
+  codeParts,
+  evItemsOf,
+  fullItem,
+  guessCode,
+  itemCodes,
+  looseCodes,
+  rowOfEvent,
+} from './items'
 import type { LedRowFull } from '../acct/ledger'
 
 const L = (o: Partial<LedRowFull>): LedRowFull =>
@@ -101,5 +109,62 @@ describe('itemCodes · guessCode', () => {
 
   it('한 글자 이름으로는 추천하지 않는다 — 아무 데나 걸린다', () => {
     expect(guessCode('가', itemCodes(ledger))).toBe('')
+  })
+})
+
+describe('codeParts — 코드에서 이름과 날짜를 뽑는다', () => {
+  it('앞 여섯 자리가 날짜다', () => {
+    expect(codeParts('260523_WELOVE화해')).toEqual({
+      on: '2026-05-23',
+      name: 'WELOVE화해',
+    })
+  })
+
+  it('날짜가 아니면 지어내지 않는다', () => {
+    expect(codeParts('WELOVE_화해')).toEqual({ on: '', name: '화해' })
+  })
+
+  it('달이나 날이 말이 안 되면 날짜로 안 읽는다', () => {
+    expect(codeParts('269932_가나').on).toBe('')
+  })
+
+  it('밑줄이 없으면 코드를 통째로 이름으로 쓴다', () => {
+    expect(codeParts('THESENT')).toEqual({ on: '', name: 'THESENT' })
+  })
+})
+
+describe('looseCodes — 장부에만 있는 행사', () => {
+  const ledger = [
+    L({ item: '260523_화해_매출', dir: 'in', amt: 5_000_000 }),
+    L({ item: '260523_화해_운영비', dir: 'out', amt: 2_000_000 }),
+    L({ item: '260424_센트_공연비', dir: 'out', amt: 700_000 }),
+    L({ item: '월세', dir: 'out', amt: 400_000 }),
+    L({ item: '260101_이동_매출', dir: 'move', amt: 1_000_000 }),
+  ]
+
+  it('행사가 안 쓰고 있는 코드만 모은다', () => {
+    const got = looseCodes(ledger, [{ code: '260424_센트' }])
+    expect(got.map((c) => c.code)).toEqual(['260523_화해'])
+  })
+
+  it('코드마다 건수와 수지를 센다', () => {
+    const got = looseCodes(ledger, [])
+    const a = got.find((c) => c.code === '260523_화해')!
+    expect(a).toMatchObject({ n: 2, inn: 5_000_000, out: 2_000_000, net: 3_000_000 })
+  })
+
+  it('코드 없는 항목과 통장 이동은 안 센다', () => {
+    const got = looseCodes(ledger, [])
+    expect(got.map((c) => c.code)).toEqual(['260523_화해', '260424_센트'])
+  })
+
+  it('전부 이어져 있으면 빈 목록이다', () => {
+    const got = looseCodes(ledger, [{ code: '260523_화해' }, { code: '260424_센트' }])
+    expect(got).toEqual([])
+  })
+
+  it('최근 코드가 앞에 온다', () => {
+    const got = looseCodes(ledger, [])
+    expect(got[0].code).toBe('260523_화해')
   })
 })
