@@ -167,11 +167,11 @@ export function ApprovalPanel({ ev }: { ev: MbEvent }) {
       <h2>결재</h2>
 
       {/* ━━━ 결재 순서 (2026-12-10, 현빈님) ━━━
-             기안 → 회계 2명 검토 → 팀원 확인 → 대표 최종결재
+             결재 올리기 → 회계 2명 검토 → 팀원 확인 → 대표 최종결재
           여기서 끝이다. 지급은 결재가 아니라 결재가 끝난 뒤에 돈을
           보내는 일이라, 번호를 붙이지 않고 단계 줄 밖에 뒀다. */}
       <div className="steps">
-        <Step n={1} state={submitted ? 'done' : 'now'} title="기안">
+        <Step n={1} state={submitted ? 'done' : 'now'} title="결재 올리기">
           {!submitted
             ? '아직 결재에 올리지 않았습니다'
             : drafter !== '—'
@@ -662,7 +662,7 @@ export function ApprovalPanel({ ev }: { ev: MbEvent }) {
                       ceo: '최종결재',
                       paid: '지급',
                       reject: '돌려보냄',
-                      submit: '상신',
+                      submit: '결재 올림',
                     } as Record<string, string>
                   )[a.kind] ?? a.kind}
                   {(a as { note?: string }).note
