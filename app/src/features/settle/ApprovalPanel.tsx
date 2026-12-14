@@ -262,7 +262,7 @@ export function ApprovalPanel({ ev }: { ev: MbEvent }) {
             onClick={() =>
               void run(async () => {
                 if (c.scaled && !window.confirm(scaleAsk(c))) return
-                await submitSettle(ev)
+                await submitSettle(ev, uid)
                 tell(
                   'ask',
                   p.acc,

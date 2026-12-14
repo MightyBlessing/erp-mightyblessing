@@ -86,7 +86,12 @@ export async function postLedger(
    이미 정해 둔 규칙이라 막는 건 그 규칙과 어긋난다. 문제는 넘었다는
    걸 모르고 지나가는 쪽이었고, 그건 올리기 직전에 확인을 받는 것으로
    잡는다 (ApprovalPanel). */
-export async function submitSettle(ev: MbEvent) {
+export async function submitSettle(ev: MbEvent, uid = '') {
+  /* 올린 것도 결재 기록이다. 옛 앱은 남겼는데 여기서는 상태만
+     바꾸고 있었다 — 그래서 기록이 회계 승인부터 시작했고, 누가
+     언제 올렸는지는 어디에도 없었다. 돌려보냈다가 다시 올리면
+     id 가 같아 줄이 늘지 않고 시각만 새로 적힌다. */
+  if (uid) await logApproval(ev.id, 'submit', uid)
   await patch<MbEvent>('events', ev.id, {
     status: 'submitted',
     updatedAt: nowISO(),
