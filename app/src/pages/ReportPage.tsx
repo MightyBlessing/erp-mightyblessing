@@ -10,6 +10,10 @@ import {
   totalOf, lastMonth, type ByMonth, type GroupTotal,
 } from '../features/report/total'
 import { DetailTab } from '../features/report/DetailTab'
+import { TaxTab } from '../features/report/TaxTab'
+import { saveXlsx } from '../features/report/xlsx'
+import { totalSheets, fileName } from '../features/report/exports'
+import { yearOf } from '../features/report/tax'
 import { useLists } from '../features/conf/lists'
 import { won, thisMonth, num } from '../features/format'
 import type { Bank, MbEvent, Person } from '../types/db'
@@ -24,6 +28,7 @@ export function ReportPage() {
     <div className="stack">
       {t === 'total' ? <TotalTab /> : null}
       {t === 'detail' ? <DetailTab /> : null}
+      {t === 'tax' ? <TaxTab /> : null}
       {t === 'pl' ? <PlTab /> : null}
       {t === 'wh' ? <WhTab /> : null}
     </div>
@@ -203,6 +208,21 @@ function TotalTab() {
           칸에 음수로 두기 때문에, 입금·출금 칸 하나하나는 시트와 다를 수
           있지만 합계와 누계는 같습니다.
         </p>
+        <div className="actions" style={{ marginTop: 10 }}>
+          {/* 화면에 뜬 표 그대로. 세부항목은 접혀 있어도 다 담긴다 —
+              펴 둔 것만 담기면 파일을 받은 쪽이 빠진 줄을 못 알아챈다. */}
+          <button
+            className="btn sm"
+            onClick={() =>
+              saveXlsx(
+                fileName('마이티블레싱', '총괄', yearOf(ledger)),
+                totalSheets(t, upto),
+              )
+            }
+          >
+            엑셀로 내려받기
+          </button>
+        </div>
       </section>
 
       <section className="card">

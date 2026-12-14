@@ -25,7 +25,7 @@ export const acctTabs = [
 ] as const
 export type AcctTab = (typeof acctTabs)[number]
 
-export const reportTabs = ['total', 'detail', 'pl', 'wh'] as const
+export const reportTabs = ['total', 'detail', 'pl', 'wh', 'tax'] as const
 export type ReportTab = (typeof reportTabs)[number]
 
 export const confTabs = ['org', 'slack', 'forms', 'seal'] as const
@@ -67,6 +67,7 @@ export const reportTabLabel: Record<ReportTab, string> = {
   detail: '사용내역',
   pl: '손익',
   wh: '원천세 · 지급명세서',
+  tax: '세무 자료',
 }
 
 export const roleTabLabel: Record<RoleTab, string> = {
@@ -131,6 +132,8 @@ export const paths = {
       biz?: string
       item?: string
       q?: string
+      /* 세무 자료 탭이 쓰는 기간 (h1 · h2 · year) */
+      term?: string
     },
   ) => `/report/${tab}${qs(q)}`,
 

@@ -13,6 +13,9 @@ import { useLists } from '../conf/lists'
 import { won } from '../format'
 import { paths } from '../../routes/paths'
 import { rowMonth } from './total'
+import { saveXlsx } from './xlsx'
+import { detailSheets, fileName } from './exports'
+import { yearOf } from './tax'
 import {
   detailOf,
   bizNames,
@@ -76,6 +79,26 @@ export function DetailTab() {
   const months = monthsOf(
     biz === ALL ? ledger : ledger.filter((r) => (r.biz ?? '').trim() === biz),
   )
+  const year = yearOf(ledger)
+
+  function download() {
+    saveXlsx(
+      fileName(
+        '마이티블레싱',
+        '사용내역',
+        biz === ALL ? '전체' : biz,
+        year,
+        month ? month + '월' : '',
+        item,
+      ),
+      detailSheets({
+        title: biz === ALL ? '사업 전체' : biz,
+        rows: d.rows,
+        items: d.items,
+        bankName,
+      }),
+    )
+  }
 
   if (!ledger.length) {
     return (
@@ -131,6 +154,13 @@ export function DetailTab() {
               「{item}」 치우기 ✕
             </button>
           ) : null}
+          <span style={{ flex: 1 }} />
+          {/* 지금 화면에 뜬 그대로 내려간다. 달이나 세부항목을 골라
+              두었으면 그것만 담긴다 — 화면과 파일이 다르면 어느 쪽이
+              맞는지 확인하러 다시 열어 봐야 한다. */}
+          <button className="btn sm" onClick={download} disabled={!d.n}>
+            엑셀로 내려받기
+          </button>
         </div>
 
         <div style={{ marginTop: 10, fontSize: 13, color: 'var(--muted)' }}>
