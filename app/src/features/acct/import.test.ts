@@ -2,7 +2,7 @@
    모양만 시트와 같게 두면 번역이 맞는지는 똑같이 확인된다. */
 
 import { describe, it, expect } from 'vitest'
-import { parseSheet, ymd, money, impId, clashFrom } from './import'
+import { parseSheet, ymd, money, impId, clashFrom, sameMoney } from './import'
 import type { Bank, LedgerRow } from '../../types/db'
 
 const BANKS: Bank[] = [
@@ -448,5 +448,50 @@ describe('겹친 줄의 출처', () => {
     expect(clashFrom('evitem:e1')).toBe('행사 세부내역')
     expect(clashFrom('doc:d1')).toBe('지출결의서')
     expect(clashFrom('')).toBe('손으로 넣은 줄')
+  })
+})
+
+/* 반대 방향 겹침 — 시트를 먼저 가져온 뒤 행사에서 「장부에 넣기」를
+   누르는 경우. 자료는 전부 지어낸 것이다. */
+describe('sameMoney — 장부에 같은 돈이 이미 있나', () => {
+  const L = (o: Record<string, unknown>) =>
+    ({ id: 'l1', on: '2026-11-25', dir: 'out', amt: 1_000_000, bank: 'b1', ...o }) as never
+
+  const want = { on: '2026-11-25', dir: 'out', amt: 1_000_000 }
+
+  it('같은 날 같은 금액이면 잡는다', () => {
+    expect(sameMoney([L({})], want)).toHaveLength(1)
+  })
+
+  it('통장이 달라도 잡는다 — 시트가 어느 통장으로 적었는지는 다를 수 있다', () => {
+    expect(sameMoney([L({ bank: 'b9' })], want)).toHaveLength(1)
+  })
+
+  it('사흘 안이면 잡고 나흘 넘으면 안 잡는다', () => {
+    expect(sameMoney([L({ on: '2026-11-28' })], want)).toHaveLength(1)
+    expect(sameMoney([L({ on: '2026-11-30' })], want)).toHaveLength(0)
+  })
+
+  it('금액이 다르면 안 잡는다', () => {
+    expect(sameMoney([L({ amt: 1_000_001 })], want)).toHaveLength(0)
+  })
+
+  it('입출금 방향이 다르면 안 잡는다', () => {
+    expect(sameMoney([L({ dir: 'in' })], want)).toHaveLength(0)
+  })
+
+  it('제 줄은 건너뛴다 — 자기 자신을 겹쳤다고 하면 안 된다', () => {
+    const rows = [L({ src: 'ev:e1' })]
+    expect(sameMoney(rows, want, 'ev:e1')).toHaveLength(0)
+    expect(sameMoney(rows, want, 'ev:e2')).toHaveLength(1)
+  })
+
+  it('가까운 날부터 보여준다', () => {
+    const got = sameMoney([L({ id: 'far', on: '2026-11-28' }), L({ id: 'near' })], want)
+    expect(got.map((d) => d.id)).toEqual(['near', 'far'])
+  })
+
+  it('금액이 0이면 아무것도 안 잡는다 — 0원끼리 다 걸린다', () => {
+    expect(sameMoney([L({ amt: 0 })], { ...want, amt: 0 })).toHaveLength(0)
   })
 })

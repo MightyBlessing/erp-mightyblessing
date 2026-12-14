@@ -252,6 +252,40 @@ function findClash(row: LedgerRow, idx: Map<string, LedgerRow[]>): Clash | undef
   }
 }
 
+/* ── 반대 방향 겹침 (2026-12-14) ──
+   가져오기는 「시트 줄이 장부에 이미 있나」를 본다. 그 반대도 있다 —
+   시트를 먼저 가져와 장부에 줄이 생긴 뒤에 행사에서 「장부에 넣기」를
+   누르면, 같은 돈이 두 줄이 된다. 가져오기 쪽만 막혀 있으니 이쪽은
+   그냥 들어갔다. 넣기 전에 같은 돈이 이미 있는지 보여준다.
+
+   통장은 안 따진다. 시트 줄이 어느 통장으로 적혔는지와 지금 고르려는
+   통장이 다를 수 있는데, 그래도 같은 돈이면 사람이 봐야 한다. */
+export function sameMoney(
+  ledger: Iterable<LedgerRow>,
+  want: { on: string; dir: string; amt: number },
+  skipSrc = '',
+): Clash[] {
+  const out: Clash[] = []
+  const amt = Math.abs(Number(want.amt) || 0)
+  if (!amt) return out
+  for (const r of ledger) {
+    if (!r) continue
+    if (skipSrc && String(r.src ?? '') === skipSrc) continue
+    if (r.dir !== want.dir) continue
+    if (Math.abs(Number(r.amt) || 0) !== amt) continue
+    const gap = dayGap(String(r.on ?? ''), String(want.on ?? ''))
+    if (gap > GAP) continue
+    out.push({
+      id: String((r as { id?: string }).id ?? ''),
+      on: String(r.on ?? ''),
+      memo: String(r.memo ?? r.item ?? ''),
+      src: String(r.src ?? ''),
+      gap,
+    })
+  }
+  return out.sort((a, b) => a.gap - b.gap)
+}
+
 /** 겹친 줄이 어디서 왔는지 사람 말로. */
 export function clashFrom(src: string): string {
   if (src.startsWith('ev:')) return '행사 지급'

@@ -20,6 +20,7 @@ import { here, slackSay } from '../slack/send'
 import { useDoc } from '../../hooks/useCollection'
 import type { SlackConf } from '../slack/conf'
 import { compute } from './compute'
+import { sameMoney, clashFrom } from '../acct/import'
 import { settleEditable } from './edit'
 import { won, today } from '../format'
 import type { MbEvent, LedgerRow, Bank } from '../../types/db'
@@ -146,6 +147,15 @@ export function ApprovalPanel({ ev }: { ev: MbEvent }) {
   const submitted = ev.status === 'submitted' || ev.status === 'paid'
 
   const inLedger = Boolean(ledIdBySrc(ledger, `ev:${ev.id}`))
+  /* 장부에 이미 같은 돈이 있나. 시트를 먼저 가져왔으면 있다. */
+  const dup =
+    ev.status === 'paid' && !inLedger
+      ? sameMoney(
+          ledger.values(),
+          { on: String(ev.paidOn ?? ''), dir: 'out', amt: c.payTotal },
+          `ev:${ev.id}`,
+        )
+      : []
   const sortedBanks = [...banks].sort((a, b) =>
     (a.name ?? '').localeCompare(b.name ?? ''),
   )
@@ -515,6 +525,27 @@ export function ApprovalPanel({ ev }: { ev: MbEvent }) {
             <br />
             지급할 때 나간 통장을 안 골라서 장부에 줄이 생기지 않았습니다. 돈은
             나갔으니 지금이라도 넣어주세요.
+            {/* ── 두 번 들어가는 걸 막는다 (2026-12-14) ──
+                시트를 먼저 가져왔으면 그 줄이 이미 장부에 있다. 그
+                상태에서 여기를 누르면 같은 돈이 두 줄이 된다.
+                가져오기 쪽은 막혀 있는데 이쪽은 안 막혀 있었다. */}
+            {dup.length ? (
+              <div
+                className="note n-bad"
+                style={{ margin: '10px 0 0', fontSize: 12.5 }}
+              >
+                <b>장부에 같은 돈이 이미 있습니다.</b> 넣으면 두 줄이 됩니다 —
+                먼저 확인해 주세요.
+                <ul style={{ margin: '6px 0 0', paddingLeft: 18 }}>
+                  {dup.slice(0, 3).map((d) => (
+                    <li key={d.id}>
+                      {d.on} · {won(c.payTotal)} · {d.memo || '내역 없음'} (
+                      {clashFrom(d.src)})
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
             {canPay ? (
               <div
                 style={{
