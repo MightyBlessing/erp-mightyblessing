@@ -150,7 +150,7 @@ export function SettlePage() {
   const lockWhy = settleLockWhy(
     { status: p.status, createdBy: cur.createdBy },
     uid,
-    isAdmin,
+    { admin: isAdmin, acc: roles[uid] === 'accounting' },
     drafter,
   )
   const ro = !!lockWhy

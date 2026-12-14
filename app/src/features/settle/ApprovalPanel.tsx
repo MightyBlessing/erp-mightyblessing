@@ -7,6 +7,7 @@ import { useRoles, useMembers, usePeople, nameOfWith } from '../../hooks/useOrg'
 import { progress, evTurn, type ApprovalRec } from './progress'
 import { confirmListOf } from './confirm'
 import {
+  addNote,
   logApproval,
   markPaid,
   fixLedger,
@@ -73,6 +74,8 @@ export function ApprovalPanel({ ev }: { ev: MbEvent }) {
   /* 지급일이 비어 있는 지난 정산은 여기서 이체일을 받는다. */
   const [fixOn, setFixOn] = useState('')
   const [nudged, setNudged] = useState('')
+  /* 결재에 올라간 정산을 못 고치는 사람도 할 말은 있다. */
+  const [note, setNote] = useState('')
 
   const mine = apprRows.filter((a) => a.eventId === ev.id)
   const cl = confirmListOf(ev, people, members, roles)
@@ -138,6 +141,28 @@ export function ApprovalPanel({ ev }: { ev: MbEvent }) {
 
   const meName = me?.name || ''
   const drafter = nameOfWith(members, ev.createdBy ?? '') || '—'
+
+  /* 의견은 고칠 수 있는 사람에게 간다 — 올린 사람과 회계.
+     아무에게도 안 가면 적어 두고 기다리기만 하는 꼴이 된다. */
+  async function sayNote() {
+    const text = note.trim()
+    if (!text) return
+    await run(async () => {
+      await addNote(ev.id, uid, text)
+      const to = [...new Set([ev.createdBy ?? '', ...p.acc])].filter(
+        (u) => u && u !== uid,
+      )
+      tell(
+        'ask',
+        to,
+        `${meName || '누군가'} 님이 의견을 남겼습니다 — ${text}`,
+        '정산 보러 가기',
+      )
+      setNote('')
+      setNudged('의견을 남겼습니다')
+      setTimeout(() => setNudged(''), 3000)
+    })
+  }
   /* 방금 누른 내 기록은 아직 안 돌아왔다. 나를 손으로 보태서 센다. */
   const withMe = (kind: 'accounting' | 'ceo' | 'confirm'): ApprovalRec[] => [
     ...mine,
@@ -255,7 +280,7 @@ export function ApprovalPanel({ ev }: { ev: MbEvent }) {
             적은 사람이 아직 손보는 중인 숫자가 결재로 넘어간다. */}
         {ev.status !== 'submitted' &&
         ev.status !== 'paid' &&
-        settleEditable(ev, uid, me?.role === 'admin') ? (
+        settleEditable(ev, uid, { admin: me?.role === 'admin', acc: isAcc }) ? (
           <button
             className="btn primary"
             disabled={busy}
@@ -640,6 +665,43 @@ export function ApprovalPanel({ ev }: { ev: MbEvent }) {
         </div>
       ) : null}
 
+      {/* ── 의견 ──
+          결재에 올라간 정산은 올린 사람과 회계만 고친다. 고칠 수
+          없는 사람에게도 할 말은 있다 — 확인을 누르거나 안 누르거나
+          둘뿐이면, 안 누른 까닭이 어디에도 안 남는다. */}
+      {ev.status === 'submitted' || ev.status === 'paid' ? (
+        <div style={{ marginTop: 14 }}>
+          <div style={{ fontSize: 12.5, color: 'var(--muted)', marginBottom: 6 }}>
+            의견
+          </div>
+          <div className="row2">
+            <input
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+              placeholder="금액이나 역할에 할 말이 있으면 적어주세요"
+              aria-label="의견"
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && note.trim() && !busy) {
+                  e.preventDefault()
+                  void sayNote()
+                }
+              }}
+            />
+            <button
+              className="btn"
+              disabled={busy || !note.trim()}
+              onClick={() => void sayNote()}
+            >
+              의견 남기기
+            </button>
+          </div>
+          <div className="hint">
+            기록에 남고 올린 사람과 회계에게 알림이 갑니다. 숫자를 고치는
+            것은 올린 사람이나 회계가 합니다.
+          </div>
+        </div>
+      ) : null}
+
       {/* ── 기록 ── */}
       {mine.length ? (
         <div style={{ marginTop: 14 }}>
@@ -663,6 +725,7 @@ export function ApprovalPanel({ ev }: { ev: MbEvent }) {
                       paid: '지급',
                       reject: '돌려보냄',
                       submit: '결재 올림',
+                      note: '의견',
                     } as Record<string, string>
                   )[a.kind] ?? a.kind}
                   {(a as { note?: string }).note

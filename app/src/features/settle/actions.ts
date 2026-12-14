@@ -31,6 +31,33 @@ export async function logApproval(
   })
 }
 
+/* ── 의견 ──
+   결재에 올라간 정산은 올린 사람과 회계만 고친다. 그러면 자기
+   금액이 이상해 보이는 팀원은 할 말이 없어진다 — 확인을 누르거나
+   누르지 않거나 둘뿐이고, 누르지 않으면 까닭도 안 남는다.
+
+   그래서 의견을 남긴다. 결재 조건을 세는 데는 쓰지 않는다. 기록에
+   남고 올린 사람과 회계에게 알림이 갈 뿐이다. 고치는 것은 여전히
+   고칠 수 있는 사람의 일이다.
+
+   id 를 새로 뽑아 한 사람이 여러 번 남길 수 있게 둔다. 결재 기록의
+   다른 줄들과 달리 의견은 덮어쓸 것이 아니다 — 나중 말이 앞의 말을
+   지우면 오간 이야기가 사라진다.
+
+   시각만으로는 모자란다. Date.now() 는 밀리초라, 빠르게 두 번
+   누르거나 단추가 두 번 먹으면 같은 id 가 나와 앞의 말이 지워진다. */
+export async function addNote(evId: string, uid: string, note: string) {
+  const text = note.trim()
+  if (!text) throw new Error('의견을 적어주세요')
+  await put('approvals', `${evId}__note__${uid}__${newId('n')}`, {
+    eventId: evId,
+    uid,
+    kind: 'note',
+    note: text,
+    at: nowISO(),
+  })
+}
+
 /** 사람 한 명에게 붙는 원천세. 소득세와 지방소득세를 따로 내림한다. */
 export function taxOf(amount: number) {
   return {

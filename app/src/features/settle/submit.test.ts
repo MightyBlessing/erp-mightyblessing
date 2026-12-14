@@ -12,6 +12,7 @@ import type { MbEvent } from '../../types/db'
 
 const puts: { col: string; id: string; body: Record<string, unknown> }[] = []
 const patches: { col: string; id: string; body: Record<string, unknown> }[] = []
+let nth = 0
 
 vi.mock('../../services/docs', () => ({
   put: (col: string, id: string, body: Record<string, unknown>) => {
@@ -22,7 +23,9 @@ vi.mock('../../services/docs', () => ({
     patches.push({ col, id, body })
     return Promise.resolve()
   },
-  newId: (p: string) => `${p}_test`,
+  /* 진짜 newId 는 부를 때마다 다른 값을 준다. 고정해 두면
+     「여러 번 남겨도 안 지워진다」를 확인할 수가 없다. */
+  newId: (p: string) => `${p}_test${++nth}`,
 }))
 
 const ev = { id: 'ev1', status: 'draft', members: [] } as unknown as MbEvent
@@ -91,5 +94,47 @@ describe('progress 는 submit 을 세지 않는다', () => {
     expect(p.accDone).toBe(false)
     expect(p.okConf).toHaveLength(0)
     expect(p.ceoDone).toBe(false)
+  })
+})
+
+describe('addNote', () => {
+  it('누가 언제 무슨 말을 했는지 남는다', async () => {
+    const { addNote } = await import('./actions')
+    await addNote('ev1', 'u_a', '  제 금액이 10만 원으로 되어 있는데요  ')
+
+    const log = puts.find((p) => p.col === 'approvals')
+    expect(log!.body.kind).toBe('note')
+    expect(log!.body.uid).toBe('u_a')
+    expect(log!.body.note).toBe('제 금액이 10만 원으로 되어 있는데요')
+  })
+
+  /* 나중 말이 앞의 말을 지우면 오간 이야기가 사라진다. */
+  it('한 사람이 여러 번 남겨도 앞의 말이 안 지워진다', async () => {
+    const { addNote } = await import('./actions')
+    await addNote('ev1', 'u_a', '첫 번째')
+    await addNote('ev1', 'u_a', '두 번째')
+
+    const logs = puts.filter((p) => p.col === 'approvals')
+    expect(logs).toHaveLength(2)
+    expect(logs[0].id).not.toBe(logs[1].id)
+  })
+
+  it('빈 의견은 받지 않는다', async () => {
+    const { addNote } = await import('./actions')
+    await expect(addNote('ev1', 'u_a', '   ')).rejects.toThrow()
+    expect(puts.filter((p) => p.col === 'approvals')).toHaveLength(0)
+  })
+
+  it('의견은 결재 조건을 움직이지 않는다', async () => {
+    const { progress } = await import('./progress')
+    const pr = progress(ev, {
+      roles: { u_acc: 'accounting' },
+      approvals: [
+        { eventId: 'ev1', kind: 'note', uid: 'u_acc', at: '2026-12-14' },
+      ],
+      confirmUids: ['u_a'],
+    })
+    expect(pr.accDone).toBe(false)
+    expect(pr.okConf).toHaveLength(0)
   })
 })

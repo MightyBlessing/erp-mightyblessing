@@ -15,10 +15,12 @@ import { compute, num, type CalcEvent, type CalcMember } from './compute'
    작은 건에서 영영 안 걸린다. 금액이 작다는 게 틀려도 된다는
    뜻은 아니다. 지름길은 없앴다. */
 
-/* submit 은 결재 조건을 세는 데 쓰이지 않는다 — 기록에만 남는다.
-   누가 언제 올렸는지가 없으면 기록이 회계 승인부터 시작한다. */
+/* submit 과 note 는 결재 조건을 세는 데 쓰이지 않는다 — 기록에만
+   남는다. 누가 언제 올렸는지가 없으면 기록이 회계 승인부터 시작하고,
+   의견은 세는 것이 아니라 오간 이야기다. */
 export type ApprovalKind =
   | 'submit'
+  | 'note'
   | 'accounting'
   | 'ceo'
   | 'confirm'
