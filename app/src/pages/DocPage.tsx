@@ -13,7 +13,7 @@ import {
   removeStep,
   stepRoleLabel,
 } from '../features/docs/line'
-import { put, patch } from '../services/docs'
+import { put, patch, remove } from '../services/docs'
 import { paths } from '../routes/paths'
 import { docSay, docLabel, type DocMove } from '../features/slack/doc'
 import { docNotifs } from '../features/docs/notify'
@@ -68,6 +68,7 @@ export function DocPage({ edit = false }: { edit?: boolean }) {
   const slack = useDoc<SlackConf>('config', 'slack') ?? {}
   const notify = useNotify()
   const [showLog, setShowLog] = useState(false)
+  const [delOn, setDelOn] = useState(false)
   const d = useDoc<Doc>('docs', id)
   /* 번호를 매기려면 이미 나간 번호를 다 봐야 한다. */
   const { rows: allDocs } = useCollection<Doc>('docs')
@@ -563,6 +564,41 @@ export function DocPage({ edit = false }: { edit?: boolean }) {
                   </button>
                 </div>
               ) : null}
+
+              {/* ── 작성중 문서는 지울 수 있다 (2026-12-15) ──
+                  여태 문서는 지우지도 접지도 못했다. 종류 카드를 눌러
+                  열어만 보고 나간 빈 문서가 목록에 영영 쌓였고, 잘못
+                  고른 서식도 그대로 남았다. 쌓인 빈 문서는 「이게 진짜
+                  올라간 건가」를 매번 다시 묻게 만든다.
+
+                  결재가 돌기 시작한 뒤에는 못 지운다. 한 번이라도 도장이
+                  찍힌 문서는 기록이지 종이가 아니다 — 반려된 문서도
+                  왜 반려됐는지가 남아야 한다. */}
+              <div className="actions" style={{ marginTop: 10 }}>
+                {delOn ? (
+                  <>
+                    <button
+                      className="btn danger sm"
+                      disabled={busy}
+                      onClick={() =>
+                        void run(async () => {
+                          await remove('docs', d!.id)
+                          nav(paths.docs('mine'))
+                        })
+                      }
+                    >
+                      지움
+                    </button>{' '}
+                    <button className="btn sm" onClick={() => setDelOn(false)}>
+                      그만
+                    </button>
+                  </>
+                ) : (
+                  <button className="btn sm" onClick={() => setDelOn(true)}>
+                    이 문서 지우기
+                  </button>
+                )}
+              </div>
             </>
           ) : null}
 
