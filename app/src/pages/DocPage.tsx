@@ -146,7 +146,7 @@ export function DocPage({ edit = false }: { edit?: boolean }) {
     const body = { ...d!, ...cur } as Doc
     const miss = send ? missingFields(body) : []
     if (miss.length) {
-      throw new Error(miss.join(' · ') + ' 을(를) 채워주세요')
+      throw new Error(miss.join(' · ') + '을(를) 채워주세요')
     }
     if (send && st === 'draft' && !(body.steps ?? []).length) {
       throw new Error('결재선을 먼저 넣어주세요')
@@ -367,7 +367,11 @@ export function DocPage({ edit = false }: { edit?: boolean }) {
                   disabled={busy}
                   onClick={() => void run(() => save(true))}
                 >
-                  {st === 'draft' ? '보내기' : '저장하고 나가기'}
+                  {/* 「보내기」가 결재를 올리는 단추인 걸 이름만 보고는
+                      알 수 없었다. 아래 결재선 칸의 단추와 같은 일을
+                      하는데 이름이 달라, 둘 중 뭘 눌러야 하는지도 모른다.
+                      여기는 고친 것까지 같이 저장한다는 점만 다르다. */}
+                  {st === 'draft' ? '저장하고 결재 올리기' : '저장하고 나가기'}
                 </button>
               </div>
             </>
@@ -552,6 +556,16 @@ export function DocPage({ edit = false }: { edit?: boolean }) {
                     disabled={busy}
                     onClick={() =>
                       void run(async () => {
+                        /* ── 올리는 길이 둘인데 검사가 한쪽에만 있었다 ──
+                           편집 화면의 단추는 빈 칸과 결재선을 보는데 여기는
+                           상태만 바꿨다. 그래서 수신도 제목도 금액도 비어
+                           있는 공문이 아래 단추로는 그대로 결재를 돌았다.
+                           재훈님이 짚은 「0원 정산도 올리기가 됨」과 같은
+                           종류가 문서 쪽에도 있었던 것이다. */
+                        const miss = missingFields(d!)
+                        if (miss.length) {
+                          throw new Error(miss.join(' · ') + '을(를) 채워주세요')
+                        }
                         await patch<Doc>('docs', d!.id, {
                           status: 'submitted',
                           updatedAt: new Date().toISOString(),
