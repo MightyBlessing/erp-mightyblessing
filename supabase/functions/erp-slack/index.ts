@@ -113,6 +113,16 @@ async function docs(collection: string) {
 }
 
 const base = () => (env("APP_BASE_URL") || "").replace(/\/+$/, "") + "/";
+
+/* ── 링크는 새 화면 주소로 (2026-12-15) ──
+   옛 화면은 우물정자 뒤에 주소를 붙였다. 새 화면 라우터는 그 뒤를
+   읽지 않으므로 옛 꼴로 보내면 그 문서가 아니라 첫 화면이 열린다.
+   팀원 확인 입구가 슬랙 DM 이라, 링크가 어긋나면 확인이 멈춘다.
+
+   APP_BASE_URL 은 사이트 뿌리여야 한다. 옛 화면 폴더를 가리키고
+   있으면 여기를 고쳐도 소용없다 — 옛 화면은 이제 안 띄운다. */
+const docUrl = (id: string) => `${base()}docs/d/${id}`;
+const evUrl = (id: string) => `${base()}settle/${id}`;
 const foot = () => {
   const b = base();
   const h = b.replace(/^https?:\/\//, "").replace(/\/.*$/, "");
@@ -195,7 +205,7 @@ async function nag() {
     if (i < 0) return;
     add(
       steps[i].uid,
-      `• <${base()}#docs/${x.id}|${d.title || "문서"}>${aging(d.updatedAt || d.createdAt)}`,
+      `• <${docUrl(x.id)}|${d.title || "문서"}>${aging(d.updatedAt || d.createdAt)}`,
     );
   });
 
@@ -230,7 +240,7 @@ async function nag() {
     if (e.status !== "submitted" && e.status !== "approved") return;
     if (!accUids.length) return; /* 회계가 없으면 아무도 못 넘긴다 */
     const name = `${e.name || "행사"} 정산`;
-    const href = `<${base()}#settle/${x.id}|${name}>`;
+    const href = `<${evUrl(x.id)}|${name}>`;
 
     const accDone = accUids.filter((u) => (okAcc[x.id] || []).indexOf(u) < 0);
     /* 계정이 연결된 팀원만 확인을 누를 수 있다. 명부에만 있는 사람은
@@ -281,7 +291,7 @@ async function nag() {
       `:bell: 결재가 기다립니다 — ${lines.length}건`,
       `${(mem[u] || {}).name || ""} 님 차례입니다`,
       ...lines,
-      `:arrow_upper_right: <${base()}#dash|ERP 열기>`,
+      `:arrow_upper_right: <${base()}|ERP 열기>`,
       foot(),
     ].join("\n");
     if (await dmByEmail(mail, text)) sent++;
@@ -427,7 +437,7 @@ async function digest() {
   }
 
   const line = (x: { id: string; d: D }) =>
-    `• <${base()}#docs/${x.id}|${x.d.title || "지출결의서"}> ${won(total(x.d))}` +
+    `• <${docUrl(x.id)}|${x.d.title || "지출결의서"}> ${won(total(x.d))}` +
     (x.d.payee ? ` · ${x.d.payee}` : "");
 
   const L: string[] = [`:alarm_clock: 오늘 챙길 것`, t];
@@ -463,7 +473,7 @@ async function digest() {
     L.push(`*사흘 넘게 결재가 멈춰 있습니다 — ${stuck.length}건*`);
     stuck.slice(0, 5).forEach((x) =>
       L.push(
-        `• <${base()}#docs/${x.id}|${x.d.title || x.d.subject || "문서"}>` +
+        `• <${docUrl(x.id)}|${x.d.title || x.d.subject || "문서"}>` +
           whose(x.d),
       )
     );
@@ -471,16 +481,16 @@ async function digest() {
   if (payWait.length) {
     L.push(`*결재가 끝났는데 아직 지급 전입니다 — ${payWait.length}건*`);
     payWait.slice(0, 8).forEach((x) =>
-      L.push(`• <${base()}#settle/${x.id}|${x.name}>${x.age}`)
+      L.push(`• <${evUrl(x.id)}|${x.name}>${x.age}`)
     );
   }
   if (evStuck.length) {
     L.push(`*정산 결재가 멈춰 있습니다 — ${evStuck.length}건*`);
     evStuck.slice(0, 8).forEach((x) =>
-      L.push(`• <${base()}#settle/${x.id}|${x.name}> · ${x.whose}${x.age}`)
+      L.push(`• <${evUrl(x.id)}|${x.name}> · ${x.whose}${x.age}`)
     );
   }
-  L.push(`:arrow_upper_right: <${base()}#acct|지출 현황 보기>`);
+  L.push(`:arrow_upper_right: <${base()}acct/pay|지출 현황 보기>`);
   L.push(foot());
 
   return await postSlack(L.join("\n"), true);
@@ -710,7 +720,7 @@ async function slashExpense(text: string, who: string, chId = "", chName = "") {
         : chName
         ? `\n_이 채널에 묶인 행사가 없습니다. 운영비로 들어왔습니다._`
         : "") +
-      `\n:arrow_upper_right: <${base()}#docs/${id}|ERP에서 열어 올리기>` +
+      `\n:arrow_upper_right: <${docUrl(id)}|ERP에서 열어 올리기>` +
       `\n_아직 올라가지 않았습니다. 열어서 확인하고 상신해 주세요._`,
   );
 }
@@ -1064,7 +1074,7 @@ async function receiptToExpense(ev: any, eventId: string) {
     steps.length > 1
       ? `*결재선* ${me.name} (기안) → 회계 (협조)`
       : `*결재선* ${me.name} (기안)`,
-    `:arrow_upper_right: <${base()}#docs/${id}|ERP에서 열기>`,
+    `:arrow_upper_right: <${docUrl(id)}|ERP에서 열기>`,
   ].filter(Boolean);
   await slackPostMessage(ev.channel, L.join("\n"), ev.thread_ts || ev.ts);
 }
