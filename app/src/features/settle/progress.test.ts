@@ -194,3 +194,74 @@ describe('지급 기록이 대표 결재로 세어지면 안 된다', () => {
     expect(p.status).toBe('submitted')
   })
 })
+
+/* 돌려보내기는 정상 흐름이다. 아무도 잘못하지 않아도 여기가 틀리면
+   회계가 바뀐 숫자를 보기 전에 팀원 확인이 열린다. */
+describe('돌려보냈다 다시 올린 정산', () => {
+  const A1 = '2026-12-01T02:00:00.000Z'
+  const C1 = '2026-12-01T03:00:00.000Z'
+  const REJ = '2026-12-02T01:00:00.000Z'
+  /* 올린 기록은 행사·종류·사람으로 한 줄이라, 다시 올리면
+     줄이 늘지 않고 시각만 새로 적힌다. */
+  const R2 = '2026-12-03T01:00:00.000Z'
+  const A2 = '2026-12-03T04:00:00.000Z'
+
+  const lastRound: ProgressInput['approvals'] = [
+    { eventId: 'ev1', kind: 'accounting', uid: ACC_A, at: A1 },
+    { eventId: 'ev1', kind: 'accounting', uid: ACC_B, at: A1 },
+    { eventId: 'ev1', kind: 'confirm', uid: T1, at: C1 },
+    { eventId: 'ev1', kind: 'confirm', uid: T2, at: C1 },
+    { eventId: 'ev1', kind: 'reject', uid: ACC_A, at: REJ },
+  ]
+
+  it('지난 회차 회계 승인은 다시 올려도 안 세어진다', () => {
+    const p = progress(
+      ev(3),
+      input([...lastRound, { eventId: 'ev1', kind: 'submit', uid: T1, at: R2 }], [
+        T1,
+        T2,
+        T3,
+      ]),
+    )
+    expect(p.okAcc).toEqual([])
+    expect(p.accDone).toBe(false)
+  })
+
+  it('지난 회차 팀원 확인도 다시 눌러야 한다', () => {
+    const p = progress(
+      ev(3),
+      input([...lastRound, { eventId: 'ev1', kind: 'submit', uid: T1, at: R2 }], [
+        T1,
+        T2,
+        T3,
+      ]),
+    )
+    expect(p.okConf).toEqual([])
+    expect(p.missConf).toEqual([T1, T2, T3])
+    expect(p.confirmDone).toBe(false)
+  })
+
+  it('다시 올린 뒤에 찍은 도장은 센다', () => {
+    const p = progress(
+      ev(3),
+      input(
+        [
+          ...lastRound,
+          { eventId: 'ev1', kind: 'submit', uid: T1, at: R2 },
+          { eventId: 'ev1', kind: 'accounting', uid: ACC_A, at: A2 },
+          { eventId: 'ev1', kind: 'accounting', uid: ACC_B, at: A2 },
+        ],
+        [T1, T2, T3],
+      ),
+    )
+    expect(p.accDone).toBe(true)
+  })
+
+  /* 올린 기록이 없던 시절의 정산을 뒷걸음질시키면, 이미 받은 승인이
+     없는 기록 때문에 사라진다. 가를 선이 없으면 전부 센다. */
+  it('올린 기록이 없는 옛 정산은 전부 센다', () => {
+    const p = progress(ev(3), input(lastRound, [T1, T2, T3]))
+    expect(p.accDone).toBe(true)
+    expect(p.okConf).toEqual([T1, T2])
+  })
+})

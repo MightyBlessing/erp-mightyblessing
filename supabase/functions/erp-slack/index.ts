@@ -211,9 +211,11 @@ async function nag() {
   const okAcc: Record<string, string[]> = {};
   const okConf: Record<string, string[]> = {};
   const okCeo: Record<string, boolean> = {};
+  const since = submitAtMap(ap);
   ap.forEach((x) => {
     const a = x.data as ND;
     if (!a || !a.eventId) return;
+    if (!sameRound(a, since)) return;
     if (a.kind === "accounting") {
       (okAcc[a.eventId] = okAcc[a.eventId] || []).push(a.uid);
     }
@@ -358,9 +360,11 @@ async function digest() {
   const dAcc = Object.keys(dRoles).filter((u) => dRoles[u] === "accounting");
   const dOkAcc: Record<string, string[]> = {};
   const dOkCeo: Record<string, boolean> = {};
+  const dSince = submitAtMap(dap);
   dap.forEach((x) => {
     const a = x.data as D;
     if (!a || !a.eventId) return;
+    if (!sameRound(a, dSince)) return;
     if (a.kind === "accounting") {
       (dOkAcc[a.eventId] = dOkAcc[a.eventId] || []).push(a.uid);
     }
@@ -528,6 +532,26 @@ const ephemeral = (text: string) =>
    슬랙에서 만든 지출결의서도 초안일 뿐이고, 번호는 ERP에서 최종
    결재가 끝나는 순간 붙는다. 여기서 미리 매기면 결재까지 못 간
    초안이 번호를 먹어 대장에 구멍이 남는다. */
+
+/* ── 이번 회차의 도장만 센다 — 앱의 progress() 와 같은 규칙이어야 한다 ──
+   돌려보내도 결재 기록은 지우지 않는다. 그래서 세는 쪽까지 지난 회차를
+   같이 세면, 다시 올리는 순간 회계 승인이 끝난 것으로 잡혀 독촉 DM 과
+   아침 알림이 틀린 사람을 부른다. 마지막 「결재 올리기」 시각을 회차의
+   시작으로 본다. 올린 기록이 없는 옛 정산은 가를 선이 없으니 전부 센다. */
+function submitAtMap(rows: { data: any }[]): Record<string, string> {
+  const m: Record<string, string> = {};
+  rows.forEach((x) => {
+    const a = x.data as Record<string, any>;
+    if (!a || !a.eventId || a.kind !== "submit") return;
+    const at = String(a.at || "");
+    if (at > (m[String(a.eventId)] || "")) m[String(a.eventId)] = at;
+  });
+  return m;
+}
+
+function sameRound(a: Record<string, any>, since: Record<string, string>) {
+  return String(a.at || "") >= (since[String(a.eventId)] || "");
+}
 
 /* 행사 채널에서 쓰는 돈이 다 그 행사 것은 아니다. 사무실 커피, 택배비처럼
    회사 운영비가 섞인다. 「운영비」 한 마디를 넣으면 행사에 안 단다.
