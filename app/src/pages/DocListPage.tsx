@@ -100,7 +100,6 @@ export function DocListPage() {
                     'docs',
                     id,
                     newDocBody(f.k, {
-                      all,
                       uid,
                       title: f.t,
                       org: org ?? {},

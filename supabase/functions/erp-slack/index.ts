@@ -524,27 +524,10 @@ async function slackSigned(raw: string, ts: string, sig: string) {
 const ephemeral = (text: string) =>
   J({ response_type: "ephemeral", text });
 
-function docNoPrefix(y: number) {
-  if (y <= 2026) return "마블 제2024/2026";
-  const b = 2027 + Math.floor((y - 2027) / 2) * 2;
-  return `마블 제${b}/${b + 1}`;
-}
-/* ERP 의 nextNo 와 같은 규칙이어야 한다. 번호가 겹치면 종이로 나간
-   문서와 대조가 안 된다. */
-function nextExpenseNo(rows: { data: Record<string, any> }[]) {
-  const y = new Date().getFullYear();
-  const pre = "마블 지출 " + docNoPrefix(y).replace("마블 제", "");
-  const re = new RegExp(
-    "^" + pre.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "-(\\d+)호$",
-  );
-  let mx = 0;
-  for (const r of rows) {
-    if (r.data?.type !== "expense") continue;
-    const m = re.exec(String(r.data?.no || ""));
-    if (m) mx = Math.max(mx, parseInt(m[1], 10));
-  }
-  return `${pre}-${String(mx + 1).padStart(3, "0")}호`;
-}
+/* 문서번호는 서버가 붙이지 않는다 (2026-12-15, 현빈님 결정).
+   슬랙에서 만든 지출결의서도 초안일 뿐이고, 번호는 ERP에서 최종
+   결재가 끝나는 순간 붙는다. 여기서 미리 매기면 결재까지 못 간
+   초안이 번호를 먹어 대장에 구멍이 남는다. */
 
 /* 행사 채널에서 쓰는 돈이 다 그 행사 것은 아니다. 사무실 커피, 택배비처럼
    회사 운영비가 섞인다. 「운영비」 한 마디를 넣으면 행사에 안 단다.
@@ -654,7 +637,7 @@ async function slashExpense(text: string, who: string, chId = "", chName = "") {
   const body = {
     type: "expense",
     title: "지출결의서",
-    no: nextExpenseNo(rows),
+    no: "",
     date: todayKST(),
     eventId: ev?.id || "",
     account: "기타",
@@ -1009,7 +992,7 @@ async function receiptToExpense(ev: any, eventId: string) {
   const body = {
     type: "expense",
     title: "지출결의서",
-    no: nextExpenseNo(rows),
+    no: "",
     date: todayKST(),
     eventId: evt?.id || "",
     account: "기타",

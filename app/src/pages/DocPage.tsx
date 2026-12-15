@@ -31,6 +31,7 @@ import { here, slackSay } from '../features/slack/send'
 import type { SlackConf } from '../features/slack/conf'
 import {
   docStatus,
+  nextDocNo,
   currentStep,
   isMyTurn,
   canEditNow,
@@ -68,6 +69,8 @@ export function DocPage({ edit = false }: { edit?: boolean }) {
   const notify = useNotify()
   const [showLog, setShowLog] = useState(false)
   const d = useDoc<Doc>('docs', id)
+  /* 번호를 매기려면 이미 나간 번호를 다 봐야 한다. */
+  const { rows: allDocs } = useCollection<Doc>('docs')
   const { rows: events } = useCollection<MbEvent>('events')
   const { rows: banks } = useCollection<Bank>('banks')
   const { byId: ledgerById } = useCollection<LedgerRow>('ledger')
@@ -234,14 +237,29 @@ export function DocPage({ edit = false }: { edit?: boolean }) {
     if (i < 0) throw new Error('지금 결재할 자리가 없습니다')
     const steps = [...(d!.steps ?? [])]
     steps[i] = { ...steps[i], state, at: new Date().toISOString(), memo }
+    const after: Doc = { ...d!, steps }
+    /* ── 문서번호는 최종 결재가 끝나야 붙인다 (2026-12-15, 현빈님 결정) ──
+       전에는 문서 종류 카드를 누르는 순간 번호가 하나 나갔다. 그래서
+       열어만 보고 버린 빈 문서가 번호를 먹고, 대장에는 어디에도 없는
+       번호가 구멍으로 남았다. 공문 번호는 나간 문서에 붙는 것이지
+       만들다 만 종이에 붙는 것이 아니다.
+
+       번호가 비어 있을 때만 매긴다. 반려됐다 다시 승인돼도 번호는
+       처음 것 그대로다 — 같은 문서가 두 번호로 돌아다니면 안 된다. */
+    const no =
+      !d!.no && docStatus(after) === 'approved'
+        ? nextDocNo(allDocs, String(d!.type ?? ''))
+        : ''
+    if (no) after.no = no
     await patch<Doc>('docs', d!.id, {
       steps,
+      ...(no ? { no } : {}),
       updatedAt: new Date().toISOString(),
     })
     setMemo('')
     /* 찍기 전 문서로 알리면 결재선이 한 칸 뒤처져 보인다 — 방금
        승인한 사람이 아직 「대기」로 나간다. */
-    tell({ ...d!, steps }, state === 'rejected' ? 'reject' : 'approve')
+    tell(after, state === 'rejected' ? 'reject' : 'approve')
   }
 
   /* 사람들이 하루 종일 보는 건 슬랙이다. ERP 안에만 띄워 두면 안 본다.

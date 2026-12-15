@@ -3,11 +3,9 @@ import { newDocBody, newOfficialBody, newExpenseBody, OFFICIAL_FORMS } from './n
 import { missingFields } from './validate'
 import type { Doc, Step } from './doc'
 
-const none: Doc[] = []
-
 describe('새 문서의 속', () => {
   it('공문은 서식의 인사말과 아래 표를 들고 태어난다', () => {
-    const b = newOfficialBody('rent', none, 'u1', { tel1: '02-000-0000' })
+    const b = newOfficialBody('rent', 'u1', { tel1: '02-000-0000' })
     expect(b.paras).toEqual(OFFICIAL_FORMS.rent.p)
     expect((b.ov as { k: string }[]).map((r) => r.k)).toContain('행사명')
     expect(b.tel1).toBe('02-000-0000')
@@ -16,36 +14,43 @@ describe('새 문서의 속', () => {
   })
 
   it('연락처는 설정에서 따라온다 — 코드에 안 박는다', () => {
-    const b = newOfficialBody('rent', none, 'u1')
+    const b = newOfficialBody('rent', 'u1')
     expect(b.addr).toBe('')
     expect(b.tel1).toBe('')
   })
 
   it('올리는 사람이 1차 결재자다', () => {
-    const b = newOfficialBody('rent', none, 'u1')
+    const b = newOfficialBody('rent', 'u1')
     expect(b.steps).toEqual([{ uid: 'u1', state: 'pending', at: '', memo: '' }])
-    expect(newOfficialBody('rent', none, '').steps).toEqual([])
+    expect(newOfficialBody('rent', '').steps).toEqual([])
   })
 
   it('지출결의서에는 회계가 협조로 붙는다', () => {
-    const b = newExpenseBody(none, 'u1', 'acc')
+    const b = newExpenseBody('u1', 'acc')
     expect(b.steps as Step[]).toHaveLength(2)
     expect((b.steps as Step[])[1]).toMatchObject({ uid: 'acc', role: 'coop' })
     /* 내가 회계면 나 혼자다 */
-    expect(newExpenseBody(none, 'acc', 'acc').steps as Step[]).toHaveLength(1)
+    expect(newExpenseBody('acc', 'acc').steps as Step[]).toHaveLength(1)
   })
 
   it('신청서는 서식의 칸을 빈 칸으로 깔아준다', () => {
-    const b = newDocBody('purchase', { all: none, uid: 'u1', title: '구매품의서' })
+    const b = newDocBody('purchase', { uid: 'u1', title: '구매품의서' })
     expect(b.item).toBe('')
     expect(b.amount).toBe('')
     expect(b.type).toBe('purchase')
   })
 
   it('출장신청서는 날짜 두 칸이 오늘로 채워진다', () => {
-    const b = newDocBody('trip', { all: none, uid: 'u1', title: '출장신청서' })
+    const b = newDocBody('trip', { uid: 'u1', title: '출장신청서' })
     expect(String(b.from)).toMatch(/^\d{4}-\d{2}-\d{2}$/)
     expect(b.to).toBe(b.from)
+  })
+
+  /* 만들기만 누르고 버린 문서가 번호를 먹으면 대장에 구멍이 남는다. */
+  it('문서번호는 태어날 때 안 붙는다 — 최종 결재가 끝나야 붙는다', () => {
+    expect(newOfficialBody('rent', 'u1').no).toBe('')
+    expect(newExpenseBody('u1').no).toBe('')
+    expect(newDocBody('trip', { uid: 'u1', title: '출장신청서' }).no).toBe('')
   })
 })
 
