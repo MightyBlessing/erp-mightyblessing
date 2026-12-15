@@ -4,6 +4,20 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
     <title>마이티블레싱 업무관리시스템</title>
+
+    <!-- 탭과 즐겨찾기에 아무 그림도 안 떴다. favicon.svg 는 처음부터
+         public 에 있었는데 어디서도 가리키지 않아서, 브라우저가 없는
+         /favicon.ico 를 찾다 포기하고 빈 종이를 그렸다. -->
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <!-- 아이폰 홈 화면은 SVG 를 안 받는다. 투명한 그림을 주면 검은
+         네모가 되므로, 흰 바탕을 깐 정사각 PNG 를 따로 둔다. -->
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <!-- 홈 화면에 추가하면 주소창 없는 앱처럼 열리고, 로그인도 그 안에
+         남는다. 폰에서 들어갈 때마다 메일 인증을 다시 하던 문제가
+         이쪽으로 피해진다. -->
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <meta name="theme-color" content="#863bff" />
+    <meta name="apple-mobile-web-app-title" content="마블 ERP" />
   </head>
   <body>
     <div id="root"></div>
