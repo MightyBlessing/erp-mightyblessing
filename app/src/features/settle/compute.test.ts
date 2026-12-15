@@ -55,20 +55,47 @@ function randomEvent(r: () => number): CalcEvent {
   }
 }
 
+/* dayOver 는 옛 코드에 없던 칸이다. 넘은 금액을 버리지 않고 들고 가는
+   것뿐이라 기존 숫자는 하나도 안 바뀐다 — 대조에서는 빼고 본다.
+   아래 「넘은 금액」 묶음이 이 값을 따로 검사한다. */
+function sameShape(ev: Parameters<typeof compute>[0]) {
+  const { dayOver: _drop, ...rest } = compute(ev)
+  void _drop
+  return rest
+}
+
 describe('정산 계산 — 옛 코드와 대조', () => {
   it('무작위 5000건에서 모든 숫자가 똑같다', () => {
     const r = rng(20261208)
     for (let i = 0; i < 5000; i++) {
       const ev = randomEvent(r)
-      const a = compute(ev)
+      const a = sameShape(ev)
       const b = legacyCompute(ev)
       expect(a, `입력 #${i}: ${JSON.stringify(ev)}`).toEqual(b)
     }
   })
 
   it('빈 행사도 터지지 않는다', () => {
-    expect(compute({})).toEqual(legacyCompute({}))
-    expect(compute({ members: [] })).toEqual(legacyCompute({ members: [] }))
+    expect(sameShape({})).toEqual(legacyCompute({}))
+    expect(sameShape({ members: [] })).toEqual(legacyCompute({ members: [] }))
+  })
+})
+
+/* 「실제로는 적자인데 화면은 흑자였다」가 compute.ts 주석의 경고다.
+   0 으로 자르기만 하면 그 일이 그대로 다시 일어난다. */
+describe('사례비 예산을 넘은 금액', () => {
+  it('안 넘으면 0이다', () => {
+    const c = compute({ mode: 'net', net: 10_000_000, ratio: 100, rate: 0,
+      members: [{ fix: 100_000 }] })
+    expect(c.dayOver).toBe(0)
+  })
+
+  it('당일 일급이 예산을 넘으면 넘은 만큼이 남는다', () => {
+    const big = compute({ mode: 'net', net: 1_000_000, ratio: 10, rate: 100_000,
+      members: [{ days: 20 }, { days: 20 }] })
+    /* 재원은 0 으로 잘리지만 넘은 금액은 살아 있어야 한다 */
+    expect(big.pool).toBe(0)
+    expect(big.dayOver).toBeGreaterThan(0)
   })
 })
 

@@ -248,9 +248,25 @@ async function nag() {
     const needConf: string[] = [];
     ((e.members || []) as ND[]).forEach((m) => {
       const u = pidUid[String(m && m.pid || "")];
-      if (u && needConf.indexOf(u) < 0) needConf.push(u);
+      if (!u || needConf.indexOf(u) >= 0) return;
+      /* ── 회계·대표는 팀원 확인에서 뺀다 (2026-12-15, 현빈님 결정) ──
+         회계는 2단계에서 전원이 검토하고 대표는 4단계에서 최종결재한다.
+         팀원 확인에도 넣으면 같은 사람이 두 번 세어져, 회계 둘이 누른
+         것만으로 과반이 차 버린다. 그러면 정작 돈을 받는 팀원은 한 명도
+         제 금액을 안 보고 넘어간다. 화면(confirmListOf)은 이미 뺐는데
+         여기만 안 빼고 있었다. */
+      if (roles[u] === "accounting" || roles[u] === "ceo") return;
+      needConf.push(u);
     });
     const leftConf = needConf.filter((u) => (okConf[x.id] || []).indexOf(u) < 0);
+    /* ── 과반이면 대표로 넘어간다 ──
+       여기만 전원을 기다리고 있었다. 주석에는 화면(evTurn)과 같은
+       규칙이라고 적혀 있었는데 실제로는 달랐다. 한 사람이 답을 안 하면
+       화면은 대표 차례인데 독촉은 그 사람을 계속 불렀다. */
+    const confNeed = needConf.length
+      ? Math.floor(needConf.length / 2) + 1
+      : 0;
+    const confDone = (needConf.length - leftConf.length) >= confNeed;
 
     const ceoDone = !!okCeo[x.id];
     const settled = e.status === "approved" ||
@@ -268,7 +284,7 @@ async function nag() {
       accDone.forEach((u) => add(u, `• ${href}${aging(e.updatedAt)}`));
       return;
     }
-    if (leftConf.length) {
+    if (!confDone) {
       leftConf.forEach((u) =>
         add(u, `• ${href} · 내 금액 확인${aging(e.updatedAt)}`)
       );

@@ -296,6 +296,16 @@ export function ApprovalPanel({ ev }: { ev: MbEvent }) {
             disabled={busy}
             onClick={() =>
               void run(async () => {
+                /* ── 빈 정산은 올리기 전에 거른다 (2026-12-15) ──
+                   금액이 0원인 정산도 그대로 올라갔다. 받을 사람이
+                   없는데 결재선이 돌고 대표 최종결재까지 가서, 맨 끝에
+                   가서야 지급할 게 없다는 걸 알게 된다. 그동안 회계와
+                   팀원 열 명이 차례로 불려 다닌다. */
+                if (c.payTotal <= 0) {
+                  throw new Error(
+                    '지급할 금액이 0원입니다. 팀원과 금액을 먼저 채워주세요.',
+                  )
+                }
                 if (c.scaled && !window.confirm(scaleAsk(c))) return
                 await submitSettle(ev, uid)
                 tell(

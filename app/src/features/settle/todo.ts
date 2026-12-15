@@ -76,3 +76,42 @@ export function settleTodos({
 export function settleOpen(events: MbEvent[]): MbEvent[] {
   return events.filter((ev) => ev.status !== 'paid' && ev.status !== 'draft')
 }
+
+/** 이 정산이 지금 어느 자리에 서 있나. 보는 사람이 누구든 같은 답이다.
+ *
+ *  목록이 「결재중」 한 단어만 띄우면 어제 올린 건과 닷새째 멈춘 건이
+ *  똑같아 보인다. 멈춘 걸 알아채는 자리가 아침 알림밖에 없었다. */
+export function settleStage(
+  ev: MbEvent,
+  inp: Omit<TodoInput, 'events' | 'uid'>,
+): string {
+  if (ev.status !== 'submitted') return ''
+  const mine = inp.approvals.filter((a) => a.eventId === ev.id)
+  const cl = confirmListOf(ev, inp.people, inp.members, inp.roles)
+  const p = progress(ev, {
+    roles: inp.roles,
+    approvals: mine,
+    confirmUids: cl.uids,
+    noAcct: cl.noAcct,
+    noAcctNames: cl.noAcctNames,
+    skipped: cl.skipped,
+  })
+  if (!p.accDone) return `회계 검토 ${p.okAcc.length}/${p.accNeed}`
+  if (!p.confirmDone) return `팀원 확인 ${p.okConf.length}/${p.confirmNeed}`
+  if (!p.ceoDone) return '대표 최종결재'
+  return '지급'
+}
+
+/** 마지막으로 움직인 지 며칠째인가. 오늘이면 0. */
+export function stuckDays(ev: MbEvent, now = new Date()): number {
+  const at = String(ev.updatedAt ?? ev.createdAt ?? '').slice(0, 10)
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(at)) return 0
+  const then = new Date(at + 'T00:00:00')
+  const today = new Date(
+    `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
+      now.getDate(),
+    ).padStart(2, '0')}T00:00:00`,
+  )
+  const n = Math.round((today.getTime() - then.getTime()) / 86_400_000)
+  return n > 0 ? n : 0
+}

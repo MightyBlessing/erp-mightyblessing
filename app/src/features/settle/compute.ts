@@ -72,6 +72,10 @@ export interface Calc {
   whShare: number
   costTotal: number
   pool: number
+  /** 당일 일급이 사례비 예산을 넘어선 금액. 안 넘었으면 0.
+   *  pool 을 0 으로 자르면 넘었다는 사실이 숫자에서 사라진다 —
+   *  재원도 0, 잔액도 0 이라 화면만 보면 딱 맞아떨어진 것처럼 보인다. */
+  dayOver: number
   days: number[]
   /** 사람마다 등급별 일수 [정상, 부분, 예외] */
   dayGrades: [number, number, number][]
@@ -196,6 +200,10 @@ export function compute(ev: CalcEvent): Calc {
      빼 둘 수 있었는데, 그러면 일급이 예산 밖으로 새면서 지급 후
      잔액이 남는 것처럼 보였다. 실제로는 적자인데 화면은 흑자였다. */
   let pool = payBudget - dayTotal
+  /* ── 넘은 만큼을 따로 들고 간다 (2026-12-15) ──
+     0 으로 자르기만 하면 「실제로는 적자인데 화면은 흑자」가 바로 위
+     주석의 경고 그대로 다시 일어난다. 자르되, 얼마나 넘었는지는 남긴다. */
+  const dayOver = pool < 0 ? -pool : 0
   if (pool < 0) pool = 0
 
   /* 금액은 대표가 적는다. 점수로 나누던 것은 걷어냈다. */
@@ -252,6 +260,7 @@ export function compute(ev: CalcEvent): Calc {
     whShare,
     costTotal: payTotal0 + whTotal,
     pool,
+    dayOver,
     days: dayList,
     dayGrades: gradeList,
     dayPay,

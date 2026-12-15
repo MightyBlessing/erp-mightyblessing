@@ -35,6 +35,21 @@
 -- 막히지 않는 것: 올리기(submit), 팀원 확인(confirm), 의견(note),
 -- 돌려보내기(reject). 제 이름으로만 남으면 된다.
 -- 막히는 것: 회계 승인(accounting), 대표 결재(ceo), 지급(paid).
+--
+-- ───────────────────────────────────────────────────────────
+-- 정산 고치기도 같이 막는다
+-- ───────────────────────────────────────────────────────────
+-- 12/14 에 정한 규칙이 하나 더 있다 — 결재에 올라간 정산은 올린 사람과
+-- 회계만 고친다. 이것도 화면에만 있었다. 자기 금액을 보러 들어온 팀원이
+-- 그 자리에서 숫자를 바꿀 수 있다는 뜻이다.
+--
+-- 화면(edit.ts)과 같은 규칙으로 건다.
+--   작성중  : 적은 사람, 관리자
+--   결재중  : 적은 사람, 회계, 대표, 관리자 (대표는 돌려보내기 때문)
+--   적은 사람이 안 남은 옛 행사는 막지 않는다 — 막으면 아무도 못 고친다.
+--
+-- 지급이 끝난 정산은 여기서 안 막는다. 화면이 이미 막고 있고, DB 에서까지
+-- 막으면 이체일을 잘못 넣었을 때 아무도 손댈 수 없게 된다.
 
 -- ───────────────────────────────────────────────────────────
 -- 1. 나는 무슨 역할인가
@@ -67,7 +82,22 @@ as $$
 $$;
 
 -- ───────────────────────────────────────────────────────────
--- 3. 쓰기 규칙을 다시 건다 (profiles · ledger · approvals 한 번에)
+-- 3. 이 정산을 내가 고쳐도 되는가 (화면의 settleEditable 과 같게)
+-- ───────────────────────────────────────────────────────────
+create or replace function public.event_ok(rec jsonb)
+returns boolean
+language sql stable security definer set search_path = public
+as $$
+  select coalesce(rec ->> 'createdBy', '') = ''          -- 적은 사람이 없는 옛 행사
+      or (rec ->> 'createdBy') = auth.uid()::text        -- 올린 사람
+      or public.is_admin()
+      or (coalesce(rec ->> 'status', 'draft') <> 'draft' -- 결재에 올라간 뒤에는
+          and (public.is_accounting()                    -- 회계와
+               or public.my_role() = 'ceo'));            -- 대표(돌려보내기)
+$$;
+
+-- ───────────────────────────────────────────────────────────
+-- 4. 쓰기 규칙을 다시 건다 (profiles · ledger · approvals · events 한 번에)
 -- ───────────────────────────────────────────────────────────
 drop policy if exists docs_write on public.docs;
 
@@ -79,6 +109,7 @@ create policy docs_write on public.docs
     and (collection not in ('ledger','banks')
          or public.is_admin() or public.is_accounting())
     and (collection <> 'approvals' or public.approval_ok(data))
+    and (collection <> 'events'    or public.event_ok(data))
   )
   with check (
         collection <> 'config'
@@ -86,12 +117,13 @@ create policy docs_write on public.docs
     and (collection not in ('ledger','banks')
          or public.is_admin() or public.is_accounting())
     and (collection <> 'approvals' or public.approval_ok(data))
+    and (collection <> 'events'    or public.event_ok(data))
   );
 
 -- ───────────────────────────────────────────────────────────
--- 4. 확인
+-- 5. 확인
 -- ───────────────────────────────────────────────────────────
--- 정책에 approvals 가 들어갔는지 본다.
+-- 정책에 approvals 와 events 가 들어갔는지 본다.
 select policyname, qual from pg_policies
 where schemaname = 'public' and tablename = 'docs' and policyname = 'docs_write';
 

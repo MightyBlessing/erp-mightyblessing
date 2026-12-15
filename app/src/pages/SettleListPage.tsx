@@ -8,6 +8,9 @@ import { patch } from '../services/docs'
 import type { LedRowFull } from '../features/acct/ledger'
 import { paths } from '../routes/paths'
 import { compute } from '../features/settle/compute'
+import { settleStage, stuckDays } from '../features/settle/todo'
+import { useMembers, usePeople, useRoles } from '../hooks/useOrg'
+import type { ApprovalRec } from '../features/settle/progress'
 import { won } from '../features/format'
 import type { MbEvent } from '../types/db'
 
@@ -26,6 +29,12 @@ const STATUS_LABEL: Record<string, string> = {
 export function SettleListPage() {
   const { rows, loading, error } = useCollection<EvFull>('events')
   const { rows: ledger } = useCollection<LedRowFull>('ledger')
+  /* 「결재중」 한 단어로는 멈춘 건과 어제 올린 건이 같아 보인다.
+     누구 차례인지와 며칠째인지를 목록에도 붙인다. */
+  const { rows: approvals } = useCollection<ApprovalRec & { id: string }>('approvals')
+  const roles = useRoles()
+  const people = usePeople()
+  const members = useMembers()
   const nav = useNavigate()
   const { session } = useAuth()
   const [busy, setBusy] = useState(false)
@@ -200,7 +209,15 @@ export function SettleListPage() {
                     <td>{ev.on || '—'}</td>
                     <td>{(ev.members ?? []).length}명</td>
                     <td style={{ textAlign: 'right' }}>{won(c.payTotal)}</td>
-                    <td>{STATUS_LABEL[ev.status] ?? ev.status}</td>
+                    <td>
+                      {STATUS_LABEL[ev.status] ?? ev.status}
+                      {ev.status === 'submitted' ? (
+                        <div style={{ fontSize: 12, color: 'var(--muted)' }}>
+                          {settleStage(ev, { approvals, roles, people, members })}
+                          {stuckDays(ev) > 0 ? ` · ${stuckDays(ev)}일째` : ''}
+                        </div>
+                      ) : null}
+                    </td>
                   </tr>
                 )
               })}

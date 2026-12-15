@@ -1234,10 +1234,22 @@ function SettleNote({ c }: { c: ReturnType<typeof compute> }) {
       </div>
     )
   }
+  /* 넘은 금액을 말해 준다. 「다 썼습니다」까지만 말하면 꼭 맞게 쓴 것과
+     한참 넘긴 것이 같은 문장으로 나온다 — 재원도 0, 잔액도 0 이라
+     숫자로도 구별이 안 된다. 실제로는 적자다. */
+  if (c.dayOver > 0) {
+    return (
+      <div className="note n-bad">
+        당일 일급이 사례비 예산보다 <b>{won(c.dayOver)}</b> 많습니다. 준비
+        사례비는 한 푼도 못 나가고, 그만큼 적자입니다 — 화면의 잔액 0원은
+        맞아떨어진 것이 아니라 잘린 숫자입니다.
+      </div>
+    )
+  }
   if (c.pool === 0 && c.net > 0) {
     return (
       <div className="note n-warn">
-        준비 사례비 재원이 0원입니다. 당일 일급이 사례비 예산을 다 썼습니다.
+        준비 사례비 재원이 0원입니다. 당일 일급이 사례비 예산을 꼭 맞게 썼습니다.
       </div>
     )
   }
