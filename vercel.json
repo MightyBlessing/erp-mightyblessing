@@ -1,17 +1,22 @@
 {
   "installCommand": "npm --prefix app ci",
-  "buildCommand": "npm --prefix app run build && sh build.sh && mkdir -p app/dist/old && cp index.html config.js logo.png app/dist/old/",
+  "buildCommand": "npm --prefix app run build",
   "outputDirectory": "app/dist",
   "rewrites": [
     {
-      "source": "/((?!assets/|old/|logo.png|favicon.svg|icons.svg).*)",
+      "source": "/((?!assets/|logo.png|favicon.svg|icons.svg).*)",
       "destination": "/index.html"
     }
   ],
   "redirects": [
     {
+      "source": "/old/:path*",
+      "destination": "/",
+      "permanent": false
+    },
+    {
       "source": "/old",
-      "destination": "/old/",
+      "destination": "/",
       "permanent": false
     },
     {
