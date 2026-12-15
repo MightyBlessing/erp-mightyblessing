@@ -81,8 +81,13 @@ export function useNotify() {
         at: new Date().toISOString(),
       }
       if (go) row.go = go
-      /* 알림 하나 못 보냈다고 결재가 안 된 것이 되면 안 된다. */
-      void put('notifs', newNotifId(), row).catch(() => {})
+      /* 알림 하나 못 보냈다고 결재가 안 된 것이 되면 안 된다.
+         다만 아무 말 없이 삼키면 「알림이 안 뜬다」가 왜 그런지
+         알 길이 없다 — 안 보낸 것인지, 보냈는데 막힌 것인지,
+         보냈는데 안 보이는 것인지 구별이 안 된다. 콘솔에는 남긴다. */
+      void put('notifs', newNotifId(), row).catch((e) => {
+        console.warn('[알림] 못 보냈습니다', e)
+      })
     },
     [uid],
   )
