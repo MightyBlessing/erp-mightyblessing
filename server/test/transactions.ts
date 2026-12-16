@@ -3,12 +3,12 @@ import { setTimeout as wait } from 'node:timers/promises'
 import { createHash } from 'node:crypto'
 import { request } from 'node:http'
 
-export async function transactions({ url, ids, cookie, docker, web, sql }) {
+export async function transactions({ url, ids, cookie, docker, client, sql }) {
   docker(
     'exec',
     '-w',
     '/erp/server',
-    web,
+    client,
     'node',
     '--input-type=module',
     '-e',
@@ -137,11 +137,18 @@ export async function transactions({ url, ids, cookie, docker, web, sql }) {
     assert.equal(new URL(signed).hostname, 's3')
     const got = docker(
       'exec',
-      web,
+      client,
       'node',
       '--input-type=module',
       '-e',
-      `import {createHash} from 'node:crypto';console.log(createHash('sha256').update(Buffer.from(await (await fetch(process.argv[1])).arrayBuffer())).digest('hex'))`,
+      `
+       import {createHash} from 'node:crypto'
+       const response = await fetch(process.argv[1], {redirect:'error'})
+       if (response.status !== 200) throw new Error('Evidence HTTP ' + response.status)
+       const hash = createHash('sha256')
+       for await (const chunk of response.body) hash.update(chunk)
+       console.log(hash.digest('hex'))
+      `,
       signed,
     )
     assert.equal(got, hash(bytes))

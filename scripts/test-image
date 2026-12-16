@@ -3,9 +3,9 @@ set -euo pipefail
 image=${1:?an ERP image is required}
 platform=${ERP_PLATFORM:-linux/amd64}
 network=$(docker network create "mb-erp-verify-$(date +%s)-$$")
-db='' web='' worker='' storage=''
+db='' web='' worker='' storage='' client=''
 cleanup() {
-  for id in "$worker" "$web" "$storage" "$db"; do
+  for id in "$client" "$worker" "$web" "$storage" "$db"; do
     if [[ -n "$id" ]]; then docker rm -f "$id" >/dev/null || true; fi
   done
   docker network rm "$network" >/dev/null
@@ -30,7 +30,11 @@ options+=(-e AUTH_SECRET=local-integration-only-not-production-32 -e SMTP_URL=sm
 options+=(-e DATABASE_URL=postgresql://erp_runtime:localtest@db/erp_verify)
 if [[ ${ERP_LOAD_SECONDS:-0} -gt 0 ]]; then
   storage=$(docker run --rm -d --network "$network" --network-alias s3 -e MINIO_ROOT_USER=erpverify -e MINIO_ROOT_PASSWORD=local-test-only minio/minio:RELEASE.2025-09-07T16-13-09Z server /data)
-  options+=(-e AWS_ACCESS_KEY_ID=erpverify -e AWS_SECRET_ACCESS_KEY=local-test-only -e S3_ENDPOINT=http://s3:9000 -e EVIDENCE_BUCKET=erp-test -e MCP_TOKENS=testtoken=user1@example.test)
+  # The S3 client represents a browser. Keep its memory outside the web server's cgroup.
+  s3_args=(-e AWS_ACCESS_KEY_ID=erpverify -e AWS_SECRET_ACCESS_KEY=local-test-only -e S3_ENDPOINT=http://s3:9000)
+  client=$(docker run -d --platform "$platform" --network "$network" --read-only --cap-drop ALL --security-opt no-new-privileges --pids-limit 96 \
+    "${limits[@]}" "${s3_args[@]}" -e AWS_REGION=us-east-1 -e AWS_EC2_METADATA_DISABLED=true "$image" sleep infinity)
+  options+=("${s3_args[@]}" -e EVIDENCE_BUCKET=erp-test -e MCP_TOKENS=testtoken=user1@example.test)
 fi
 web=$(docker run -d "${options[@]}" "${limits[@]}" -e DB_POOL_SIZE=3 -p 127.0.0.1::8080 -e RELEASE_SHA=image-test "$image")
 address=$(docker port "$web" 8080/tcp)
@@ -45,6 +49,6 @@ docker inspect "$web" "$worker" | jq -e 'all(.[]; .HostConfig | .PidsLimit==96 a
 docker inspect "$web" "$worker" | jq -e --arg cpu "${ERP_TEST_CPU:-1}" 'all(.[]; .HostConfig.CpusetCpus==$cpu and .HostConfig.CpuShares==128)'
 docker exec "$worker" test -s /tmp/erp-worker-heartbeat
 if [[ ${ERP_LOAD_SECONDS:-0} -gt 0 ]]; then
-  node server/test/load.ts "$address" "$db" "$web" "$worker"
+  node server/test/load.ts "$address" "$db" "$web" "$worker" "$client"
 fi
 docker inspect "$web" "$worker" | jq -e 'all(.[]; .State.Running and (.State.OOMKilled|not) and .RestartCount==0)'

@@ -1,13 +1,20 @@
 // Run only through scripts/test-image with isolated, disposable services.
-import { execFileSync } from 'node:child_process'
+import { promisify } from 'node:util'
+import { execFile, execFileSync } from 'node:child_process'
 import assert from 'node:assert/strict'
 import { setTimeout as wait } from 'node:timers/promises'
-const [address, db, web, worker] = process.argv.slice(2)
+const [address, db, web, worker, client] = process.argv.slice(2)
 assert.match(address, /^127\.0\.0\.1:\d+$/)
 const docker = (...args) =>
   execFileSync('docker', args, { encoding: 'utf8', timeout: 15000 }).trim()
-const sql = (q) =>
-  docker(
+// Sampling must not block the load driver's event loop while requests are timed.
+const execAsync = promisify(execFile)
+async function probe(...args) {
+  const { stdout } = await execAsync('docker', args, { encoding: 'utf8', timeout: 15000 })
+  return stdout.trim()
+}
+const sql = (q, run = docker) =>
+  run(
     'exec',
     db,
     'psql',
@@ -30,7 +37,8 @@ select uid from members order by substring(name from 5)::int`).split('\n')
 const url = 'http://' + address
 const cookie = (i) => 'erp_session=user' + (i + 1)
 const { transactions } = await import('./transactions.ts')
-await transactions({ url, ids, cookie, docker, web, sql })
+assert.ok(client && client !== web && client !== worker, 'Separate S3 test client required')
+await transactions({ url, ids, cookie, docker, client, sql })
 const start = Date.now(),
   duration = Number(process.env.ERP_LOAD_SECONDS) * 1000
 const elapsed = () => Date.now() - start
@@ -96,14 +104,16 @@ async function sample() {
   while (elapsed() < duration) {
     const at = Date.now()
     const sessions = Number(
-      sql(
+      await sql(
         "select count(*) from pg_stat_activity where datname=current_database() and usename='erp_runtime' and backend_type='client backend'",
+        probe,
       ),
     )
     maxConnections = Math.max(maxConnections, sessions)
     assert.ok(sessions >= 1 && sessions <= 5, 'ERP client sessions: '+sessions)
-    const usage = [web, worker].map((id, i) => {
-      const [current, high, throttle] = docker(
+    const usage = []
+    for (const [i, id] of [web, worker].entries()) {
+      const [current, high, throttle] = (await probe(
         'exec',
         id,
         'sh',
@@ -112,12 +122,12 @@ async function sample() {
           ? 'test $(($(date +%s)-$(stat -c %Y /tmp/erp-worker-heartbeat))) -lt 60 || exit 1; '
           : '') +
           'cat /sys/fs/cgroup/memory.current /sys/fs/cgroup/memory.peak; grep "^nr_throttled " /sys/fs/cgroup/cpu.stat | cut -d" " -f2',
-      )
+      ))
         .split('\n')
         .map(Number)
       peak[i] = Math.max(peak[i], high)
-      return { current, high, throttle }
-    })
+      usage.push({ current, high, throttle })
+    }
     console.log(
       JSON.stringify({
         sec: Math.round(elapsed() / 1000),
