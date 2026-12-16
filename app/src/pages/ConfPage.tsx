@@ -181,6 +181,8 @@ function SlackTab() {
       </p>
 
       <p>알림 채널의 웹후크는 ERP 서버에서 관리합니다.</p>
+
+
       <div className="field">
         <label htmlFor="slCmd">지출 올리는 채널</label>
         <input

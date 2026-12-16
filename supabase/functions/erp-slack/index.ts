@@ -11,8 +11,9 @@
 //   크론이 매일 깨운다.
 //
 // 환경변수 (supabase secrets set)
-//   SLACK_WEBHOOK_URL        결재 알림 채널
+//   SLACK_WEBHOOK_URL        기본 채널 (행사 정산 알림이 여기로 간다)
 //   SLACK_WEBHOOK_MONEY      돈 알림 채널 (없으면 위와 같은 곳)
+//   SLACK_WEBHOOK_DOC        전자결재 알림 채널 (없으면 위와 같은 곳)
 //   APP_BASE_URL             알림 링크에 쓸 ERP 주소
 //   CRON_SECRET              예약 알림을 부를 때 쓰는 암호
 //   SLACK_SIGNING_SECRET     /지출 이 슬랙에서 온 게 맞는지 보는 열쇠
@@ -53,10 +54,23 @@ function addDays(ymd: string, n: number): string {
   return d.toISOString().slice(0, 10);
 }
 
-async function postSlack(text: string, money = false) {
-  const url = money
-    ? env("SLACK_WEBHOOK_MONEY") || env("SLACK_WEBHOOK_URL")
-    : env("SLACK_WEBHOOK_URL");
+/* 어느 채널로 보낼지. 「행사 알림이랑 회계·전자결재 알림이 따로
+   왔으면 좋겠어」 — 2026-12-13 회의. 돈이 먼저다: 지급·정산 완료는
+   어디서 나왔든 돈 이야기이고, 돈만 따로 보겠다고 적어 둔 뜻을
+   결재 채널이 가로채면 안 된다.
+   없는 채널은 조용히 기본 채널로 떨어진다 — 알림이 끊기는 것보다 낫다. */
+function hookVar(ch: string): string {
+  if (ch === "money") return "SLACK_WEBHOOK_MONEY";
+  if (ch === "doc") return "SLACK_WEBHOOK_DOC";
+  return "SLACK_WEBHOOK_URL";
+}
+
+async function postSlack(text: string, ch: string | boolean = "") {
+  /* 옛 호출부는 money 를 true/false 로 넘긴다. */
+  const want = ch === true ? "money" : ch === false ? "" : String(ch || "");
+  const name = hookVar(want);
+  const url = env(name) || env("SLACK_WEBHOOK_URL");
+  const money = name;
   if (!url) return { ok: false, error: "웹후크 주소가 설정되어 있지 않습니다" };
   /* 칸을 헷갈려 봇 토큰을 여기 넣는 일이 생긴다. 그대로 fetch 하면
      「Invalid URL」 한 줄만 돌아오고, 그 말로는 어느 칸이 잘못됐는지
@@ -65,9 +79,9 @@ async function postSlack(text: string, money = false) {
     return {
       ok: false,
       error: url.startsWith("xoxb-")
-        ? `${money ? "SLACK_WEBHOOK_MONEY" : "SLACK_WEBHOOK_URL"} 에 봇 토큰이 들어가 있습니다. ` +
+        ? `${money} 에 봇 토큰이 들어가 있습니다. ` +
           "웹후크 주소(https://hooks.slack.com/services/…)로 바꾸고, 토큰은 SLACK_BOT_TOKEN 에 넣어주세요."
-        : `${money ? "SLACK_WEBHOOK_MONEY" : "SLACK_WEBHOOK_URL"} 이 웹후크 주소가 아닙니다. ` +
+        : `${money} 이 웹후크 주소가 아닙니다. ` +
           "https://hooks.slack.com/services/… 로 시작해야 합니다.",
     };
   }
@@ -99,6 +113,16 @@ async function docs(collection: string) {
 }
 
 const base = () => (env("APP_BASE_URL") || "").replace(/\/+$/, "") + "/";
+
+/* ── 링크는 새 화면 주소로 (2026-12-15) ──
+   옛 화면은 우물정자 뒤에 주소를 붙였다. 새 화면 라우터는 그 뒤를
+   읽지 않으므로 옛 꼴로 보내면 그 문서가 아니라 첫 화면이 열린다.
+   팀원 확인 입구가 슬랙 DM 이라, 링크가 어긋나면 확인이 멈춘다.
+
+   APP_BASE_URL 은 사이트 뿌리여야 한다. 옛 화면 폴더를 가리키고
+   있으면 여기를 고쳐도 소용없다 — 옛 화면은 이제 안 띄운다. */
+const docUrl = (id: string) => `${base()}docs/d/${id}`;
+const evUrl = (id: string) => `${base()}settle/${id}`;
 const foot = () => {
   const b = base();
   const h = b.replace(/^https?:\/\//, "").replace(/\/.*$/, "");
@@ -181,7 +205,7 @@ async function nag() {
     if (i < 0) return;
     add(
       steps[i].uid,
-      `• <${base()}#docs/${x.id}|${d.title || "문서"}>${aging(d.updatedAt || d.createdAt)}`,
+      `• <${docUrl(x.id)}|${d.title || "문서"}>${aging(d.updatedAt || d.createdAt)}`,
     );
   });
 
@@ -197,9 +221,11 @@ async function nag() {
   const okAcc: Record<string, string[]> = {};
   const okConf: Record<string, string[]> = {};
   const okCeo: Record<string, boolean> = {};
+  const since = submitAtMap(ap);
   ap.forEach((x) => {
     const a = x.data as ND;
     if (!a || !a.eventId) return;
+    if (!sameRound(a, since)) return;
     if (a.kind === "accounting") {
       (okAcc[a.eventId] = okAcc[a.eventId] || []).push(a.uid);
     }
@@ -214,7 +240,7 @@ async function nag() {
     if (e.status !== "submitted" && e.status !== "approved") return;
     if (!accUids.length) return; /* 회계가 없으면 아무도 못 넘긴다 */
     const name = `${e.name || "행사"} 정산`;
-    const href = `<${base()}#settle/${x.id}|${name}>`;
+    const href = `<${evUrl(x.id)}|${name}>`;
 
     const accDone = accUids.filter((u) => (okAcc[x.id] || []).indexOf(u) < 0);
     /* 계정이 연결된 팀원만 확인을 누를 수 있다. 명부에만 있는 사람은
@@ -222,9 +248,25 @@ async function nag() {
     const needConf: string[] = [];
     ((e.members || []) as ND[]).forEach((m) => {
       const u = pidUid[String(m && m.pid || "")];
-      if (u && needConf.indexOf(u) < 0) needConf.push(u);
+      if (!u || needConf.indexOf(u) >= 0) return;
+      /* ── 회계·대표는 팀원 확인에서 뺀다 (2026-12-15, 현빈님 결정) ──
+         회계는 2단계에서 전원이 검토하고 대표는 4단계에서 최종결재한다.
+         팀원 확인에도 넣으면 같은 사람이 두 번 세어져, 회계 둘이 누른
+         것만으로 과반이 차 버린다. 그러면 정작 돈을 받는 팀원은 한 명도
+         제 금액을 안 보고 넘어간다. 화면(confirmListOf)은 이미 뺐는데
+         여기만 안 빼고 있었다. */
+      if (roles[u] === "accounting" || roles[u] === "ceo") return;
+      needConf.push(u);
     });
     const leftConf = needConf.filter((u) => (okConf[x.id] || []).indexOf(u) < 0);
+    /* ── 과반이면 대표로 넘어간다 ──
+       여기만 전원을 기다리고 있었다. 주석에는 화면(evTurn)과 같은
+       규칙이라고 적혀 있었는데 실제로는 달랐다. 한 사람이 답을 안 하면
+       화면은 대표 차례인데 독촉은 그 사람을 계속 불렀다. */
+    const confNeed = needConf.length
+      ? Math.floor(needConf.length / 2) + 1
+      : 0;
+    const confDone = (needConf.length - leftConf.length) >= confNeed;
 
     const ceoDone = !!okCeo[x.id];
     const settled = e.status === "approved" ||
@@ -242,7 +284,7 @@ async function nag() {
       accDone.forEach((u) => add(u, `• ${href}${aging(e.updatedAt)}`));
       return;
     }
-    if (leftConf.length) {
+    if (!confDone) {
       leftConf.forEach((u) =>
         add(u, `• ${href} · 내 금액 확인${aging(e.updatedAt)}`)
       );
@@ -265,7 +307,7 @@ async function nag() {
       `:bell: 결재가 기다립니다 — ${lines.length}건`,
       `${(mem[u] || {}).name || ""} 님 차례입니다`,
       ...lines,
-      `:arrow_upper_right: <${base()}#dash|ERP 열기>`,
+      `:arrow_upper_right: <${base()}|ERP 열기>`,
       foot(),
     ].join("\n");
     if (await dmByEmail(mail, text)) sent++;
@@ -344,9 +386,11 @@ async function digest() {
   const dAcc = Object.keys(dRoles).filter((u) => dRoles[u] === "accounting");
   const dOkAcc: Record<string, string[]> = {};
   const dOkCeo: Record<string, boolean> = {};
+  const dSince = submitAtMap(dap);
   dap.forEach((x) => {
     const a = x.data as D;
     if (!a || !a.eventId) return;
+    if (!sameRound(a, dSince)) return;
     if (a.kind === "accounting") {
       (dOkAcc[a.eventId] = dOkAcc[a.eventId] || []).push(a.uid);
     }
@@ -371,15 +415,45 @@ async function digest() {
       };
     });
 
+  /* 행사 정산 — 아직 결재가 도는 중인데 하루 넘게 안 움직인 것.
+     여태 아침 알림은 「결재가 다 끝났는데 지급이 안 된 것」만 봤다.
+     그래서 회계 차례나 팀원 확인 차례나 대표 차례에 서 있는 정산은
+     어디에도 안 나왔다. 그 자리에서 보내는 알림을 한 번 놓치면
+     아무도 다시 부르지 않는다 — 아침에 한 번은 짚어야 한다.
+
+     문서는 사흘인데 정산은 하루로 둔다. 돈이 나가야 끝나는 일이고,
+     사람이 열 명 걸려 있어 하루만 멈춰도 다 같이 기다린다. */
+  const evStuck = dev.map((x) => ({ id: x.id, d: x.data as D }))
+    .filter((x) => {
+      const e = x.d;
+      if (!e || e.status !== "submitted") return false;
+      if (!dAcc.length) return false;
+      const accDone = dAcc.every((u) => (dOkAcc[x.id] || []).indexOf(u) >= 0);
+      /* 둘 다 끝났으면 지급 대기라 payWait 가 본다. */
+      if (accDone && dOkCeo[x.id]) return false;
+      const at = String(e.updatedAt || e.createdAt || "").slice(0, 10);
+      return !!at && at < addDays(t, -1);
+    })
+    .map((x) => {
+      const accDone = dAcc.every((u) => (dOkAcc[x.id] || []).indexOf(u) >= 0);
+      const n = daysBetween(String(x.d.updatedAt || "").slice(0, 10), t);
+      return {
+        id: x.id,
+        name: `${x.d.name || "행사"} 정산`,
+        whose: accDone ? "팀원 확인 · 대표 결재 차례" : "회계 검토 차례",
+        age: n > 0 ? ` · ${n}일째` : "",
+      };
+    });
+
   if (
     !dueToday.length && !dueSoon.length && !late.length && !stuck.length &&
-    !payWait.length
+    !payWait.length && !evStuck.length
   ) {
     return { ok: true, skipped: "알릴 것이 없습니다" };
   }
 
   const line = (x: { id: string; d: D }) =>
-    `• <${base()}#docs/${x.id}|${x.d.title || "지출결의서"}> ${won(total(x.d))}` +
+    `• <${docUrl(x.id)}|${x.d.title || "지출결의서"}> ${won(total(x.d))}` +
     (x.d.payee ? ` · ${x.d.payee}` : "");
 
   const L: string[] = [`:alarm_clock: 오늘 챙길 것`, t];
@@ -415,7 +489,7 @@ async function digest() {
     L.push(`*사흘 넘게 결재가 멈춰 있습니다 — ${stuck.length}건*`);
     stuck.slice(0, 5).forEach((x) =>
       L.push(
-        `• <${base()}#docs/${x.id}|${x.d.title || x.d.subject || "문서"}>` +
+        `• <${docUrl(x.id)}|${x.d.title || x.d.subject || "문서"}>` +
           whose(x.d),
       )
     );
@@ -423,10 +497,16 @@ async function digest() {
   if (payWait.length) {
     L.push(`*결재가 끝났는데 아직 지급 전입니다 — ${payWait.length}건*`);
     payWait.slice(0, 8).forEach((x) =>
-      L.push(`• <${base()}#settle/${x.id}|${x.name}>${x.age}`)
+      L.push(`• <${evUrl(x.id)}|${x.name}>${x.age}`)
     );
   }
-  L.push(`:arrow_upper_right: <${base()}#acct|지출 현황 보기>`);
+  if (evStuck.length) {
+    L.push(`*정산 결재가 멈춰 있습니다 — ${evStuck.length}건*`);
+    evStuck.slice(0, 8).forEach((x) =>
+      L.push(`• <${evUrl(x.id)}|${x.name}> · ${x.whose}${x.age}`)
+    );
+  }
+  L.push(`:arrow_upper_right: <${base()}acct/pay|지출 현황 보기>`);
   L.push(foot());
 
   return await postSlack(L.join("\n"), true);
@@ -434,6 +514,7 @@ async function digest() {
 
 /* ───────── 슬랙에서 문서 초안 ─────────
    「/지출 교촌치킨 52000 스태프 야식」 한 줄로 지출결의서 초안이 생긴다.
+   끝에 「카드」·「대납」·「현금」을 붙이면 결제수단까지 같이 적힌다.
    영수증을 손에 든 그 자리에서 치라는 것이다. 자리에 돌아와 ERP 를 켤
    즈음엔 이미 금액을 잊는다.
 
@@ -473,26 +554,29 @@ async function slackSigned(raw: string, ts: string, sig: string) {
 const ephemeral = (text: string) =>
   J({ response_type: "ephemeral", text });
 
-function docNoPrefix(y: number) {
-  if (y <= 2026) return "마블 제2024/2026";
-  const b = 2027 + Math.floor((y - 2027) / 2) * 2;
-  return `마블 제${b}/${b + 1}`;
+/* 문서번호는 서버가 붙이지 않는다 (2026-12-15, 현빈님 결정).
+   슬랙에서 만든 지출결의서도 초안일 뿐이고, 번호는 ERP에서 최종
+   결재가 끝나는 순간 붙는다. 여기서 미리 매기면 결재까지 못 간
+   초안이 번호를 먹어 대장에 구멍이 남는다. */
+
+/* ── 이번 회차의 도장만 센다 — 앱의 progress() 와 같은 규칙이어야 한다 ──
+   돌려보내도 결재 기록은 지우지 않는다. 그래서 세는 쪽까지 지난 회차를
+   같이 세면, 다시 올리는 순간 회계 승인이 끝난 것으로 잡혀 독촉 DM 과
+   아침 알림이 틀린 사람을 부른다. 마지막 「결재 올리기」 시각을 회차의
+   시작으로 본다. 올린 기록이 없는 옛 정산은 가를 선이 없으니 전부 센다. */
+function submitAtMap(rows: { data: any }[]): Record<string, string> {
+  const m: Record<string, string> = {};
+  rows.forEach((x) => {
+    const a = x.data as Record<string, any>;
+    if (!a || !a.eventId || a.kind !== "submit") return;
+    const at = String(a.at || "");
+    if (at > (m[String(a.eventId)] || "")) m[String(a.eventId)] = at;
+  });
+  return m;
 }
-/* ERP 의 nextNo 와 같은 규칙이어야 한다. 번호가 겹치면 종이로 나간
-   문서와 대조가 안 된다. */
-function nextExpenseNo(rows: { data: Record<string, any> }[]) {
-  const y = new Date().getFullYear();
-  const pre = "마블 지출 " + docNoPrefix(y).replace("마블 제", "");
-  const re = new RegExp(
-    "^" + pre.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "-(\\d+)호$",
-  );
-  let mx = 0;
-  for (const r of rows) {
-    if (r.data?.type !== "expense") continue;
-    const m = re.exec(String(r.data?.no || ""));
-    if (m) mx = Math.max(mx, parseInt(m[1], 10));
-  }
-  return `${pre}-${String(mx + 1).padStart(3, "0")}호`;
+
+function sameRound(a: Record<string, any>, since: Record<string, string>) {
+  return String(a.at || "") >= (since[String(a.eventId)] || "");
 }
 
 /* 행사 채널에서 쓰는 돈이 다 그 행사 것은 아니다. 사무실 커피, 택배비처럼
@@ -508,6 +592,36 @@ function stripOps(text: string) {
     keep.push(x);
   }
   return { text: keep.join(" "), ops };
+}
+
+/* 어떻게 결제했는지를 명령에서 뽑는다 (2026-12-13 회의).
+   「마블 카드로 결제한 건지 돈으로 쓴 건지를 적게끔」. 안 적으면
+   계좌이체로 둔다 — 지금까지와 같다. 쓰인 낱말은 내역에서 빼지만,
+   거래처 자리에 있던 것은 건드리지 않는다. */
+const METHOD_WORD: [RegExp, string][] = [
+  [/^#?(카드|법인카드|마블카드)$/, "card"],
+  [/^#?(대납|개인대납|개인돈|내돈|사비)$/, "adv"],
+  [/^#?(현금)$/, "cash"],
+  [/^#?(이체|계좌|계좌이체)$/, "bank"],
+];
+const METHOD_KO: Record<string, string> = {
+  bank: "계좌이체",
+  card: "마블 법인카드",
+  cash: "현금",
+  adv: "개인 대납 (돌려받기)",
+};
+function stripMethod(text: string) {
+  const w = text.trim().split(/\s+/).filter(Boolean);
+  const keep: string[] = [];
+  let method = "";
+  for (const x of w) {
+    const hit = METHOD_WORD.find(([re]) => re.test(x));
+    /* 첫 낱말은 거래처다. 「현금」이라는 가게에 준 돈일 수도 있으니
+       거기서는 안 뺀다. */
+    if (hit && keep.length) { method = method || hit[1]; continue; }
+    keep.push(x);
+  }
+  return { text: keep.join(" "), method: method || "bank" };
 }
 
 /* 「교촌치킨 52000 스태프 야식」 → 거래처 / 금액 / 내역.
@@ -557,10 +671,12 @@ async function slashExpense(text: string, who: string, chId = "", chName = "") {
     );
   }
   const cut = stripOps(text);
-  const got = parseExpense(cut.text);
+  const pay = stripMethod(cut.text);
+  const got = parseExpense(pay.text);
   if (!got || !got.payee) {
     return ephemeral(
       "이렇게 쳐주세요 — `/지출 교촌치킨 52000 스태프 야식`\n" +
+      "카드로 쓰셨으면 `카드`, 본인 돈으로 쓰셨으면 `대납`을 뒤에 붙여주세요.\n" +
         "`거래처 금액 내역` 순서입니다. 내역은 없어도 됩니다.",
     );
   }
@@ -571,11 +687,11 @@ async function slashExpense(text: string, who: string, chId = "", chName = "") {
   const body = {
     type: "expense",
     title: "지출결의서",
-    no: nextExpenseNo(rows),
+    no: "",
     date: todayKST(),
     eventId: ev?.id || "",
     account: "기타",
-    method: "bank",
+    method: pay.method,
     payee: got.payee,
     payeeBank: "",
     payeeAcct: "",
@@ -612,6 +728,7 @@ async function slashExpense(text: string, who: string, chId = "", chName = "") {
   return ephemeral(
     `:memo: *지출결의서 초안* — ${got.payee} ${won(got.amt)}` +
       (got.what ? `\n${got.what}` : "") +
+      `\n*결제* ${METHOD_KO[pay.method] || pay.method}` +
       (ev
         ? `\n*행사* ${ev.name}`
         : cut.ops
@@ -619,7 +736,7 @@ async function slashExpense(text: string, who: string, chId = "", chName = "") {
         : chName
         ? `\n_이 채널에 묶인 행사가 없습니다. 운영비로 들어왔습니다._`
         : "") +
-      `\n:arrow_upper_right: <${base()}#docs/${id}|ERP에서 열어 올리기>` +
+      `\n:arrow_upper_right: <${docUrl(id)}|ERP에서 열어 올리기>` +
       `\n_아직 올라가지 않았습니다. 열어서 확인하고 상신해 주세요._`,
   );
 }
@@ -646,7 +763,8 @@ async function slash(raw: string) {
   }
   if (kind === "expense") return await slashExpense(text, who, chId, chName);
   return ephemeral(
-    "쓸 수 있는 것 — `지출`\n예) `/지출 교촌치킨 52000 스태프 야식`",
+    "쓸 수 있는 것 — `지출`\n예) `/지출 교촌치킨 52000 스태프 야식 카드`\n" +
+      "끝에 `카드` · `대납` · `현금` 을 붙이면 어떻게 결제했는지 같이 적힙니다.",
   );
 }
 
@@ -854,11 +972,13 @@ function madeTodayBy(rows: { data: Record<string, any> }[], slackUser: string) {
 async function receiptToExpense(ev: any, eventId: string) {
   const text = String(ev.text || "").replace(/^\s*\/?지출\s*/, "");
   const cut = stripOps(text);
-  const got = parseExpense(cut.text);
+  const pay = stripMethod(cut.text);
+  const got = parseExpense(pay.text);
   if (!got || !got.payee) {
     await slackPostMessage(
       ev.channel,
-      "금액을 못 읽었습니다. 설명을 `지출 교촌치킨 52000 스태프 야식` 처럼 적어주세요.",
+      "금액을 못 읽었습니다. 설명을 `지출 교촌치킨 52000 스태프 야식` 처럼 적어주세요.\n" +
+        "카드로 쓰셨으면 `카드`, 본인 돈으로 쓰셨으면 `대납`을 뒤에 붙여주세요.",
       ev.thread_ts || ev.ts,
     );
     return;
@@ -922,11 +1042,11 @@ async function receiptToExpense(ev: any, eventId: string) {
   const body = {
     type: "expense",
     title: "지출결의서",
-    no: nextExpenseNo(rows),
+    no: "",
     date: todayKST(),
     eventId: evt?.id || "",
     account: "기타",
-    method: "bank",
+    method: pay.method,
     payee: got.payee,
     payeeBank: "",
     payeeAcct: "",
@@ -965,11 +1085,12 @@ async function receiptToExpense(ev: any, eventId: string) {
     `:memo: *지출결의서* — ${got.payee} ${won(got.amt)}`,
     got.what || "",
     evt ? `*행사* ${evt.name}` : cut.ops ? "*사업* 운영비" : "",
+    `*결제* ${METHOD_KO[pay.method] || pay.method}`,
     files.length ? `*영수증* ${files.length}장 붙였습니다` : "*영수증* 못 가져왔습니다",
     steps.length > 1
       ? `*결재선* ${me.name} (기안) → 회계 (협조)`
       : `*결재선* ${me.name} (기안)`,
-    `:arrow_upper_right: <${base()}#docs/${id}|ERP에서 열기>`,
+    `:arrow_upper_right: <${docUrl(id)}|ERP에서 열기>`,
   ].filter(Boolean);
   await slackPostMessage(ev.channel, L.join("\n"), ev.thread_ts || ev.ts);
 }
@@ -1108,7 +1229,9 @@ Deno.serve(async (req) => {
       if (!text) return J({ ok: false, error: "보낼 내용이 없습니다" }, 400);
       const to = String(body.to || "").trim();
       if (to && await dmByEmail(to, text)) return J({ ok: true, dm: true });
-      return J(await postSlack(text, !!body.money));
+      /* 새 앱은 ch 로, 옛 앱은 money 로 말한다. 둘 다 받는다 —
+         함수를 먼저 올리고 앱을 나중에 올려도 알림이 끊기지 않는다. */
+      return J(await postSlack(text, String(body.ch || "") || !!body.money));
     }
 
     return J({ ok: false, error: `모르는 요청입니다: ${action}` }, 400);

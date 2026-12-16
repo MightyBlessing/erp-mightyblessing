@@ -78,6 +78,11 @@ export function Bell() {
                   markRead()
                   if (n.doc) nav(paths.doc(n.doc))
                   else if (n.go?.v === 'roles') nav(paths.roles())
+                  /* 정산으로 가는 길이 없었다. 눌러도 알림만 닫히고
+                     아무 데도 안 갔다 — 읽고 나서 손으로 찾아가야 했다. */
+                  else if (n.go?.v === 'settle' && n.go.uid) {
+                    nav(paths.settle(n.go.uid))
+                  }
                 }}
               >
                 <span className="mark" />

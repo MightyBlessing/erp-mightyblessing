@@ -123,10 +123,29 @@ export async function savePdf(
     notify('ok', 'PDF를 내려받았습니다')
     done()
   } catch (e) {
+    /* ── 배포하면 열어 둔 탭이 사라진 파일을 부른다 ──
+       PDF 라이브러리는 무거워서 누를 때 비로소 내려받는다. 그런데
+       vite 는 배포할 때마다 그 파일 이름의 해시를 바꾸고, 옛 파일은
+       지워진다. 그래서 배포 전에 열어 둔 탭에서 처음 PDF를 누르면
+       「Failed to fetch dynamically imported module」로 떨어진다.
+       코드가 틀린 게 아니라 그 이름의 파일이 더는 없는 것이다.
+
+       여기서 자동으로 새로고침하지는 않는다. 이 단추는 편집 화면에도
+       있어서, 저장 안 한 내용이 있으면 그대로 날아간다. 무슨 일인지
+       말해 주고 사람이 누르게 한다. */
+    const msg = e instanceof Error ? e.message : String(e)
+    if (staleChunk(msg)) {
+      notify(
+        'bad',
+        '새 버전이 배포되어 이 화면이 낡았습니다. 새로고침한 뒤 다시 눌러주세요 ' +
+          '(저장 안 한 내용이 있으면 먼저 저장하세요).',
+      )
+      done()
+      return
+    }
     notify(
       'bad',
-      'PDF를 만들지 못했습니다 (' +
-        (e instanceof Error ? e.message : String(e)) +
+      'PDF를 만들지 못했습니다 (' + msg +
         '). 대신 인쇄를 눌러 PDF로 저장해 주세요.',
     )
     done()
@@ -135,6 +154,14 @@ export async function savePdf(
 
 /* 브라우저 인쇄창을 열어 PDF로 저장하게 한다. 화면의 다른 요소는 숨기고
    공문 한 장만 A4에 올린다. 제목을 바꿔 두면 저장될 파일 이름이 된다. */
+/** 배포로 파일 이름이 바뀌어 못 받아 온 것인가. 브라우저마다 문구가
+ *  달라서 몇 가지를 같이 본다. */
+export function staleChunk(msg: string): boolean {
+  return /dynamically imported module|Importing a module script failed|error loading dynamically imported module|Failed to fetch/i.test(
+    msg,
+  )
+}
+
 export function printDoc(d: Doc, ctx: PreviewCtx, notify: Notify): void {
   const root = document.getElementById('printroot')
   if (!root) return

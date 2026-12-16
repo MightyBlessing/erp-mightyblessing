@@ -378,7 +378,7 @@ function ExpenseEdit({ doc, onChange, events }: Props) {
 
       <div className="row2">
         <div className="field">
-          <label htmlFor="exMethod">지급 수단</label>
+          <label htmlFor="exMethod">어떻게 결제했나</label>
           <select
             id="exMethod"
             value={String(doc.method ?? 'bank')}
@@ -390,6 +390,16 @@ function ExpenseEdit({ doc, onChange, events }: Props) {
               </option>
             ))}
           </select>
+          {/* 이미 낸 돈인지 앞으로 나갈 돈인지가 여기서 갈린다.
+              적어 두지 않으면 장부에 「계좌이체」로 들어가서, 돌려줄
+              돈이 아무 데서도 안 잡힌다. */}
+          <div className="hint" style={{ marginTop: 5 }}>
+            {String(doc.method ?? 'bank') === 'adv'
+              ? '본인 돈으로 먼저 쓴 건입니다. 승인 뒤 회계 → 대신결제에서 돌려드립니다.'
+              : String(doc.method ?? 'bank') === 'card'
+                ? '마블 법인카드로 이미 결제한 건입니다. 통장에서는 카드 대금으로 빠집니다.'
+                : '장부의 결제방법 칸에 그대로 들어갑니다.'}
+          </div>
         </div>
         <div className="field">
           <label htmlFor="exDue">지급 희망일</label>

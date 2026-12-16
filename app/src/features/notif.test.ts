@@ -117,3 +117,21 @@ describe('결재가 움직일 때 누구에게 알리나', () => {
     expect(docNotifs(d([{ uid: 'u1', state: 'pending' }]), 'edit', ctx)).toEqual([])
   })
 })
+
+describe('shortTime 의 날짜', () => {
+  /* UTC 로 끊으면 한국에서 새벽 0~9시에 온 알림이 하루 전으로 보인다. */
+  it('이레가 넘으면 이 컴퓨터 시간으로 날짜를 적는다', () => {
+    const at = new Date(2026, 11, 14, 1, 30)
+    const old = new Date(at.getTime() - 40 * 24 * 3600 * 1000)
+    expect(shortTime(old.toISOString())).toBe(
+      `${old.getFullYear()}-${String(old.getMonth() + 1).padStart(2, '0')}-${String(
+        old.getDate(),
+      ).padStart(2, '0')}`,
+    )
+  })
+
+  it('못 읽는 값은 빈 글자다', () => {
+    expect(shortTime('뭐라고요')).toBe('')
+    expect(shortTime(null)).toBe('')
+  })
+})

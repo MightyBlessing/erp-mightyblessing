@@ -26,10 +26,10 @@ function addDays(ymd: string, n: number): string {
   return d.toISOString().slice(0, 10)
 }
 
-async function postSlack(text: string, money = false) {
-  const url = money
-    ? env('SLACK_WEBHOOK_MONEY') || env('SLACK_WEBHOOK_URL')
-    : env('SLACK_WEBHOOK_URL')
+async function postSlack(text: string, money = false, doc = false) {
+  const channel = money ? 'SLACK_WEBHOOK_MONEY' : doc ? 'SLACK_WEBHOOK_DOC' : 'SLACK_WEBHOOK_URL'
+  const key = env(channel) ? channel : 'SLACK_WEBHOOK_URL'
+  const url = env(key)
   if (!url) return { ok: false, error: '웹후크 주소가 설정되어 있지 않습니다' }
   /* 칸을 헷갈려 봇 토큰을 여기 넣는 일이 생긴다. 그대로 fetch 하면
      「Invalid URL」 한 줄만 돌아오고, 그 말로는 어느 칸이 잘못됐는지
@@ -38,9 +38,9 @@ async function postSlack(text: string, money = false) {
     return {
       ok: false,
       error: url.startsWith('xoxb-')
-        ? `${money ? 'SLACK_WEBHOOK_MONEY' : 'SLACK_WEBHOOK_URL'} 에 봇 토큰이 들어가 있습니다. ` +
+        ? `${key} 에 봇 토큰이 들어가 있습니다. ` +
           '웹후크 주소(https://hooks.slack.com/services/…)로 바꾸고, 토큰은 SLACK_BOT_TOKEN 에 넣어주세요.'
-        : `${money ? 'SLACK_WEBHOOK_MONEY' : 'SLACK_WEBHOOK_URL'} 이 웹후크 주소가 아닙니다. ` +
+        : `${key} 이 웹후크 주소가 아닙니다. ` +
           'https://hooks.slack.com/services/… 로 시작해야 합니다.',
     }
   }
@@ -191,7 +191,7 @@ async function nag() {
     const needConf: string[] = []
     ;((e.members || []) as ND[]).forEach((m) => {
       const u = pidUid[String((m && m.pid) || '')]
-      if (u && needConf.indexOf(u) < 0) needConf.push(u)
+      if (u && !['accounting', 'ceo'].includes(roles[u]) && needConf.indexOf(u) < 0) needConf.push(u)
     })
     const leftConf = needConf.filter((u) => (okConf[x.id] || []).indexOf(u) < 0)
 
@@ -210,7 +210,7 @@ async function nag() {
       accDone.forEach((u) => add(u, `• ${href}${aging(e.updatedAt)}`))
       return
     }
-    if (leftConf.length) {
+    if (leftConf.length && leftConf.length * 2 >= needConf.length) {
       leftConf.forEach((u) =>
         add(u, `• ${href} · 내 금액 확인${aging(e.updatedAt)}`),
       )

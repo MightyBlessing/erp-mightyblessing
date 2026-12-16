@@ -9,6 +9,7 @@ import { SettleListPage } from '../pages/SettleListPage'
 import { SettlePage } from '../pages/SettlePage'
 import { AcctPage } from '../pages/AcctPage'
 import { ReportPage } from '../pages/ReportPage'
+import { PeoplePage } from '../pages/PeoplePage'
 import { RolesPage } from '../pages/RolesPage'
 import { ConfPage } from '../pages/ConfPage'
 import { NotFoundPage } from '../pages/NotFoundPage'
@@ -43,6 +44,7 @@ export const router = createBrowserRouter([
       { path: 'report/:tab', element: <ReportPage /> },
 
       { path: 'roles', element: <RolesPage /> },
+      { path: 'roles/people', element: <PeoplePage /> },
 
       { path: 'conf', element: <Navigate to="/conf/org" replace /> },
       { path: 'conf/:tab', element: <ConfPage /> },

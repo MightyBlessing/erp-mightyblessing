@@ -137,11 +137,12 @@ test('정산 결재 순서와 중복 지급의 원자성', async () => {
     map: { [a.uid]: 'accounting', [b.uid]: 'accounting', [ceo.uid]: 'ceo' },
   })
   await seed('people', 'one', { uid: t.uid })
+  await seed('people', 'reviewer', { uid: a.uid })
   await seed('banks', 'main-bank', { name: 'test' })
   await seed('events', 'show', {
     status: 'submitted',
     rev: 2000000,
-    members: [{ n: 'team', pid: 'one', days: 1, d2: 1, d3: 1, fix: 0 }],
+    members: [{ n: 'team', pid: 'one', days: 1, d2: 1, d3: 1, fix: 0 }, { pid: 'reviewer', fix: 0 }],
   })
   async function approve(m, kind, version?) {
     return request(
@@ -189,6 +190,14 @@ test('정산 결재 순서와 중복 지급의 원자성', async () => {
   )
   assert.equal((await approve(t, 'confirm')).status, 403)
   assert.equal((await approve(b, 'accounting')).status, 200)
+  assert.equal((await approve(a, 'confirm')).status, 403)
+  const note = (uid) => request(
+    '/api/docs/approvals/show__note__' + uid + '__n123', 'PUT',
+    { data: { eventId: 'show', kind: 'note', uid, note: '확인 요청' } },
+    { cookie: t.cookie },
+  )
+  assert.equal((await note(a.uid)).status, 403)
+  assert.equal((await note(t.uid)).status, 200)
   assert.equal((await approve(t, 'confirm')).status, 200)
   assert.equal((await approve(ceo, 'ceo')).status, 200)
   async function pay(bank) {
@@ -899,7 +908,8 @@ test('구형 문서 반려·다시 작성·취소 권한과 지급수단별 전�
     reviewer = await uid(acct)
   for (const [method, way] of Object.entries({
     bank: '계좌이체',
-    card: '법인카드',
+    card: '마블 법인카드',
+    adv: '개인 대납 (돌려받기)',
     cash: '현금',
   })) {
     const id = 'expense-' + method
@@ -1183,7 +1193,7 @@ test('신·구 정산표의 저장 대기, 실패 시 상신 차단, 단가 기�
           .filter({ hasText: '합계 · 참가' })
         assert.equal(
           await total.locator('td').first().getAttribute('colspan'),
-          '7',
+          legacy ? '8' : '7',
         )
         await field.fill('-1')
         assert.equal(await field.inputValue(), '120000')

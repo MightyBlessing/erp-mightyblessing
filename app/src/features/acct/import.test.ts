@@ -2,8 +2,8 @@
    모양만 시트와 같게 두면 번역이 맞는지는 똑같이 확인된다. */
 
 import { describe, it, expect } from 'vitest'
-import { parseSheet, ymd, money, impId } from './import'
-import type { Bank } from '../../types/db'
+import { parseSheet, ymd, money, impId, clashFrom, sameMoney } from './import'
+import type { Bank, LedgerRow } from '../../types/db'
 
 const BANKS: Bank[] = [
   { id: 'b1', name: '가통장' },
@@ -379,5 +379,127 @@ describe('한 달치 — 이월 2 + 이동 2 + 보통 6', () => {
     const again = run(MONTH, ids)
     expect(again.over).toBe(7)
     expect(again.add).toBe(0)
+  })
+})
+
+/* ── 검산 : 이미 장부에 있는 줄과 겹치는가 ──
+   지급완료로 ERP 가 만든 줄 위에 통장 시트를 그대로 붙이면 같은 돈이
+   두 줄이 된다. 순번이 없는 줄이라 덮어쓰기도 안 걸린다. */
+describe('겹치는 줄 찾기', () => {
+  const led = (o: Partial<LedgerRow>): LedgerRow =>
+    ({
+      id: 'x1',
+      on: '2026-05-10',
+      dir: 'out',
+      amt: 300000,
+      bank: 'b1',
+      src: 'ev:e1',
+      memo: '사례비',
+      ...o,
+    }) as LedgerRow
+
+  const imp = (text: string, ledger: LedgerRow[]) =>
+    parseSheet(text, BANKS, new Set(), ledger)
+
+  const row = line({ seq: '1', on: '2026-05-10', dir: '출금', amt: '300,000', bank: '가통장' })
+
+  it('같은 통장·금액·방향이고 날짜가 가까우면 겹친다고 본다', () => {
+    const r = imp(sheet(row), [led({})])
+    expect(r.dup).toBe(1)
+    expect(r.rows[0].clash?.src).toBe('ev:e1')
+    expect(r.rows[0].clash?.gap).toBe(0)
+  })
+
+  it('사흘까지는 겹친 것으로 본다', () => {
+    expect(imp(sheet(row), [led({ on: '2026-05-13' })]).dup).toBe(1)
+    expect(imp(sheet(row), [led({ on: '2026-05-14' })]).dup).toBe(0)
+  })
+
+  it('방향이나 통장이 다르면 다른 돈이다', () => {
+    expect(imp(sheet(row), [led({ dir: 'in' })]).dup).toBe(0)
+    expect(imp(sheet(row), [led({ bank: 'b2' })]).dup).toBe(0)
+    expect(imp(sheet(row), [led({ amt: 300001 })]).dup).toBe(0)
+  })
+
+  it('시트에서 들어온 줄끼리는 순번이 가리니 보지 않는다', () => {
+    expect(imp(sheet(row), [led({ src: 'sheet:9' })]).dup).toBe(0)
+  })
+
+  it('덮어쓸 줄은 같은 줄이 다시 온 것이라 겹침이 아니다', () => {
+    const r = parseSheet(sheet(row), BANKS, new Set([impId('1')]), [led({})])
+    expect(r.over).toBe(1)
+    expect(r.dup).toBe(0)
+  })
+
+  it('장부를 안 주면 아무것도 안 걸린다 — 옛 호출부가 그대로 돈다', () => {
+    expect(run(sheet(row)).dup).toBe(0)
+  })
+
+  it('날짜가 가장 가까운 줄을 짚는다', () => {
+    const r = imp(sheet(row), [led({ id: 'far', on: '2026-05-12' }), led({ id: 'near' })])
+    expect(r.rows[0].clash?.id).toBe('near')
+  })
+})
+
+describe('겹친 줄의 출처', () => {
+  it('사람 말로 적는다', () => {
+    expect(clashFrom('ev:e1')).toBe('행사 지급')
+    expect(clashFrom('rev:e1:r1')).toBe('행사 수입')
+    expect(clashFrom('evitem:e1')).toBe('행사 세부내역')
+    expect(clashFrom('doc:d1')).toBe('지출결의서')
+    expect(clashFrom('')).toBe('손으로 넣은 줄')
+  })
+})
+
+/* 반대 방향 겹침 — 시트를 먼저 가져온 뒤 행사에서 「장부에 넣기」를
+   누르는 경우. 자료는 전부 지어낸 것이다. */
+describe('sameMoney — 장부에 같은 돈이 이미 있나', () => {
+  const L = (o: Record<string, unknown>) =>
+    ({ id: 'l1', on: '2026-11-25', dir: 'out', amt: 1_000_000, bank: 'b1', ...o }) as never
+
+  const want = { on: '2026-11-25', dir: 'out', amt: 1_000_000 }
+
+  it('같은 날 같은 금액이면 잡는다', () => {
+    expect(sameMoney([L({})], want)).toHaveLength(1)
+  })
+
+  it('통장이 달라도 잡는다 — 시트가 어느 통장으로 적었는지는 다를 수 있다', () => {
+    expect(sameMoney([L({ bank: 'b9' })], want)).toHaveLength(1)
+  })
+
+  it('사흘 안이면 잡고 나흘 넘으면 안 잡는다', () => {
+    expect(sameMoney([L({ on: '2026-11-28' })], want)).toHaveLength(1)
+    expect(sameMoney([L({ on: '2026-11-30' })], want)).toHaveLength(0)
+  })
+
+  it('금액이 다르면 안 잡는다', () => {
+    expect(sameMoney([L({ amt: 1_000_001 })], want)).toHaveLength(0)
+  })
+
+  it('입출금 방향이 다르면 안 잡는다', () => {
+    expect(sameMoney([L({ dir: 'in' })], want)).toHaveLength(0)
+  })
+
+  it('제 줄은 건너뛴다 — 자기 자신을 겹쳤다고 하면 안 된다', () => {
+    const rows = [L({ src: 'ev:e1' })]
+    expect(sameMoney(rows, want, 'ev:e1')).toHaveLength(0)
+    expect(sameMoney(rows, want, 'ev:e2')).toHaveLength(1)
+  })
+
+  it('가까운 날부터 보여준다', () => {
+    const got = sameMoney([L({ id: 'far', on: '2026-11-28' }), L({ id: 'near' })], want)
+    expect(got.map((d) => d.id)).toEqual(['near', 'far'])
+  })
+
+  it('지급일이 비어 있으면 금액만으로 찾고 그렇게 표시한다', () => {
+    /* 지난 정산 중에 지급일이 안 적힌 것이 있다. 날짜를 못 맞춰 보면
+       아예 안 보여주는 것보다 금액만으로라도 띄우는 게 낫다. */
+    const got = sameMoney([L({ on: '2026-01-01' })], { ...want, on: '' })
+    expect(got).toHaveLength(1)
+    expect(got[0].gap).toBe(-1)
+  })
+
+  it('금액이 0이면 아무것도 안 잡는다 — 0원끼리 다 걸린다', () => {
+    expect(sameMoney([L({ amt: 0 })], { ...want, amt: 0 })).toHaveLength(0)
   })
 })

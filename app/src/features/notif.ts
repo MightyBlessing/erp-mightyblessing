@@ -79,5 +79,10 @@ export function shortTime(at: unknown): string {
   const dd = Math.floor(h / 24)
   if (dd === 1) return '어제'
   if (dd < 7) return dd + '일 전'
-  return new Date(t).toISOString().slice(0, 10)
+  /* toISOString() 을 그냥 자르면 UTC 라, 한국에서 새벽 0~9 시에
+     온 알림이 하루 전으로 보인다 — format.ts 의 ymd 가 경고하는
+     바로 그 함정이다. 이 컴퓨터 시간으로 끊는다. */
+  const d = new Date(t)
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
 }

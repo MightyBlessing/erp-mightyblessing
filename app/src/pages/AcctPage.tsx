@@ -18,9 +18,12 @@ export function AcctPage() {
   const t = tab as AcctTab
   const ok = (acctTabs as readonly string[]).includes(tab ?? '')
 
-  /* 장부를 고칠 수 있는 사람은 회계 역할과 관리자다. */
+  /* 장부를 고칠 수 있는 사람은 회계·대표와 관리자다.
+     대표가 빠져 있었다. 결재는 대표가 마지막에 하는데 정작 장부에는
+     손을 못 댔다 — 숫자가 틀린 걸 찾아낸 사람이 고칠 수 없는 구조였다. */
   const uid = session?.user.id ?? ''
-  const canEdit = roles[uid] === 'accounting' || me?.role === 'admin'
+  const role = roles[uid]
+  const canEdit = role === 'accounting' || role === 'ceo' || me?.role === 'admin'
 
   if (!ok) return <Navigate to={paths.acct()} replace />
 

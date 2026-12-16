@@ -1,10 +1,14 @@
 import { useState } from 'react'
+import { Link } from 'react-router-dom'
+import { paths } from '../../routes/paths'
 import { useAuth } from '../../services/auth'
 import { useCollection } from '../../hooks/useCollection'
 import { useRoles, useMembers, usePeople, nameOfWith } from '../../hooks/useOrg'
+import { useNotify } from '../../hooks/useNotif'
 import { progress, evTurn, type ApprovalRec } from './progress'
-import { confirmUidsOf } from './confirm'
+import { confirmListOf } from './confirm'
 import {
+  addNote,
   logApproval,
   markPaid,
   fixLedger,
@@ -18,7 +22,9 @@ import { here, slackSay } from '../slack/send'
 import { useDoc } from '../../hooks/useCollection'
 import type { SlackConf } from '../slack/conf'
 import { compute } from './compute'
-import { won, today } from '../format'
+import { sameMoney, clashFrom } from '../acct/import'
+import { settleEditable } from './edit'
+import { won, today, ymdhm } from '../format'
 import type { MbEvent, LedgerRow, Bank } from '../../types/db'
 
 /** 예산을 넘어 줄었을 때 올리기 직전에 묻는 말.
@@ -64,17 +70,32 @@ export function ApprovalPanel({ ev, flush, setSubmitting }: {
   const { byId: ledger } = useCollection<LedgerRow>('ledger')
   const { rows: banks } = useCollection<Bank>('banks')
   const slack = useDoc<SlackConf>('config', 'slack') ?? {}
+  const notify = useNotify()
 
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
   const [payOn, setPayOn] = useState(today())
   const [payBank, setPayBank] = useState('')
   const [fixBank, setFixBank] = useState('')
+  /* 지급일이 비어 있는 지난 정산은 여기서 이체일을 받는다. */
+  const [fixOn, setFixOn] = useState('')
   const [nudged, setNudged] = useState('')
+  /* 결재에 올라간 정산을 못 고치는 사람도 할 말은 있다. */
+  const [note, setNote] = useState('')
+  const [showLog, setShowLog] = useState(false)
 
   const mine = apprRows.filter((a) => a.eventId === ev.id)
-  const confirmUids = confirmUidsOf(ev, people, members)
-  const p = progress(ev, { roles, approvals: mine, confirmUids })
+  const evLog = ev.log ?? []
+  const cl = confirmListOf(ev, people, members, roles)
+  const confirmUids = cl.uids
+  const p = progress(ev, {
+    roles,
+    approvals: mine,
+    confirmUids,
+    noAcct: cl.noAcct,
+    noAcctNames: cl.noAcctNames,
+    skipped: cl.skipped,
+  })
   const c = compute(ev)
 
   const myRole = roles[uid]
@@ -114,18 +135,48 @@ export function ApprovalPanel({ ev, flush, setSubmitting }: {
 
      여러 명이면 각자에게 한 통씩 간다. 결재는 당사자 일이라 채널에
      다 뿌리면 남의 일이 흘러가다 자기 차례도 같이 흘려보낸다. */
+  /* ── 슬랙만으로는 모자라다 ──
+     슬랙을 안 쓰는 사람도 있고 채널을 나간 사람도 있다. notif.ts 가
+     앱 안 알림을 두고 있는 까닭이 그것인데, 정산 쪽은 한 번도 그걸
+     부르지 않고 슬랙으로만 보내고 있었다 — 문서(DocPage)만 쓰고
+     있었다. 슬랙을 못 보면 ERP 에 들어와도 알 길이 없었다. */
   function tell(kind: 'ask' | 'ok' | 'no', uids: string[], sub: string, cta: string) {
     const to = uids.filter(Boolean)
+    if (to.length) notify(to, `「${ev.name || '행사'} 정산」 ${sub}`, '', { v: 'settle', uid: ev.id })
     /* 보낼 사람을 못 찾았다고 입을 다물면 안 된다. 그때는 채널로 간다
        — 조용히 사라지는 것보다 낫다. */
     const mails = to.length ? to.map((u) => members[u]?.email ?? '') : ['']
     for (const mail of mails) {
-      void slackSay(slack, kind, settleSay(ev, sub, cta, mail, slack, here()))
+      void slackSay(slack, kind, settleSay(ev, sub, cta, mail, slack, here()), {
+        topic: 'settle',
+      })
     }
   }
 
   const meName = me?.name || ''
   const drafter = nameOfWith(members, ev.createdBy ?? '') || '—'
+
+  /* 의견은 고칠 수 있는 사람에게 간다 — 올린 사람과 회계.
+     아무에게도 안 가면 적어 두고 기다리기만 하는 꼴이 된다. */
+  async function sayNote() {
+    const text = note.trim()
+    if (!text) return
+    await run(async () => {
+      await addNote(ev.id, uid, text)
+      const to = [...new Set([ev.createdBy ?? '', ...p.acc])].filter(
+        (u) => u && u !== uid,
+      )
+      tell(
+        'ask',
+        to,
+        `${meName || '누군가'} 님이 의견을 남겼습니다 — ${text}`,
+        '정산 보러 가기',
+      )
+      setNote('')
+      setNudged('의견을 남겼습니다')
+      setTimeout(() => setNudged(''), 3000)
+    })
+  }
   /* 방금 누른 내 기록은 아직 안 돌아왔다. 나를 손으로 보태서 센다. */
   const withMe = (kind: 'accounting' | 'ceo' | 'confirm'): ApprovalRec[] => [
     ...mine,
@@ -137,6 +188,15 @@ export function ApprovalPanel({ ev, flush, setSubmitting }: {
   const submitted = ev.status === 'submitted' || ev.status === 'paid'
 
   const inLedger = Boolean(ledIdBySrc(ledger, `ev:${ev.id}`))
+  /* 장부에 이미 같은 돈이 있나. 시트를 먼저 가져왔으면 있다. */
+  const dup =
+    ev.status === 'paid' && !inLedger
+      ? sameMoney(
+          ledger.values(),
+          { on: String(ev.paidOn ?? ''), dir: 'out', amt: c.payTotal },
+          `ev:${ev.id}`,
+        )
+      : []
   const sortedBanks = [...banks].sort((a, b) =>
     (a.name ?? '').localeCompare(b.name ?? ''),
   )
@@ -146,11 +206,11 @@ export function ApprovalPanel({ ev, flush, setSubmitting }: {
       <h2>결재</h2>
 
       {/* ━━━ 결재 순서 (2026-12-10, 현빈님) ━━━
-             기안 → 회계 2명 검토 → 팀원 확인 → 대표 최종결재
+             결재 올리기 → 회계 2명 검토 → 팀원 확인 → 대표 최종결재
           여기서 끝이다. 지급은 결재가 아니라 결재가 끝난 뒤에 돈을
           보내는 일이라, 번호를 붙이지 않고 단계 줄 밖에 뒀다. */}
       <div className="steps">
-        <Step n={1} state={submitted ? 'done' : 'now'} title="기안">
+        <Step n={1} state={submitted ? 'done' : 'now'} title="결재 올리기">
           {!submitted
             ? '아직 결재에 올리지 않았습니다'
             : drafter !== '—'
@@ -178,7 +238,24 @@ export function ApprovalPanel({ ev, flush, setSubmitting }: {
             ? `${p.okConf.length}/${p.need.length} · 과반 ${p.confirmNeed}명이면 넘어갑니다`
             : '계정이 연결된 사람이 없습니다'}
           {p.missConf.length ? ` — 아직 ${p.missConf.map(name).join(', ')}` : ''}
-          {p.noAcct ? ` · 계정 없는 분 ${p.noAcct}명` : ''}
+          {/* 몇 명인지만 적으면 어느 줄을 고쳐야 하는지 알 수가 없어
+              정산표를 한 줄씩 짚어 가며 찾게 된다. 이름을 적는다. */}
+          {p.noAcct
+            ? ` · 계정 없는 분 ${p.noAcct}명 (${p.noAcctNames.join(', ')})`
+            : ''}
+          {/* 「계정이 없다」만 적어 두면 어디서 고치는지를 모른다.
+              고치는 자리로 보내 준다. */}
+          {p.noAcct ? (
+            <>
+              {' '}
+              <Link to={paths.people()} style={{ textDecoration: 'underline' }}>
+                명부에서 잇기
+              </Link>
+            </>
+          ) : null}
+          {/* 왜 두 명이 빠졌는지 적어 두지 않으면, 명단은 다섯인데
+              확인 대상은 셋인 게 빠뜨린 것처럼 보인다. */}
+          {p.skipped ? ` · 회계·대표 ${p.skipped}명은 결재에서 봅니다` : ''}
         </Step>
 
         <Step
@@ -213,17 +290,31 @@ export function ApprovalPanel({ ev, flush, setSubmitting }: {
             카드에 안내가 뜨지만 그건 화면 왼쪽이고 이 단추는 오른쪽이라,
             스크롤을 내린 사람은 못 본 채로 누른다. 그래서 여기서 한 번
             더 묻는다. */}
-        {ev.status !== 'submitted' && ev.status !== 'paid' ? (
+        {/* 「적은 사람만 기안한다」. 작성중인 정산을 아무나 올리면,
+            적은 사람이 아직 손보는 중인 숫자가 결재로 넘어간다. */}
+        {ev.status !== 'submitted' &&
+        ev.status !== 'paid' &&
+        settleEditable(ev, uid, { admin: me?.role === 'admin', acc: isAcc }) ? (
           <button
             className="btn primary"
             disabled={busy}
             onClick={() =>
               void run(async () => {
+                /* ── 빈 정산은 올리기 전에 거른다 (2026-12-15) ──
+                   금액이 0원인 정산도 그대로 올라갔다. 받을 사람이
+                   없는데 결재선이 돌고 대표 최종결재까지 가서, 맨 끝에
+                   가서야 지급할 게 없다는 걸 알게 된다. 그동안 회계와
+                   팀원 열 명이 차례로 불려 다닌다. */
+                if (c.payTotal <= 0) {
+                  throw new Error(
+                    '지급할 금액이 0원입니다. 팀원과 금액을 먼저 채워주세요.',
+                  )
+                }
                 if (c.scaled && !window.confirm(scaleAsk(c))) return
                 setSubmitting(true)
                 try {
                   await flush()
-                  await submitSettle(ev)
+                  await submitSettle(ev, uid)
                 } finally {
                   setSubmitting(false)
                 }
@@ -339,10 +430,42 @@ export function ApprovalPanel({ ev, flush, setSubmitting }: {
           <button
             className="btn"
             disabled={busy}
-            onClick={() => void run(() => logApproval(ev.id, 'confirm', uid))}
+            onClick={() =>
+              void run(async () => {
+                await logApproval(ev.id, 'confirm', uid)
+                /* ── 과반을 채운 사람이 대표를 부른다 ──
+                   회계가 끝날 때 대표에게 「과반까지 N명 남았습니다」가
+                   가고, 그걸로 끝이었다. 그 N명이 다 누르고 차례가
+                   넘어와도 대표는 모른 채였다 — 정산이 대표 손에
+                   와 있는데 아무도 부르지 않았다.
+
+                   과반을 채우는 그 한 번만 보낸다. 누를 때마다 보내면
+                   남은 사람이 누를수록 대표 쪽이 시끄러워진다. */
+                const pz = progress(ev, {
+                  roles,
+                  approvals: withMe('confirm'),
+                  confirmUids,
+                })
+                if (pz.confirmDone && !pz.ceoDone && !p.confirmDone) {
+                  tell(
+                    'ask',
+                    pz.ceo,
+                    `팀원 확인이 끝났습니다 · 최종결재 차례입니다 · 올린 사람 ${drafter}`,
+                    '최종결재하러 가기',
+                  )
+                }
+              })
+            }
           >
             내 금액 확인했습니다
           </button>
+        ) : null}
+
+        {iConfirm && !didConf && !p.accDone && ev.status === 'submitted' ? (
+          <span className="hint">
+            회계 검토가 끝나면 확인 단추가 열립니다. 금액이 아직 바뀔 수
+            있습니다.
+          </span>
         ) : null}
 
         {/* ── 팀원 확인 다음이 대표 최종결재다 ──
@@ -472,7 +595,7 @@ export function ApprovalPanel({ ev, flush, setSubmitting }: {
                   slack,
                   here(),
                 )
-                void slackSay(slack, out.kind, out.say)
+                void slackSay(slack, out.kind, out.say, { topic: 'settle' })
               })
             }
           >
@@ -491,6 +614,33 @@ export function ApprovalPanel({ ev, flush, setSubmitting }: {
             <br />
             지급할 때 나간 통장을 안 골라서 장부에 줄이 생기지 않았습니다. 돈은
             나갔으니 지금이라도 넣어주세요.
+            {/* ── 두 번 들어가는 걸 막는다 (2026-12-14) ──
+                시트를 먼저 가져왔으면 그 줄이 이미 장부에 있다. 그
+                상태에서 여기를 누르면 같은 돈이 두 줄이 된다.
+                가져오기 쪽은 막혀 있는데 이쪽은 안 막혀 있었다. */}
+            {dup.length ? (
+              <div
+                className="note n-bad"
+                style={{ margin: '10px 0 0', fontSize: 12.5 }}
+              >
+                <b>장부에 같은 돈이 이미 있습니다.</b> 넣으면 두 줄이 됩니다 —
+                먼저 확인해 주세요.
+                {dup[0].gap < 0 ? (
+                  <>
+                    {' '}
+                    지급일이 비어 있어 금액만으로 찾았습니다.
+                  </>
+                ) : null}
+                <ul style={{ margin: '6px 0 0', paddingLeft: 18 }}>
+                  {dup.slice(0, 3).map((d) => (
+                    <li key={d.id}>
+                      {d.on} · {won(c.payTotal)} · {d.memo || '내역 없음'} (
+                      {clashFrom(d.src)})
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
             {canPay ? (
               <div
                 style={{
@@ -501,6 +651,15 @@ export function ApprovalPanel({ ev, flush, setSubmitting }: {
                   marginTop: 10,
                 }}
               >
+                {!ev.paidOn ? (
+                  <input
+                    type="date"
+                    aria-label="이체일"
+                    value={fixOn}
+                    onChange={(e) => setFixOn(e.target.value)}
+                    style={{ width: 150 }}
+                  />
+                ) : null}
                 <select
                   value={fixBank}
                   onChange={(e) => setFixBank(e.target.value)}
@@ -517,13 +676,16 @@ export function ApprovalPanel({ ev, flush, setSubmitting }: {
                   className="btn primary"
                   disabled={busy}
                   onClick={() =>
-                    void run(() => fixLedger(ev, { bank: fixBank, ledger }))
+                    void run(() =>
+                      fixLedger(ev, { bank: fixBank, ledger, on: fixOn }),
+                    )
                   }
                 >
                   장부에 넣기
                 </button>
                 <span style={{ fontSize: 12.5, color: 'var(--muted)' }}>
-                  {ev.paidOn ?? '—'} 출금 {won(c.payTotal)}
+                  {ev.paidOn ? `${ev.paidOn} ` : ''}출금 {won(c.payTotal)}
+                  {!ev.paidOn ? ' · 지급일이 비어 있어 이체일을 받습니다' : ''}
                 </span>
               </div>
             ) : (
@@ -551,6 +713,76 @@ export function ApprovalPanel({ ev, flush, setSubmitting }: {
         </div>
       ) : null}
 
+      {/* ── 의견 ──
+          결재에 올라간 정산은 올린 사람과 회계만 고친다. 고칠 수
+          없는 사람에게도 할 말은 있다 — 확인을 누르거나 안 누르거나
+          둘뿐이면, 안 누른 까닭이 어디에도 안 남는다. */}
+      {ev.status === 'submitted' || ev.status === 'paid' ? (
+        <div style={{ marginTop: 14 }}>
+          <div style={{ fontSize: 12.5, color: 'var(--muted)', marginBottom: 6 }}>
+            의견
+          </div>
+          <div className="inrow">
+            <input
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+              placeholder="할 말을 적어주세요"
+              aria-label="의견"
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && note.trim() && !busy) {
+                  e.preventDefault()
+                  void sayNote()
+                }
+              }}
+            />
+            <button
+              className="btn"
+              disabled={busy || !note.trim()}
+              onClick={() => void sayNote()}
+            >
+              의견 남기기
+            </button>
+          </div>
+          <div className="hint">
+            기록에 남고 올린 사람과 회계에게 알림이 갑니다.
+          </div>
+        </div>
+      ) : null}
+
+      {/* ── 고친 내역 ──
+          확인을 누른 뒤에도 숫자는 바뀔 수 있다. 막지 않는 대신
+          무엇이 언제 누구 손에 바뀌었는지를 여기서 펼쳐 본다.
+          접어 두는 까닭은 평소에는 볼 일이 없기 때문이다. */}
+      {evLog.length ? (
+        <div style={{ marginTop: 14 }}>
+          <button
+            className="btn sm"
+            aria-expanded={showLog}
+            onClick={() => setShowLog((v) => !v)}
+          >
+            {showLog ? '고친 내역 접기' : `고친 내역 ${evLog.length}번`}
+          </button>
+          {showLog ? (
+            <ul className="log" style={{ marginTop: 8 }}>
+              {[...evLog]
+                .sort((a, b) => (b.at ?? '').localeCompare(a.at ?? ''))
+                .map((r, i) => (
+                  <li key={`${r.at}_${i}`}>
+                    <b>
+                      {ymdhm(r.at)} · {name(r.by) || '누군가'}
+                    </b>
+                    {(r.fields ?? []).map((f, j) => (
+                      <div key={j} style={{ paddingLeft: 10 }}>
+                        {f.l} <s>{f.from}</s> → <b>{f.to}</b>
+                      </div>
+                    ))}
+                  </li>
+                ))}
+            </ul>
+          ) : null}
+        </div>
+      ) : null}
+
       {/* ── 기록 ── */}
       {mine.length ? (
         <div style={{ marginTop: 14 }}>
@@ -562,16 +794,21 @@ export function ApprovalPanel({ ev, flush, setSubmitting }: {
               .sort((a, b) => (a.at ?? '').localeCompare(b.at ?? ''))
               .map((a) => (
                 <li key={a.id}>
-                  {String(a.at ?? '').slice(0, 10)} · {name(a.uid)} ·{' '}
-                  {{
-                    accounting: '회계 승인',
-                    confirm: '팀원 확인',
-                    ceo: '최종결재',
-                    paid: '지급',
-                    reject: '돌려보냄',
-                  }[
-                    a.kind
-                  ] ?? a.kind}
+                  {ymdhm(a.at)} · {name(a.uid)} ·{' '}
+                  {/* submit 은 ApprovalKind 에 없는데 기록에는 남아 있다
+                      — 옛 앱이 상신을 그렇게 적었다. 이름이 없으면
+                      기록에 영어가 그대로 나온다. */}
+                  {(
+                    {
+                      accounting: '회계 승인',
+                      confirm: '팀원 확인',
+                      ceo: '최종결재',
+                      paid: '지급',
+                      reject: '돌려보냄',
+                      submit: '결재 올림',
+                      note: '의견',
+                    } as Record<string, string>
+                  )[a.kind] ?? a.kind}
                   {(a as { note?: string }).note
                     ? ` — ${(a as { note?: string }).note}`
                     : ''}

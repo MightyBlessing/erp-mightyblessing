@@ -175,9 +175,26 @@
   .bell:hover{color:var(--ink); border-color:var(--faint)}
   .bell[aria-expanded=true]{color:var(--accent-ink); border-color:var(--accent); background:var(--accent-soft)}
   .bell svg{width:17px; height:17px; display:block}
-  .bell .dot{position:absolute; top:-5px; right:-5px; min-width:17px; height:17px; padding:0 4px;
+  /* 알림이 쌓이면 숫자가 깨지던 자리.
+     box-sizing 이 border-box 라 height:17px 안에 테두리 2px 이 들어간다.
+     글자가 들어갈 칸은 13px 뿐인데 line-height 를 17px 로 줘서, 숫자가
+     동그라미 아래로 밀려 잘렸다. 한 자리일 때는 어쩌다 괜찮아 보였고
+     두 자리·「99+」가 되면 눈에 띄게 어긋났다.
+     줄높이로 가운데를 맞추지 않고 flex 로 맞춘다 — 글자 수가 몇이든
+     같은 자리에 온다. */
+  .bell .dot{position:absolute; top:-6px; right:-6px; min-width:18px; height:18px;
+    /* 글자 수만큼 넓어지게 한다.
+       left 를 안 주고 right 만 주면 브라우저는 글자가 놓일 자리(종
+       아이콘 오른쪽 끝)부터 right 까지 남은 폭 안으로 상자를 우겨넣는다.
+       그 자리가 20px 뿐이라 한 자리든 「99+」든 전부 20px 이 되고,
+       두 자리부터는 숫자가 동그라미 밖으로 비어져 나왔다.
+       max-content 로 폭을 먼저 정해 주면 줄어들 일이 없고, 오른쪽
+       끝을 붙박아 둔 채 왼쪽으로 늘어난다. */
+    width:max-content; white-space:nowrap;
+    padding:0 5px; display:flex; align-items:center; justify-content:center;
     background:var(--bad); color:#fff; border-radius:999px; font-size:10.5px; font-weight:700;
-    line-height:17px; font-family:var(--font-num); border:2px solid var(--paper)}
+    line-height:1; font-variant-numeric:tabular-nums;
+    font-family:var(--font-num); border:2px solid var(--paper)}
   .bellpanel{position:fixed; top:58px; right:max(16px, env(safe-area-inset-right,0px));
     width:min(330px, calc(100vw - 32px));
     max-height:min(62vh, 460px); overflow:auto; z-index:60;
@@ -249,9 +266,20 @@
   input:disabled,select:disabled,textarea:disabled{opacity:.6; cursor:not-allowed}
   :focus-visible{outline:2px solid var(--accent); outline-offset:2px; border-radius:4px}
   .row2{display:grid; grid-template-columns:1fr 1fr; gap:10px}
+  /* 적는 칸 하나에 단추 하나. row2 로 반씩 나누면 좁은 화면에서
+     적는 칸이 단추만 해져 글자가 잘린다 — 단추는 제 글자만큼만
+     차지하고 나머지를 적는 칸이 가져간다. */
+  .inrow{display:flex; gap:8px; align-items:center}
+  .inrow > input,.inrow > select{flex:1 1 auto; min-width:0}
+  .inrow > .btn{flex:0 0 auto; white-space:nowrap}
   .row3{display:grid; grid-template-columns:1fr 1fr 1fr; gap:10px}
-  @media(max-width:620px){ .row3{grid-template-columns:1fr} }
-  .hint{font-size:11.5px; color:var(--muted); margin:-5px 0 11px}
+  .row4{display:grid; grid-template-columns:repeat(4,1fr); gap:10px}
+  @media(max-width:620px){ .row3,.row4{grid-template-columns:1fr} }
+  @media(min-width:621px) and (max-width:900px){ .row4{grid-template-columns:1fr 1fr} }
+  /* 라벨 바로 밑에 붙는 안내라 위로 5px 당겨 둔 것인데, 적는 칸
+     밑에 올 때는 그 칸에 들러붙는다. 뒤에 올 때만 떼어 놓는다. */
+  .hint{font-size:11.5px; color:var(--muted); margin:-5px 0 11px; line-height:1.6}
+  .inrow + .hint,.row2 + .hint,.actions + .hint{margin-top:7px}
 
   .seg{display:flex; border:1px solid var(--line); border-radius:6px; overflow:hidden}
   .seg button{flex:1; border:0; background:var(--paper); color:var(--muted); font-family:inherit;

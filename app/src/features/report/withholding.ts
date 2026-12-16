@@ -42,8 +42,15 @@ export function whRows(
     if (String(on).slice(0, 7) !== ym) continue
     const c = compute(ev)
     ;(ev.members ?? []).forEach((m, i) => {
-      /* 받은 돈 = 당일 일급(근무했으면) + 준비 사례비 */
-      const amt = c.dayPay[i] + num(c.alloc[i], 0)
+      /* 계산서를 끊는 사업자는 신고할 것이 없다. 여기 끼면
+         지급명세서에 낼 일 없는 사람이 한 줄 들어간다. */
+      if (!c.wh[i]) return
+      /* 받은 돈 = 당일 일급(근무했으면) + 준비 사례비.
+         일급은 등급마다 단가가 다르다(정상·부분·예외). 일수 × 정상
+         단가로 세면 부분·예외로 나온 날까지 15만 원으로 쳐서, 실제로
+         이체한 적 없는 돈을 국세청에 신고하게 된다. compute() 가
+         등급별로 계산해 둔 c.dayPay[i] 를 그대로 쓴다. */
+      const amt = num(c.dayPay[i], 0) + num(c.alloc[i], 0)
       if (amt <= 0) return
       out.push({
         pid: m.pid ?? '',

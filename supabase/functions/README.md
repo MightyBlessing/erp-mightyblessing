@@ -116,6 +116,17 @@ cd ~/dev/erp-mightyblessing && supabase secrets set CRON_SECRET="붙여넣기"
 cd ~/dev/erp-mightyblessing && supabase secrets set SLACK_WEBHOOK_MONEY="두번째_웹후크_주소"
 ```
 
+전자결재 알림만 다른 채널로 보내고 싶으시면 (선택):
+
+```bash
+cd ~/dev/erp-mightyblessing && supabase secrets set SLACK_WEBHOOK_DOC="세번째_웹후크_주소"
+```
+
+넣으면 전자결재 문서의 결재 요청·승인·반려·수정이 그 채널로 간다.
+행사 정산 알림은 `SLACK_WEBHOOK_URL` 로 그대로 간다 — 행사 소식과 결재
+차례가 한 채널에 섞여 흐르면 자기 차례를 지나치게 된다 (2026-12-13 회의).
+지급·정산 완료는 어디서 나왔든 `SLACK_WEBHOOK_MONEY` 가 먼저다.
+
 안 넣으면 전부 `SLACK_WEBHOOK_URL` 한 곳으로 간다.
 
 들어갔는지 확인 (이름만 보이고 값은 안 보인다):

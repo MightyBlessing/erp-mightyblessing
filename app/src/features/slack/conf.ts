@@ -39,11 +39,22 @@ export const SLACK_FACE: Record<SlackKind, { e: string; t: string }> = {
   test: { e: ':satellite_antenna:', t: '연결 시험' },
 }
 
+/* ── 알림이 어느 이야기에서 나왔는가 ──
+   「행사 알림이랑 회계·전자결재 알림이 따로 왔으면 좋겠어」
+   — 2026-12-13 회의. 세훈 형이 결재할 문서가 있는 줄 몰랐던 게,
+   행사 소식과 결재 차례가 한 채널에 섞여 흐르기 때문이었다.
+
+   kind 로는 가를 수 없다. 행사 정산도 'ask' 를 보내고 지출결의서도
+   'ask' 를 보낸다 — 같은 움직임이고, 다른 건 어디서 나왔느냐다. */
+export type SlackTopic = 'settle' | 'doc'
+
 export interface SlackConf {
   /** 들어오는 웹후크 주소. 이걸 아는 사람은 그 채널에 글을 쓸 수 있다. */
   hook?: string
   /** 돈 알림만 따로 받을 주소. 비면 위 채널로 같이 간다. */
   hook2?: string
+  /** 전자결재 알림만 따로 받을 주소. 비면 위 채널로 같이 간다. */
+  hook3?: string
   /** 슬랙에서 지출을 올릴 수 있는 채널 */
   cmdCh?: string
   /** 알림 링크에 쓸 ERP 주소 */
@@ -56,9 +67,25 @@ export function isMoney(kind: SlackKind): boolean {
   return kind === 'due' || kind === 'paid' || kind === 'settled'
 }
 
-/** 두 번째 주소가 있으면 돈 알림은 그쪽으로. */
-export function slackHook(sl: SlackConf, kind: SlackKind): string {
-  return (isMoney(kind) && sl.hook2 ? sl.hook2 : sl.hook) || ''
+/** 어느 채널로 보낼 것인가.
+ *  돈이 먼저다 — 지급·정산 완료는 어디서 나왔든 돈 이야기이고,
+ *  돈만 따로 보겠다고 적어 둔 뜻을 결재 채널이 가로채면 안 된다. */
+export function slackHook(
+  sl: SlackConf,
+  kind: SlackKind,
+  topic?: SlackTopic,
+): string {
+  if (isMoney(kind) && sl.hook2) return sl.hook2
+  if (topic === 'doc' && sl.hook3) return sl.hook3
+  return sl.hook || ''
+}
+
+/** Edge Function 에 「어느 채널」인지 한 낱말로 알린다.
+ *  주소는 서버에만 있어서, 브라우저가 고를 수 있는 건 이름뿐이다. */
+export function slackCh(kind: SlackKind, topic?: SlackTopic): string {
+  if (isMoney(kind)) return 'money'
+  if (topic === 'doc') return 'doc'
+  return ''
 }
 
 /** 끄지 않았으면 켜진 것으로 본다. 설정을 한 번도 안 만진 기관에서

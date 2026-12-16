@@ -59,7 +59,7 @@ export function slackNotifications(app) {
     const text = String(req.body.text).slice(0, 3500)
     if (req.body.to && (await dmByEmail(req.body.to, text)))
       return res.json({ ok: true })
-    res.json(await postSlack(text, !!req.body.money))
+    res.json(await postSlack(text, !!req.body.money || req.body.ch === 'money', req.body.ch === 'doc'))
   })
 }
 export async function tick(now = new Date()) {

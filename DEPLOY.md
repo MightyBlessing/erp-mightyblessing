@@ -39,7 +39,7 @@ ERP_LOAD_SECONDS=7200 ./scripts/test-image mb-erp:local
 | GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET | Google OAuth 클라이언트 |
 | SMTP_URL, MAIL_FROM | 이메일 링크·인증 코드 발송용 SMTP와 인증된 발신 주소 |
 | EVIDENCE_BUCKET, AWS_REGION | 증빙 버킷과 리전. S3_ENDPOINT는 로컬 S3 호환 테스트용이다. |
-| SLACK_BOT_TOKEN, SLACK_SIGNING_SECRET, SLACK_WEBHOOK_URL, SLACK_WEBHOOK_MONEY | Slack 앱 자격과 알림 채널. 마지막 항목은 선택이다. 슬래시 명령과 이벤트 URL은 `/api/slack/events`다. |
+| SLACK_BOT_TOKEN, SLACK_SIGNING_SECRET, SLACK_WEBHOOK_URL, SLACK_WEBHOOK_MONEY, SLACK_WEBHOOK_DOC | Slack 앱 자격과 알림 채널. 금액·전자결재 전용 채널은 선택이며 미설정 시 기본 채널을 사용한다. 슬래시 명령과 이벤트 URL은 `/api/slack/events`다. |
 | MCP_TOKENS | 사용자별 토큰과 기존 명부 메일의 매핑. 클라이언트는 `/api/mcp`에 Bearer 인증으로 연결한다. |
 
 ## 이관과 검증

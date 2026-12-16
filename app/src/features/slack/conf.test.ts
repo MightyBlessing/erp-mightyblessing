@@ -3,6 +3,7 @@ import {
   appBase,
   appLink,
   sayText,
+  slackCh,
   slackHook,
   slackOn,
   ymdKo,
@@ -23,6 +24,28 @@ describe('어느 채널로 가나', () => {
     for (const k of ['due', 'paid', 'settled'] as const) {
       expect(slackHook(sl, k)).toBe('https://hooks.slack.com/money')
     }
+  })
+
+  it('전자결재는 세 번째 채널이 있으면 그쪽으로', () => {
+    const s3: SlackConf = { ...sl, hook3: 'https://hooks.slack.com/doc' }
+    expect(slackHook(s3, 'ask', 'doc')).toBe('https://hooks.slack.com/doc')
+    /* 행사 정산은 같은 'ask' 라도 맨 위 채널이다 */
+    expect(slackHook(s3, 'ask', 'settle')).toBe('https://hooks.slack.com/a')
+  })
+
+  it('돈이 먼저다 — 결재 채널이 돈 채널을 가로채지 않는다', () => {
+    const s3: SlackConf = { ...sl, hook3: 'https://hooks.slack.com/doc' }
+    expect(slackHook(s3, 'paid', 'doc')).toBe('https://hooks.slack.com/money')
+  })
+
+  it('세 번째 채널이 없으면 결재도 기본 채널로', () => {
+    expect(slackHook(sl, 'ask', 'doc')).toBe('https://hooks.slack.com/a')
+  })
+
+  it('함수에 보낼 채널 이름', () => {
+    expect(slackCh('ask', 'doc')).toBe('doc')
+    expect(slackCh('ask', 'settle')).toBe('')
+    expect(slackCh('paid', 'doc')).toBe('money')
   })
 
   it('두 번째 채널이 없으면 전부 기본 채널로', () => {

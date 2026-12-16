@@ -90,7 +90,7 @@ export function createApp(options = {}) {
   })
   app.get('/api/docs/:collection', async (req, res) => {
     const result = await pool.query(
-      "select id,case when collection='config' and id='slack' then data-'hook'-'hook2' else data end as data,version from docs where collection=$1 and ($2::text is null or id=$2) order by id",
+      "select id,case when collection='config' and id='slack' then data-'hook'-'hook2'-'hook3' else data end as data,version from docs where collection=$1 and ($2::text is null or id=$2) order by id",
       [req.params.collection, req.query.id ?? null],
     )
     res.json(result.rows)

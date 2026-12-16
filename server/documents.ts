@@ -73,7 +73,7 @@ async function approvals(db, id, ev, roleMap) {
       "select distinct m.uid from docs p join members m on m.uid::text=p.data->>'uid' where p.collection='people' and p.id=any($1::text[])",
       [pids],
     )
-  ).rows.map((r) => r.uid)
+  ).rows.map((r) => r.uid).filter((u) => !['ceo', 'accounting'].includes(roleMap[u]))
   return {
     acct:
       accountants.length > 0 && accountants.every((u) => has('accounting', u)),
@@ -220,6 +220,7 @@ export async function change(req, res) {
     if (collection === 'config' && id === 'slack') {
       delete data.hook
       delete data.hook2
+      delete data.hook3
     }
     if (collection === 'events') {
       validateRates(data)
@@ -237,11 +238,18 @@ export async function change(req, res) {
     }
     if (collection === 'approvals') {
       const ev = (await read(db, 'events', data.eventId))?.data
-      requireValue(
-        ev?.status === 'submitted' &&
-          data.uid === member.uid &&
-          id === [data.eventId, data.kind, member.uid].join('__'),
-      )
+      const key = [data.eventId, data.kind, member.uid].join('__')
+      requireValue(data.uid === member.uid)
+      const note = data.kind === 'note'
+      if (note) {
+        requireValue(
+          !old && ['submitted', 'paid'].includes(ev?.status) &&
+          id.startsWith(key + '__') && /^n[a-z0-9]+$/.test(id.slice(key.length + 2)) &&
+          typeof data.note === 'string' && data.note.trim().length > 0,
+        )
+      } else {
+        requireValue(ev?.status === 'submitted' && id === key)
+      }
       const p = await approvals(db, data.eventId, ev, roleMap)
       if (data.kind === 'submit')
         requireValue(
@@ -268,7 +276,7 @@ export async function change(req, res) {
           { ...ev, status: 'draft', updatedAt: iso() },
           member.uid,
         )
-      } else requireValue(false)
+      } else requireValue(note)
       data.at = iso()
       data.round = ev.approvalRound
     }

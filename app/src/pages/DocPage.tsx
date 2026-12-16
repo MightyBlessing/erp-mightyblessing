@@ -13,7 +13,7 @@ import {
   removeStep,
   stepRoleLabel,
 } from '../features/docs/line'
-import { put, patch } from '../services/docs'
+import { put, patch, remove } from '../services/docs'
 import { paths } from '../routes/paths'
 import { docSay, docLabel, type DocMove } from '../features/slack/doc'
 import { docNotifs } from '../features/docs/notify'
@@ -31,6 +31,7 @@ import { here, slackSay } from '../features/slack/send'
 import type { SlackConf } from '../features/slack/conf'
 import {
   docStatus,
+  nextDocNo,
   currentStep,
   isMyTurn,
   canEditNow,
@@ -41,12 +42,19 @@ import {
 } from '../features/docs/doc'
 import { DocEdit } from '../features/docs/DocEdit'
 import { missingFields } from '../features/docs/validate'
+import { docDiff, docDiffLine, docMoneyHit, type DocDiffRow } from '../features/docs/docdiff'
+
+interface DocLog {
+  at: string
+  by: string
+  fields: DocDiffRow[]
+}
 import { savePdf, printDoc } from '../features/docs/pdf'
 import type { PreviewCtx } from '../features/docs/preview'
 import { DocPaper } from '../components/DocPaper'
 import { Evidence } from '../components/Evidence'
 import { expTotal } from '../features/docs/preview'
-import { won, today } from '../features/format'
+import { won, today, ymdhm } from '../features/format'
 import type { Bank, LedgerRow, MbEvent } from '../types/db'
 
 export function DocPage({ edit = false }: { edit?: boolean }) {
@@ -59,7 +67,11 @@ export function DocPage({ edit = false }: { edit?: boolean }) {
   const brand = useBrand()
   const slack = useDoc<SlackConf>('config', 'slack') ?? {}
   const notify = useNotify()
+  const [showLog, setShowLog] = useState(false)
+  const [delOn, setDelOn] = useState(false)
   const d = useDoc<Doc>('docs', id)
+  /* 번호를 매기려면 이미 나간 번호를 다 봐야 한다. */
+  const { rows: allDocs } = useCollection<Doc>('docs')
   const { rows: events } = useCollection<MbEvent>('events')
   const { rows: banks } = useCollection<Bank>('banks')
   const { byId: ledgerById } = useCollection<LedgerRow>('ledger')
@@ -136,16 +148,26 @@ export function DocPage({ edit = false }: { edit?: boolean }) {
     const body = { ...d!, ...cur } as Doc
     const miss = send ? missingFields(body) : []
     if (miss.length) {
-      throw new Error(miss.join(' · ') + ' 을(를) 채워주세요')
+      throw new Error(miss.join(' · ') + '을(를) 채워주세요')
     }
     if (send && st === 'draft' && !(body.steps ?? []).length) {
       throw new Error('결재선을 먼저 넣어주세요')
     }
     const { id: _x, ...rest } = body as Doc & { id?: string }
     void _x
+    /* 결재가 돌기 시작한 뒤의 수정은 기록으로 남긴다. 정산에는
+       「고친 내역」이 붙었는데 문서에는 없었다 — 알림만 가고
+       무엇이 어떻게 바뀌었는지는 아무 데도 안 남았다. */
+    const rows = st !== 'draft' ? docDiff(d, body as Doc) : []
     const next: Record<string, unknown> = {
       ...rest,
       updatedAt: new Date().toISOString(),
+    }
+    if (rows.length) {
+      next.log = [
+        ...((d?.log as DocLog[] | undefined) ?? []),
+        { at: new Date().toISOString(), by: uid, fields: rows },
+      ]
     }
     if (send && st === 'draft') next.status = 'submitted'
     await put('docs', d!.id, next)
@@ -157,7 +179,22 @@ export function DocPage({ edit = false }: { edit?: boolean }) {
     }
     /* 결재가 돌기 시작한 뒤에 내용이 바뀌면, 이미 도장을 찍은 사람이
        무엇에 찍었는지 달라진다. */
-    if (st !== 'draft') tell(body, 'edit')
+    if (st !== 'draft') {
+      tell(body, 'edit')
+      /* 도장을 찍은 사람은 자기가 본 것이 달라진 것이다. 슬랙만
+         보내고 앱 안에는 안 남기면, 슬랙을 안 보는 사람은 모른다. */
+      const signed = [
+        ...new Set((d?.steps ?? []).filter((s) => s.state === 'approved').map((s) => s.uid)),
+      ].filter((u) => u && u !== uid)
+      if (signed.length && rows.length) {
+        notify(
+          signed,
+          `${me?.name || '누군가'} 님이 「${docLabel(d!)}」을(를) 고쳤습니다 — ${docDiffLine(rows)}` +
+            (docMoneyHit(rows) ? ' · 돈에 관한 칸입니다' : ''),
+          d!.id,
+        )
+      }
+    }
     if (send) nav(paths.doc(d!.id))
   }
 
@@ -188,6 +225,7 @@ export function DocPage({ edit = false }: { edit?: boolean }) {
         slack,
         here(),
       ),
+      { topic: 'doc' },
     )
     notify(
       [String(d!.drafter ?? '')],
@@ -202,14 +240,29 @@ export function DocPage({ edit = false }: { edit?: boolean }) {
     if (i < 0) throw new Error('지금 결재할 자리가 없습니다')
     const steps = [...(d!.steps ?? [])]
     steps[i] = { ...steps[i], state, at: new Date().toISOString(), memo }
+    const after: Doc = { ...d!, steps }
+    /* ── 문서번호는 최종 결재가 끝나야 붙인다 (2026-12-15, 현빈님 결정) ──
+       전에는 문서 종류 카드를 누르는 순간 번호가 하나 나갔다. 그래서
+       열어만 보고 버린 빈 문서가 번호를 먹고, 대장에는 어디에도 없는
+       번호가 구멍으로 남았다. 공문 번호는 나간 문서에 붙는 것이지
+       만들다 만 종이에 붙는 것이 아니다.
+
+       번호가 비어 있을 때만 매긴다. 반려됐다 다시 승인돼도 번호는
+       처음 것 그대로다 — 같은 문서가 두 번호로 돌아다니면 안 된다. */
+    const no =
+      !d!.no && docStatus(after) === 'approved'
+        ? nextDocNo(allDocs, String(d!.type ?? ''))
+        : ''
+    if (no) after.no = no
     await patch<Doc>('docs', d!.id, {
       steps,
+      ...(no ? { no } : {}),
       updatedAt: new Date().toISOString(),
     })
     setMemo('')
     /* 찍기 전 문서로 알리면 결재선이 한 칸 뒤처져 보인다 — 방금
        승인한 사람이 아직 「대기」로 나간다. */
-    tell({ ...d!, steps }, state === 'rejected' ? 'reject' : 'approve')
+    tell(after, state === 'rejected' ? 'reject' : 'approve')
   }
 
   /* 사람들이 하루 종일 보는 건 슬랙이다. ERP 안에만 띄워 두면 안 본다.
@@ -227,7 +280,7 @@ export function DocPage({ edit = false }: { edit?: boolean }) {
       },
       slack,
     )
-    if (out) void slackSay(slack, out.kind, out.say)
+    if (out) void slackSay(slack, out.kind, out.say, { topic: 'doc' })
 
     /* 슬랙을 안 쓰는 사람도, 채널을 나간 사람도 있다.
        「나한테 온 것」은 앱 안에도 남아 있어야 한다. */
@@ -254,6 +307,7 @@ export function DocPage({ edit = false }: { edit?: boolean }) {
   const bankName = (b: string) => banks.find((x) => x.id === b)?.name ?? ''
 
   const steps = d.steps ?? []
+  const docLog = (d.log as DocLog[] | undefined) ?? []
   const coop = coopPick(d, roles)
   /* 결재선은 작성중일 때만 짠다. 결재가 돌기 시작한 뒤에 사람을
      넣거나 빼면, 이미 승인한 사람이 못 본 자리가 생긴다. */
@@ -315,7 +369,11 @@ export function DocPage({ edit = false }: { edit?: boolean }) {
                   disabled={busy}
                   onClick={() => void run(() => save(true))}
                 >
-                  {st === 'draft' ? '보내기' : '저장하고 나가기'}
+                  {/* 「보내기」가 결재를 올리는 단추인 걸 이름만 보고는
+                      알 수 없었다. 아래 결재선 칸의 단추와 같은 일을
+                      하는데 이름이 달라, 둘 중 뭘 눌러야 하는지도 모른다.
+                      여기는 고친 것까지 같이 저장한다는 점만 다르다. */}
+                  {st === 'draft' ? '저장하고 결재 올리기' : '저장하고 나가기'}
                 </button>
               </div>
             </>
@@ -397,9 +455,9 @@ export function DocPage({ edit = false }: { edit?: boolean }) {
                     </div>
                     <div className="m">
                       {s.state === 'approved'
-                        ? `승인 · ${String(s.at ?? '').slice(0, 10)}`
+                        ? `승인 · ${ymdhm(s.at)}`
                         : s.state === 'rejected'
-                          ? `반려 · ${String(s.at ?? '').slice(0, 10)}`
+                          ? `반려 · ${ymdhm(s.at)}`
                           : /* 아직 안 올린 문서는 아무도 차례가 아니다.
                                「지금 차례」라고 적으면 기다리는 사람이
                                생긴다 — 결재는 시작도 안 했는데. */
@@ -500,6 +558,16 @@ export function DocPage({ edit = false }: { edit?: boolean }) {
                     disabled={busy}
                     onClick={() =>
                       void run(async () => {
+                        /* ── 올리는 길이 둘인데 검사가 한쪽에만 있었다 ──
+                           편집 화면의 단추는 빈 칸과 결재선을 보는데 여기는
+                           상태만 바꿨다. 그래서 수신도 제목도 금액도 비어
+                           있는 공문이 아래 단추로는 그대로 결재를 돌았다.
+                           재훈님이 짚은 「0원 정산도 올리기가 됨」과 같은
+                           종류가 문서 쪽에도 있었던 것이다. */
+                        const miss = missingFields(d!)
+                        if (miss.length) {
+                          throw new Error(miss.join(' · ') + '을(를) 채워주세요')
+                        }
                         await patch<Doc>('docs', d!.id, {
                           status: 'submitted',
                           updatedAt: new Date().toISOString(),
@@ -512,6 +580,41 @@ export function DocPage({ edit = false }: { edit?: boolean }) {
                   </button>
                 </div>
               ) : null}
+
+              {/* ── 작성중 문서는 지울 수 있다 (2026-12-15) ──
+                  여태 문서는 지우지도 접지도 못했다. 종류 카드를 눌러
+                  열어만 보고 나간 빈 문서가 목록에 영영 쌓였고, 잘못
+                  고른 서식도 그대로 남았다. 쌓인 빈 문서는 「이게 진짜
+                  올라간 건가」를 매번 다시 묻게 만든다.
+
+                  결재가 돌기 시작한 뒤에는 못 지운다. 한 번이라도 도장이
+                  찍힌 문서는 기록이지 종이가 아니다 — 반려된 문서도
+                  왜 반려됐는지가 남아야 한다. */}
+              <div className="actions" style={{ marginTop: 10 }}>
+                {delOn ? (
+                  <>
+                    <button
+                      className="btn danger sm"
+                      disabled={busy}
+                      onClick={() =>
+                        void run(async () => {
+                          await remove('docs', d!.id)
+                          nav(paths.docs('mine'))
+                        })
+                      }
+                    >
+                      지움
+                    </button>{' '}
+                    <button className="btn sm" onClick={() => setDelOn(false)}>
+                      그만
+                    </button>
+                  </>
+                ) : (
+                  <button className="btn sm" onClick={() => setDelOn(true)}>
+                    이 문서 지우기
+                  </button>
+                )}
+              </div>
             </>
           ) : null}
 
@@ -555,6 +658,36 @@ export function DocPage({ edit = false }: { edit?: boolean }) {
           {err ? (
             <div className="note n-bad" style={{ marginTop: 10 }}>
               {err}
+            </div>
+          ) : null}
+
+          {/* 결재가 도는 중에 고친 내역. 접어 두고, 궁금할 때 연다 —
+              정산 화면과 같다. 펼쳐 두면 결재선이 밀려 내려간다. */}
+          {docLog.length ? (
+            <div style={{ marginTop: 10 }}>
+              <button className="btn sm" onClick={() => setShowLog(!showLog)}>
+                고친 내역 {docLog.length}번 {showLog ? '▴' : '▾'}
+              </button>
+              {showLog ? (
+                <div className="steps" style={{ marginTop: 8 }}>
+                  {docLog.map((g, i) => (
+                    <div key={i} className="step">
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <div className="t">
+                          {ymdhm(g.at)} · {name(g.by)}
+                        </div>
+                        {g.fields.map((f, j) => (
+                          <div key={j} className="m">
+                            {f.l} {f.from ? <s>{f.from}</s> : null}{' '}
+                            {f.from ? '→ ' : ''}
+                            <b>{f.to}</b>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : null}
             </div>
           ) : null}
         </section>
@@ -634,6 +767,7 @@ export function DocPage({ edit = false }: { edit?: boolean }) {
                                 slack,
                                 'due',
                                 dueSay(d!, sched, slack, here()),
+                                { topic: 'doc' },
                               )
                             })
                           }

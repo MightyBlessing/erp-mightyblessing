@@ -8,7 +8,7 @@
    그대로 찍혀 있던 문장이라 한 글자도 고치지 않았다. */
 
 import { applySchema } from './apply'
-import { nextDocNo, type Doc } from './doc'
+import { type Doc } from './doc'
 import { today } from '../format'
 
 export interface OfficialForm {
@@ -83,7 +83,6 @@ function base(uid: string) {
 
 export function newOfficialBody(
   form: string,
-  all: Doc[],
   uid: string,
   org: OrgConf = {},
 ): Omit<Doc, 'id'> {
@@ -93,7 +92,7 @@ export function newOfficialBody(
     form: form || 'rent',
     scope: 'out',
     title: f.t || '(제목을 입력하세요)',
-    no: nextDocNo(all, 'official'),
+    no: '',
     date: today(),
     to: '',
     cc: '',
@@ -126,14 +125,13 @@ export function expenseSteps(uid: string, accountingUid?: string): Doc['steps'] 
 }
 
 export function newExpenseBody(
-  all: Doc[],
   uid: string,
   accountingUid?: string,
 ): Omit<Doc, 'id'> {
   return {
     type: 'expense',
     title: '지출결의서',
-    no: nextDocNo(all, 'expense'),
+    no: '',
     date: today(),
     eventId: '',
     account: '기타',
@@ -150,11 +148,11 @@ export function newExpenseBody(
   }
 }
 
-export function newApplyBody(kind: string, all: Doc[], uid: string, title: string): Omit<Doc, 'id'> {
+export function newApplyBody(kind: string, uid: string, title: string): Omit<Doc, 'id'> {
   const body: Record<string, unknown> = {
     type: kind,
     title,
-    no: nextDocNo(all, kind),
+    no: '',
     date: today(),
     steps: firstStep(uid),
     ...base(uid),
@@ -170,9 +168,9 @@ export function newApplyBody(kind: string, all: Doc[], uid: string, title: strin
 /** 양식 고르개에서 고른 것 하나로 속을 만든다. */
 export function newDocBody(
   kind: string,
-  opts: { all: Doc[]; uid: string; title: string; org?: OrgConf; accountingUid?: string },
+  opts: { uid: string; title: string; org?: OrgConf; accountingUid?: string },
 ): Omit<Doc, 'id'> {
-  if (kind === 'official') return newOfficialBody('rent', opts.all, opts.uid, opts.org)
-  if (kind === 'expense') return newExpenseBody(opts.all, opts.uid, opts.accountingUid)
-  return newApplyBody(kind, opts.all, opts.uid, opts.title)
+  if (kind === 'official') return newOfficialBody('rent', opts.uid, opts.org)
+  if (kind === 'expense') return newExpenseBody(opts.uid, opts.accountingUid)
+  return newApplyBody(kind, opts.uid, opts.title)
 }

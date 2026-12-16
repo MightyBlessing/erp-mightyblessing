@@ -35,6 +35,27 @@ export function num(v: unknown, d = 0): number {
   return Number.isNaN(n) ? d : n
 }
 
+/** 담아둔 값에서 날짜와 시각 — 「2026-12-14 21:05」.
+ *
+ *  결재 기록을 날짜까지만 보여주면 같은 날 오간 일의 앞뒤를 알 수 없다.
+ *  회계가 금액을 고친 것이 팀원이 확인하기 전이었는지 뒤였는지는
+ *  분 단위로 봐야 가려진다.
+ *
+ *  ymd 와 같은 이유로 이 컴퓨터 시간으로 바꿔서 끊는다. 시각이 없는
+ *  값이면 날짜만 돌려준다 — 없는 시각을 0시로 지어내지 않는다. */
+export function ymdhm(v: unknown): string {
+  const x = String(v ?? '')
+  if (!x) return ''
+  if (!x.includes('T')) return x.slice(0, 10)
+  const d = new Date(x)
+  if (Number.isNaN(d.getTime())) return x.slice(0, 10)
+  const p = (n: number) => String(n).padStart(2, '0')
+  return (
+    `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}` +
+    ` ${p(d.getHours())}:${p(d.getMinutes())}`
+  )
+}
+
 /** 담아둔 값에서 날짜만. 시각이 붙어 있으면 이 컴퓨터 시간으로 바꿔서 끊는다.
  *  toISOString() 을 그냥 자르면 한국에서 새벽 0~9시에 「오늘」이 어제가 된다. */
 export function ymd(v: unknown): string {

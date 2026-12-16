@@ -53,6 +53,10 @@ export interface EventMember {
   w?: boolean;
   /** 대표가 기여도를 보고 직접 적은 금액. 비어 있으면 계산에 맡긴다. */
   fix?: number | string;
+  /** 원천세를 안 붙이는 사람. 계산서를 끊는 사업자가 그렇다.
+   *  붙는 쪽이 기본이라 끄는 쪽만 적어 둔다 — 그래야 옛 정산이
+   *  지금까지와 똑같이 계산된다. */
+  nowh?: boolean;
   memo?: string;
 }
 
@@ -112,6 +116,10 @@ export interface MbEvent {
   rcvs?: Rcv[];
   /** 이 채널에서 /지출 을 치면 이 행사로 달린다 */
   slackCh?: string;
+  /** 총괄표 세부항목 앞에 붙는 행사 코드 (260523_WELOVE화해).
+   *  회계 시트에서 온 과거 줄은 ev 가 비어 있어서, 이 코드가 같은
+   *  행사라는 유일한 표시다. */
+  code?: string;
   updatedAt?: string;
   /** 지급 완료 처리한 날 */
   paidOn?: string;
@@ -120,6 +128,9 @@ export interface MbEvent {
   memo?: string;
   createdBy?: string;
   createdAt?: string;
+  /** 결재가 도는 동안 무엇이 바뀌었는지. 옛 erp.html 이 쌓던 모양을
+   *  그대로 쓴다 — 같은 DB 라 옛 행사에 이미 들어 있는 줄이 있다. */
+  log?: { at: string; by: string; fields: { k: string; l: string; from: string; to: string }[] }[];
 }
 
 /* ── 회계장부 ── */
@@ -127,6 +138,12 @@ export interface MbEvent {
 export interface LedgerRow {
   id: string;
   on: Ymd;
+  /** 귀속 월 (1~12). 회계 시트의 「월별」 칸이다.
+   *  돈이 오간 날과 그 돈이 속한 달은 자주 다르다 — 4 월 행사비를
+   *  3 월에 미리 보내고 6 월에 정산받는 식이다. 시트의 총괄표가
+   *  이 칸으로 묶으므로, 이게 없으면 ERP 와 시트 숫자가 안 맞는다.
+   *  비어 있으면 on 의 달로 본다. */
+  ym?: number;
   /** 'move' 는 통장 사이 이동이다. 수입도 지출도 아니라서
    *  집계에서는 빼고 세고, 잔액에서는 보낸 쪽을 빼고 받은 쪽에 더한다. */
   dir: 'in' | 'out' | 'move';
@@ -160,8 +177,18 @@ export interface Bank {
 export interface Person {
   id: string;
   name: string;
+  /** 이 사람의 ERP 계정(members.uid). 명부와 계정을 잇는 끈은 이 한 칸뿐이다.
+   *  비어 있으면 정산표에 이름은 올라 있는데 「팀원 확인」을 누를 수가 없다. */
+  uid?: string;
   phone?: string;
+  email?: string;
   bank?: string;
+  /** 계좌번호. 옛 ERP 가 'acct' 로 넣어 둬서 그 이름을 그대로 쓴다. */
+  acct?: string;
+  /** 지급명세서에 신고하는 역할 */
+  taxRole?: string;
+  note?: string;
+  /** 옛 이름. 실제 자료에는 거의 없다 — acct 를 쓴다. */
   bankNo?: string;
   memo?: string;
 }

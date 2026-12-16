@@ -1,4 +1,4 @@
-import { useCallback } from 'react'
+import { useCallback, useEffect, useRef } from 'react'
 import { useAuth } from '../services/auth'
 import { useCollection, useDoc } from './useCollection'
 import { put, patch, remove } from '../services/docs'
@@ -81,9 +81,58 @@ export function useNotify() {
         at: new Date().toISOString(),
       }
       if (go) row.go = go
-      /* 알림 하나 못 보냈다고 결재가 안 된 것이 되면 안 된다. */
-      void put('notifs', newNotifId(), row).catch(() => {})
+      /* 알림 하나 못 보냈다고 결재가 안 된 것이 되면 안 된다.
+         다만 아무 말 없이 삼키면 「알림이 안 뜬다」가 왜 그런지
+         알 길이 없다 — 안 보낸 것인지, 보냈는데 막힌 것인지,
+         보냈는데 안 보이는 것인지 구별이 안 된다. 콘솔에는 남긴다. */
+      void put('notifs', newNotifId(), row).catch((e) => {
+        console.warn('[알림] 못 보냈습니다', e)
+      })
     },
     [uid],
   )
+}
+
+/* ── 새로 들어온 사람은 스스로를 알린다 ──
+   옛 erp.html 은 처음 들어온 사람이 「○○ 님이 합류했습니다.
+   역할을 지정해 주세요」를 모두에게 띄웠다. 옮겨 오면서 보내는
+   쪽이 빠졌다 — 받는 쪽(Bell 의 roles 분기)만 남아서, 아무도
+   보내지 않는 알림을 기다리는 코드가 되어 있었다.
+
+   그동안 새로 가입한 사람은 아무 데도 안 뜨고, 역할이 없으니
+   아무것도 못 한다. 본인은 빈 화면만 보고, 관리자는 누가 왔는지
+   모른다. 둘 다 상대가 먼저 말해 주기를 기다린다.
+
+   옛 코드는 members 행이 만들어진 지 14일이 넘으면 넘어갔는데,
+   지금 members 에는 그 날짜가 없다. 대신 역할이 아직 없는
+   사람만 알린다 — 알려야 할 것이 바로 그것이고, 쓰던 사람은
+   역할이 있으니 뒤늦게 「합류했습니다」가 뜨지 않는다. */
+export function useJoinAnnounce() {
+  const { session, me } = useAuth()
+  const uid = session?.user.id ?? ''
+  const name = me?.name || ''
+  const { loading } = useCollection<Profile & { id: string }>('profiles')
+  const mine = useDoc<Profile>('profiles', uid)
+  const roles = useDoc<{ map?: Record<string, string> }>('config', 'roles')
+  const notify = useNotify()
+  const done = useRef(false)
+
+  useEffect(() => {
+    if (done.current || !uid || loading || mine) return
+    /* 역할 설정을 아직 못 읽었으면 기다린다. 못 읽은 것을
+       「없다」로 읽으면 쓰던 사람도 신규로 뜬다. */
+    if (!roles) return
+    done.current = true
+    const at = new Date().toISOString()
+    void put('profiles', uid, { avatar: '', joinedAt: at, notifReadAt: at, updatedAt: at })
+      .then(() => {
+        if (!(roles.map ?? {})[uid]) {
+          notify('*', `${name || '새 사용자'} 님이 합류했습니다. 역할을 지정해 주세요.`, '', {
+            v: 'roles',
+            uid,
+          })
+        }
+      })
+      .catch(() => {})
+  }, [uid, name, loading, mine, roles, notify])
 }

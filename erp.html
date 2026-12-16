@@ -523,6 +523,14 @@ try{
       <button type="button" class="bell" id="themeBtn" aria-label="화면 테마"></button>
       <span class="bellwrap"><button type="button" class="bell" id="bellBtn" aria-label="알림" aria-expanded="false" hidden></button></span>
       <span class="who" id="who"></span></div>
+    <!-- ── 여기는 옛 ERP 다 ──
+         「안 되는 버튼들도 있고 올드 과거 ERP 들도 그대로 살아 있고」
+         — 2026-12-13 회의. 주소만 보고는 어느 쪽에 있는지 알 수가 없어서,
+         새 ERP 에서 고친 것이 안 보인다고 생각하게 된다. 한 줄 띄운다.
+         자료는 같은 곳을 보니 어느 쪽에서 고쳐도 똑같이 반영된다.
+         새 ERP 가 / 에 올라가 있을 때만 띄운다 — 아티팩트나 혼자 띄운
+         사본에서는 갈 곳이 없다. -->
+    <div class="page" id="oldbar" hidden></div>
     <div class="page" id="app"><div class="card"><div class="empty"><strong>불러오는 중</strong>잠시만 기다려 주세요.</div></div></div>
   </div>
 </div>
@@ -732,7 +740,9 @@ try{
     return (v&&v.length)?v:def;
   }
   function ACC(){ return cfgList('accounts',ACCOUNTS_DEF); }
-  var METHODS={bank:'계좌이체',card:'법인카드',cash:'현금'};
+  /* 「마블 카드로 결제한 건지 돈으로 쓴 건지를 적게끔」 — 2026-12-13 회의.
+     키는 그대로 둔다. 바꾸면 이미 적힌 문서의 뜻이 달라진다. */
+  var METHODS={bank:'계좌이체',card:'마블 법인카드',cash:'현금',adv:'개인 대납 (돌려받기)'};
   var PAY_LABEL={pending:'지급대기',sched:'지급예정',paid:'지급완료'};
   var OV_KEYS=['행사명','행사목적','일시','주관','주최/협력','세부장소','참석인원','기타(요청)사항'];
   var OV_LETTER=['가','나','다','라','마','바','사','자'];
@@ -1208,8 +1218,19 @@ try{
        마블은 원천세 3.3% 를 떼지 않고 전액 보내고 회사가 따로 신고한다.
        그 3.3% 도 이 행사가 쓰는 돈이다. 예산 전부를 사람에게 나눠 주면
        세금 낼 몫이 예산 밖으로 새고, 행사는 3.3% 만큼 조용히 적자가 난다.
-       그래서 나눠 줄 수 있는 몫은 예산을 1.033 으로 나눈 것이다. */
-    var whBudget=fundBase-Math.round(fundBase/(1+WH_RATE));  /* 원천세로 나갈 몫 */
+       그래서 나눠 줄 수 있는 몫은 예산을 1.033 으로 나눈 것이다.
+
+       다만 모두에게 붙는 건 아니다. 계산서를 끊는 사업자는 원천세가
+       없는데, 그 사람 몫까지 3.3% 를 떼 두면 쓸 수 있는 돈이 괜히
+       줄어든다. 그래서 세금이 붙는 사람 몫이 전체에서 차지하는 만큼만
+       잡는다 — 전원에게 붙으면 지금까지와 똑같은 1.033 이다. */
+    var whList=ms.map(memberWh);
+    var wish=ms.map(function(m,i){ var v=memberFix(m); return dayPay[i]+(v===null?0:v); });
+    var wishAll=wish.reduce(function(a,b){return a+b;},0);
+    var whShare = wishAll>0
+      ? wish.reduce(function(a,b,i){return a+(whList[i]?b:0);},0)/wishAll
+      : (ms.length ? whList.filter(Boolean).length/ms.length : 1);
+    var whBudget=fundBase-Math.round(fundBase/(1+WH_RATE*whShare));  /* 원천세로 나갈 몫 */
     var payBudget=fundBase-whBudget;                          /* 사람에게 나갈 몫 */
     /* 기본: 사례비 예산 안에 당일 일급이 포함된다. 'opex'로 둔 행사만 운영비에서 따로 나간다. */
     /* 당일 일급도 사례비 예산에서 나간다. 예전에는 「운영비 별도」로
@@ -1261,12 +1282,14 @@ try{
        어긋난다 — 회계가 두 숫자를 맞춰 보는 자리가 생긴다. */
     var payTotal0=dayTotal+prepTotal, whTotal=0;
     ms.forEach(function(m,i){
+      /* 사업자는 빼고 센다. 안 빼면 신고할 일 없는 세금이 장부에 남는다. */
+      if(!whList[i]) return;
       var a=dayPay[i]+num(alloc[i],0);
       if(a<=0) return;
       whTotal+=Math.floor(a*INC_RATE)+Math.floor(a*LOC_RATE);
     });
     return {net:net,rate:rate,rate2:rate2,rate3:rate3,ratio:ratio,cap:cap,workedCount:workedCount,dayTotal:dayTotal,fundBase:fundBase,
-      whBudget:whBudget,payBudget:payBudget,whTotal:whTotal,costTotal:payTotal0+whTotal,
+      whBudget:whBudget,payBudget:payBudget,whTotal:whTotal,wh:whList,whShare:whShare,costTotal:payTotal0+whTotal,
       pool:pool,days:dayList,dayGrades:gradeList,dayPay:dayPay,fixed:ms.map(memberFix),
       alloc:alloc,capped:capped,anyCap:capped.some(Boolean),
       want:want,wantTotal:wantTotal,scale:scale,scaled:scaled,
@@ -1298,15 +1321,31 @@ try{
 
      목록도 이메일 표시도 이미 sameHuman 으로 묶고 있다. 여기만 다르게
      세면 화면에서는 한 사람인데 확인 대상에서만 빠진다. */
-  function evConfirmUids(ev){
-    var seen={},out=[];
+  /* ─── 팀원 확인 대상 ───
+     빈 줄은 사람이 아니다. 「+ 팀원 추가」를 눌러 두고 이름을 안 적은
+     줄이 표 끝에 남는데, 그걸 세는 바람에 「계정 없는 분 5명」 같은
+     말이 떴다 — 명부에 없는 사람이 다섯이나 있는 줄 알고 찾아다니게
+     된다.
+     회계와 대표는 뺀다. 회계는 2 단계에서 전원이 검토하고 대표는
+     기안하고 4 단계에서 최종결재를 한다. 그 사람들을 여기에도 넣으면
+     같은 사람이 두 번 세어진다 — 회계 둘이 검토를 누른 것만으로
+     과반이 차서, 정작 돈을 받는 팀원은 한 명도 안 보고 넘어갔다.
+     팀원 확인은 「받는 사람이 제 금액을 봤는가」를 묻는 자리다. */
+  function evConfirmList(ev){
+    var seen={},out=[],skip={},noAcct=[];
+    var accs=accountingUids(),ceos=ceoUids();
     ((ev&&ev.members)||[]).forEach(function(m){
+      var nm=String((m&&m.n)||'').trim();
+      if(!nm&&!(m&&m.pid)) return;
       var pr=S.people[livePid(m&&m.pid)];
       var u=memberUidOfPerson(pr);
-      if(u&&!seen[u]){ seen[u]=1; out.push(u); }
+      if(!u){ if(noAcct.indexOf(nm||'이름 없음')<0) noAcct.push(nm||'이름 없음'); return; }
+      if(accs.indexOf(u)>=0||ceos.indexOf(u)>=0){ skip[u]=1; return; }
+      if(!seen[u]){ seen[u]=1; out.push(u); }
     });
-    return out;
+    return {uids:out,noAcct:noAcct,skipped:Object.keys(skip).length};
   }
+  function evConfirmUids(ev){ return evConfirmList(ev).uids; }
   /* ─── 회계는 언제나 전원이다 (2026-12-10, 현빈님) ───
      12월 8일에 「지급 대상이 3명 이하면 회계 한 명만」 이라는 지름길을
      넣었었다. 정해진 결재 순서는 그게 아니다 —
@@ -1316,7 +1355,9 @@ try{
      새 앱(app/)도 같이 고쳤다. 두 앱이 한 DB 를 보기 때문에, 여기만
      느슨하면 같은 정산이 한쪽에선 「승인 완료」로 다른 쪽에선 「대기」로
      보인다. small 은 화면이 아직 읽고 있어서 자리만 남겨 둔다. */
-  /* 명단에 올라 있어도 0원이면 지급 대상이 아니다. */
+  /* 명단에 올라 있어도 0원이면 지급 대상이 아니다.
+     일급은 등급(정상·부분·예외)마다 단가가 달라서 「일수 × 단가」로는
+     못 센다 — compute() 가 사람마다 계산해 둔 c.dayPay[i] 를 쓴다. */
   function payeeCount(ev){
     var c=compute(ev),n=0;
     ((ev&&ev.members)||[]).forEach(function(m,i){
@@ -1329,10 +1370,13 @@ try{
     var okAcc=acc.filter(function(u){return list.some(function(a){return a.kind==='accounting'&&a.uid===u;});});
     var okCeo=list.filter(function(a){return a.kind==='ceo';});
     var confirms=list.filter(function(a){return a.kind==='confirm';});
-    var need=evConfirmUids(ev),cu=confirms.map(function(a){return a.uid;});
+    var cl=evConfirmList(ev);
+    var need=cl.uids,cu=confirms.map(function(a){return a.uid;});
     var okConf=need.filter(function(u){return cu.indexOf(u)>=0;});
     var missConf=need.filter(function(u){return cu.indexOf(u)<0;});
-    var noAcct=((ev&&ev.members)||[]).length-need.length;
+    /* 한 줄씩 보고 센다. 빼서 세면 일부러 뺀 회계·대표까지
+       계정 없는 사람으로 둔갑한다. */
+    var noAcct=cl.noAcct.length;
     /* 과반이면 넘어간다 (2026-12-08). 전원을 기다리게 했더니 한 사람이
        답을 안 해도 정산 전체가 멈췄다. 다만 ノ열어주는 것ハ 과 ノ없던 일로
        하는 것ハ 은 다르다 — 확인 안 한 사람은 과반을 넘겼든 아니든
@@ -1344,7 +1388,8 @@ try{
     var accDone=acc.length>0&&okAcc.length>=accNeed, ceoDone=okCeo.length>0;
     var derived=ev.status==='paid'?'paid':(ev.status==='submitted'&&accDone&&ceoDone)?'approved':(ev.status||'draft');
     return {list:list,acc:acc,ceo:ceo,okAcc:okAcc,confirms:confirms,
-            need:need,okConf:okConf,missConf:missConf,noAcct:noAcct<0?0:noAcct,
+            need:need,okConf:okConf,missConf:missConf,noAcct:noAcct,
+            noAcctNames:cl.noAcct,skipped:cl.skipped,
             confirmNeed:confirmNeed,confirmDone:confirmDone,
             payees:payees,small:small,accNeed:accNeed,
             accDone:accDone,ceoDone:ceoDone,status:derived};
@@ -1633,14 +1678,17 @@ try{
       if(a&&!b){ out.push({k:'members', l:'팀원 삭제', from:String(a.n||''), to:'—'}); continue; }
       if(!a||!b) continue;
       var who=String(b.n||a.n||'').trim()||('팀원 '+(i+1));
-      [['fix','사례비'],['days','정상 일수'],['d2','부분 일수'],['d3','예외 일수'],['p','사전 준비'],['r','당일 역할'],['memo','비고']]
+      [['fix','사례비'],['days','정상 일수'],['d2','부분 일수'],['d3','예외 일수'],['p','사전 준비'],['r','당일 역할'],['memo','비고'],['nowh','원천세']]
         .forEach(function(f){
           var x=a[f[0]], y=b[f[0]];
           if(String(x==null?'':x)===String(y==null?'':y)) return;
-          var money=f[0]==='fix';
-          out.push({k:'members', l:who+' · '+f[1],
-            from:money?(x===''||x==null?'비어 있음':won(num(x,0))):String(x==null||x===''?'비어 있음':x),
-            to:money?(y===''||y==null?'비어 있음':won(num(y,0))):String(y==null||y===''?'비어 있음':y)});
+          var money=f[0]==='fix', wh=f[0]==='nowh';
+          var show=function(v){
+            if(wh) return v?'안 붙음':'붙음';
+            if(money) return (v===''||v==null)?'비어 있음':won(num(v,0));
+            return String(v==null||v===''?'비어 있음':v);
+          };
+          out.push({k:'members', l:who+' · '+f[1], from:show(x), to:show(y)});
         });
     }
     return out;
@@ -2291,6 +2339,7 @@ try{
         var n=docList(t[0]).length;
         return '<button type="button" data-dtab="'+t[0]+'" aria-pressed="'+(S.docTab===t[0]?'true':'false')+'">'+t[1]+'<span class="n">'+n+'</span></button>';
       }).join('')+'</div>'+
+      docSettleCard()+
       '<div class="card">'+(list.length?
         '<div class="scroll"><table><thead><tr><th>구분</th><th>제목</th><th>문서번호</th><th>수신 / 금액</th><th>담당자</th><th>상태</th><th>결재선</th><th class="num">수정</th></tr></thead><tbody>'+
         list.map(function(d){
@@ -2316,6 +2365,41 @@ try{
             '<td class="num" style="color:var(--muted)">'+esc(shortTime(d.updatedAt))+'</td></tr>';
         }).join('')+'</tbody></table></div>'
         :'<div class="empty"><strong>문서가 없습니다</strong>위 버튼으로 새 문서를 시작하세요.</div>')+'</div>';
+  }
+
+  /* ─── 정산도 결재할 것이다 ───
+     정산 결재는 events 에 있고 전자결재는 docs 에 있다. 서로 다른
+     자리에 사는 바람에, 회계가 「결재할 문서」를 열어 비어 있는 걸
+     보고 할 일이 없는 줄 알았다. 정작 정산이 자기 승인을 기다리고
+     있었다.
+     정산을 문서로 한 벌 더 만들지는 않는다. 같은 결재를 두 군데에
+     적어 두면 한쪽만 승인된 상태가 생기고, 그때 어느 쪽이 맞는지
+     아무도 모른다. 여기서는 「여기도 있다」만 알리고 행사 화면으로
+     보낸다. */
+  function docSettleCard(){
+    var tab=S.docTab, mine=tab==='todo';
+    if(tab!=='todo'&&tab!=='progress'&&tab!=='all') return '';
+    var list=(S.events||[]).filter(function(ev){
+      var st=progress(ev).status;
+      if(st==='paid'||st==='draft') return false;
+      if(!mine) return true;
+      var t=evTurn(ev);
+      return !!(t&&t.indexOf(S.me.id)>=0);
+    });
+    if(!list.length) return '';
+    return '<section class="card" style="margin-bottom:14px">'+
+      '<h2>행사 정산 <span class="pill p-pending">'+(mine?'내 차례입니다':'아직 안 끝났습니다')+'</span></h2>'+
+      '<div class="scroll"><table><thead><tr><th>행사</th><th>단계</th><th>차례</th>'+
+        '<th class="num">지급액</th></tr></thead><tbody>'+
+      list.map(function(ev){
+        var p=progress(ev), c=compute(ev), t=evTurn(ev)||[];
+        return '<tr class="rowlink" data-go="ev:'+esc(ev.id)+'">'+
+          '<td><b>'+esc(ev.name||'(이름 없음)')+'</b>'+
+            '<div style="font-size:12px;color:var(--muted)">'+esc(ev.date||'날짜 없음')+'</div></td>'+
+          '<td><span class="pill p-'+p.status+'">'+(SET_STATUS[p.status]||p.status)+'</span></td>'+
+          '<td>'+whoCell(t,'차례')+'</td>'+
+          '<td class="num">'+won(c.payTotal)+'</td></tr>';
+      }).join('')+'</tbody></table></div></section>';
   }
 
   function newDocPanel(){
@@ -3422,7 +3506,9 @@ try{
      입금 298,000 으로 들어간다. 보이는 숫자는 같고 잔액만 맞아진다. */
   /* 장부를 쓸 수 있는 사람. 지급 처리를 하는 건 회계인데 고치는 건
      관리자만 되면, 잘못 들어간 줄을 정작 적은 사람이 못 고친다. */
-  function ledEditable(){ return myRole()==='accounting'||S.me.canEdit; }
+  /* 대표가 빠져 있었다. 결재는 대표가 마지막에 하는데 정작 장부에는
+     손을 못 댔다 — 숫자가 틀린 걸 찾아낸 사람이 고칠 수 없는 구조였다. */
+  function ledEditable(){ var r=myRole(); return r==='accounting'||r==='ceo'||S.me.canEdit; }
 
   function bankList(){
     return Object.keys(S.banks).map(function(k){
@@ -5046,7 +5132,17 @@ try{
     /* 고치기 전 모습을 한 벌 떠둔다. 한 번만 떠둔다 — 다시 그릴 때마다
        떠내면 방금 친 글자가 「원래 그랬던 것」이 되어 이력이 빈다. */
     if(ev&&ev.id&&!S.editBase['ev:'+ev.id]) S.editBase['ev:'+ev.id]=clone(ev);
-    var c=compute(ev),p=progress(ev),ro=!writable()||p.status==='paid'||ev.status==='submitted'||submittingId===ev.id,dis=ro?' disabled':'';
+    /* 작성중인 정산은 적은 사람만 고친다. 대표가 금액을 적는 중에
+       다른 사람이 같은 화면에서 숫자를 바꿔도 막을 길이 없었다.
+       둘 다 저장되고 나중 것이 이기는데, 작성중에는 결재 기록도
+       없어서 누가 바꿨는지 되짚을 자리가 없다.
+       결재에 올라간 뒤는 안 막는다 — 회계가 보다 고쳐야 하는
+       자리이고 그때부터는 변경 이력에 남는다.
+       적은 사람이 안 남은 옛 행사는 막지 않는다. 막으면 아무도
+       못 고치는 정산이 생긴다. */
+    var mine=!ev.createdBy||ev.createdBy===S.me.id||S.me.canEdit;
+    var draftLock=(!ev.status||ev.status==='draft')&&!mine;
+    var c=compute(ev),p=progress(ev),ro=!writable()||p.status==='paid'||draftLock||ev.status==='submitted'||submittingId===ev.id,dis=ro?' disabled':'';
     var rows=(ev.members||[]).map(function(m,i){
       var day=c.dayPay[i],prep=c.alloc[i],pay=day+prep;
       return '<tr class="'+(pay===0?'off':'')+'">'+
@@ -5072,6 +5168,11 @@ try{
 
         '<td><input data-f="memo" data-i="'+i+'" value="'+esc(m.memo||'')+'" '+
           'placeholder="적을 게 있으면" style="min-width:120px;padding:4px 6px;font-size:12.5px"'+dis+'></td>'+
+        /* 원천세는 붙는 쪽이 기본이라 끄는 쪽(nowh)만 적어 둔다.
+           그래야 지금까지 넣은 정산이 그대로 계산된다. */
+        '<td style="text-align:center"><input type="checkbox" data-f="nowh" data-i="'+i+'"'+
+          (c.wh[i]?' checked':'')+' aria-label="원천세" title="'+
+          (c.wh[i]?'3.3% 를 신고합니다':'세금이 안 붙습니다 — 지급명세서에서 빠집니다')+'"'+dis+'></td>'+
         '<td class="num day-pay">'+(day?day.toLocaleString('ko-KR'):'—')+'</td>'+
         '<td class="num'+(c.capped[i]?' capped':'')+'">'+
           (ro
@@ -5112,6 +5213,8 @@ try{
         '<span style="flex:1"></span>'+delCtl+'</div>'+
       (ev.status==='submitted'?'<div class="note n-info">상신한 정산은 돌려보낸 뒤 수정할 수 있습니다.</div>':'')+
       (ro&&p.status==='paid'?'<div class="note n-info" style="margin:0 0 14px">지급 완료된 정산이라 수정할 수 없습니다.</div>':'')+
+      (draftLock?'<div class="note n-info" style="margin:0 0 14px">작성 중인 정산은 적은 사람만 고칩니다'+
+        (ev.createdBy?' — '+nameOf(ev.createdBy)+' 님':'')+'.</div>':'')+
       '<div class="evcols"><div class="stack" style="min-width:0">'+
         '<section class="card"><h2>행사</h2>'+
           fld('text','evName','행사명',ev.name,dis)+
@@ -5165,9 +5268,9 @@ try{
           '<thead><tr><th>팀원</th><th>사전 준비 및 실제 기여</th><th>공연 당일 역할</th><th style="text-align:center" title="정상 참석 · '+won(c.rate)+'&#10;'+GRADE_HINT[0]+'">정상<br>일수<br><span class="gradefee">'+manShort(c.rate)+'</span></th>'+
           '<th style="text-align:center" title="부분 참석 · '+won(c.rate2)+'&#10;'+GRADE_HINT[1]+'">부분<br>일수<br><span class="gradefee">'+manShort(c.rate2)+'</span></th>'+
           '<th style="text-align:center" title="예외적 지원 · '+won(c.rate3)+'&#10;'+GRADE_HINT[2]+'">예외<br>일수<br><span class="gradefee">'+manShort(c.rate3)+'</span></th>'+
-          '<th>비고</th>'+
+          '<th>비고</th><th style="text-align:center" title="켜 두는 게 기본입니다. 계산서를 끊는 사업자처럼 세금이 안 붙는 사람만 끕니다.">원천세</th>'+
           '<th class="num">당일 일급</th><th class="num">준비 사례비</th><th class="num">지급액</th><th></th></tr></thead>'+
-          '<tbody>'+rows+'</tbody><tfoot><tr><td colspan="7">합계 · 참가 '+c.workedCount+'일</td>'+
+          '<tbody>'+rows+'</tbody><tfoot><tr><td colspan="8">합계 · 참가 '+c.workedCount+'일</td>'+
           '<td class="num">'+c.dayTotal.toLocaleString('ko-KR')+'</td><td class="num">'+c.prepTotal.toLocaleString('ko-KR')+'</td>'+
           '<td class="num">'+c.payTotal.toLocaleString('ko-KR')+'</td><td></td></tr></tfoot></table></div>'+
           ptLegend+
@@ -5175,7 +5278,9 @@ try{
             '<button class="btn primary" id="copy">표 복사</button></div>'+
           '<div class="base">'+[['정산 기준액',won(c.net)],['사례비 배정 비율',(c.ratio*100).toFixed(0)+'%'],
             ['사례비 예산 (원천세 포함)',won(c.fundBase)],
-            ['지급 가능액 (예산 ÷ 1.033)',won(c.payBudget)],
+            /* 나누는 수를 글로 박아 두면 안 된다. 원천세를 끈 사람이
+               있으면 1.033 이 아니라 그 사람 몫만큼 작아진다. */
+            ['지급 가능액 (예산 ÷ '+whDiv(c.whShare)+')',won(c.payBudget)],
             ['일급 (정상·부분·예외)',[c.rate,c.rate2,c.rate3].map(won).join(' · ')],
             /* 일급 합계를 안 보여주면 「예산 − 준비 사례비」만 눈에 남아
                잔액이 남는 것처럼 보인다. 실제로는 일급이 먼저 나갔다. */
@@ -5224,7 +5329,10 @@ try{
         p.need.length?(p.okConf.length+' / '+p.need.length+'명 확인 · '+
             (p.confirmDone?(p.missConf.length?('과반 넘음 · '+p.missConf.length+'명 미확인'):'전원 확인')
                           :('과반 '+p.confirmNeed+'명 필요'))+
-            (p.noAcct?(' · 계정 없는 '+p.noAcct+'명은 제외'):''))
+            /* 몇 명인지만 적으면 어느 줄을 고쳐야 하는지 알 수가 없어
+               정산표를 한 줄씩 짚어 가며 찾게 된다. 이름을 적는다. */
+            (p.noAcct?(' · 계정 없는 '+p.noAcct+'명 ('+esc(p.noAcctNames.join(', '))+') 은 제외'):'')+
+            (p.skipped?(' · 회계·대표 '+p.skipped+'명은 결재에서 봅니다'):''))
                      :'계정이 연결된 팀원이 없어 건너뜁니다'),
       stp(p.ceoDone,'4','대표 최종결재',p.ceoDone?'승인됨':(!p.accDone?'회계 승인을 기다립니다':(!p.confirmDone?('팀원 확인 과반을 기다립니다 · '+p.confirmNeed+'명 중 '+p.okConf.length+'명'):'대표 결재 대기'))),
       stp(p.status==='paid','5','지급 완료',p.status==='paid'?('이체일 '+(evPaidOn(ev)||'—')):'지급 대기')
@@ -5233,7 +5341,9 @@ try{
     if(writable()){
       /* 예산을 넘은 채로는 못 올린다. 넘은 줄 모르고 결재가 돌면
          회계가 되돌리는 일이 되고, 그때는 이미 팀원에게 금액을 말한 뒤다. */
-      if(p.status==='draft'){
+      /* 적은 사람만 올린다. 아무나 올리면 적은 사람이 아직 손보는
+         중인 숫자가 결재로 넘어간다. */
+      if(p.status==='draft'&&(!ev.createdBy||ev.createdBy===S.me.id||S.me.canEdit)){
         if(c.over) btns.push('<button class="btn" disabled title="예산을 '+won(c.prepTotal-c.pool).replace(/"/g,'')+' 넘었습니다">상신</button>');
         else btns.push('<button class="btn primary" data-act="submit">상신</button>');
       }
@@ -6165,6 +6275,10 @@ try{
     return g[0]*rates[0]+g[1]*rates[1]+g[2]*rates[2];
   }
   /* 대표가 기여도를 보고 직접 정한 금액. 비어 있으면 계산에 맡긴다. */
+  /* 이 사람에게 원천세가 붙는가. 안 적혀 있으면 붙는다. */
+  function memberWh(m){ return !(m&&m.nowh); }
+  /* 예산을 몇으로 나눴는지. 전원에게 붙으면 1.033 이다. */
+  function whDiv(share){ return (1+WH_RATE*share).toFixed(4).replace(/0+$/,'').replace(/\.$/,''); }
   function memberFix(m){
     if(!m) return null;
     if(m.fix===undefined||m.fix===null||String(m.fix).trim()==='') return null;
@@ -7114,6 +7228,8 @@ try{
     if(t.dataset&&t.dataset.f!==undefined){
       var i=+t.dataset.i,fl=t.dataset.f;
       if(fl==='w')ev.members[i].w=t.checked;
+      /* 체크가 켜진 쪽이 「원천세 붙음」이다. 끌 때만 nowh 를 적는다. */
+      else if(fl==='nowh'){ if(t.checked) delete ev.members[i].nowh; else ev.members[i].nowh=true; }
       else if(fl==='pt')ev.members[i].pt=+t.value;
       else ev.members[i][fl]=t.value;
       /* touch 를 먼저 건다. 아래에서 명부에 글을 쓰면 저장소가 구독자를 깨우는데,
@@ -7566,13 +7682,15 @@ try{
   function copyTable(ev){
     var c=compute(ev);
     var L=[(ev.name||'')+' 팀 사례비 정산표',
-      ['팀원','사전 준비 및 실제 기여','공연 당일 역할','참가일수','비고','당일 일급','준비 사례비','지급액'].join('\t')];
+      /* 비고 칸은 걷어냈다. 화면에서 없앴는데 복사한 표에만 남아 있으면
+         공문에 늘 빈 칸이 하나 선다. */
+      ['팀원','사전 준비 및 실제 기여','공연 당일 역할','참가일수','당일 일급','준비 사례비','지급액'].join('\t')];
     (ev.members||[]).forEach(function(m,i){
       var d=c.dayPay[i];
       L.push([m.n, togText('prep',m)||m.p||'', togText('day',m)||m.r||'',
-              memberDays(m), m.memo||'', d, c.alloc[i], d+c.alloc[i]].join('\t'));
+              memberDays(m), d, c.alloc[i], d+c.alloc[i]].join('\t'));
     });
-    L.push(['합계','참가 '+c.workedCount+'일','','','',c.dayTotal,c.prepTotal,c.payTotal].join('\t'),'',
+    L.push(['합계','참가 '+c.workedCount+'일','','',c.dayTotal,c.prepTotal,c.payTotal].join('\t'),'',
       ['정산 기준액',c.net].join('\t'),['사례비 배정 비율',(c.ratio*100)+'%'].join('\t'),
       ['사례비 예산 (원천세 포함)',c.fundBase].join('\t'),['지급 가능액',c.payBudget].join('\t'),
       ['일급 (정상·부분·예외)',c.rate,c.rate2,c.rate3].join('\t'),['원천세 3.3%',c.whTotal].join('\t'),
@@ -8118,7 +8236,26 @@ try{
   }
 
   /* ============ 부팅 ============ */
+  /* 새 ERP 가 / 에, 이 화면이 /old/ 에 올라가 있다 (DEPLOY.md).
+     둘이 같은 자료를 보기 때문에 어느 쪽에 있는지 모른 채로 쓰다가,
+     새 ERP 에서 고친 화면이 여기 없으면 「안 고쳐졌네」가 된다. */
+  function oldBar(){
+    var el=document.getElementById('oldbar'); if(!el) return;
+    var p=String(location.pathname||'');
+    if(p.indexOf('/old')<0) return;        /* 아티팩트·사본에서는 안 띄운다 */
+    el.hidden=false;
+    el.innerHTML=
+      '<div class="note n-warn" style="margin:0">'+
+        '<b>여기는 예전 ERP 입니다.</b> 새 ERP 에서 고친 화면은 여기 없습니다 — '+
+        '명부와 계정 잇기, 행사 세부내역, 가져오기 검산 같은 것들입니다. '+
+        '자료는 같은 곳을 보고 있어 어느 쪽에서 고쳐도 똑같이 반영됩니다.'+
+        '<div class="actions" style="margin-top:10px">'+
+          '<a class="btn primary sm" href="/">새 ERP 로 가기</a></div>'+
+      '</div>';
+  }
+
   function boot(){
+    oldBar();
     try{var s=JSON.parse(localStorage.getItem('mb-erp-nav')||'{}');
       if(s.v)S.view=s.v; if(s.s)S.sel=s.s; if(s.d)S.docSel=s.d;}catch(e){}
     hashNav();          /* 주소에 적힌 자리가 있으면 그쪽이 이긴다 */

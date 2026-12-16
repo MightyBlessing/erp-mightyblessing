@@ -26,6 +26,10 @@ export interface CalcMember {
   w?: boolean
   /** 대표가 기여도를 보고 직접 적은 금액. 비면 0. */
   fix?: number | string | null
+  /** 원천세를 안 붙이는 사람. 계산서를 끊는 사업자가 그렇다.
+   *  없는 게 기본이다 — 사례비는 원래 원천세가 붙는다. 끄는 쪽을
+   *  적어 두어야 옛 정산이 지금까지와 똑같이 계산된다. */
+  nowh?: boolean
 }
 
 export interface CalcEvent {
@@ -62,8 +66,16 @@ export interface Calc {
   whBudget: number
   payBudget: number
   whTotal: number
+  /** 사람마다 원천세가 붙는지 */
+  wh: boolean[]
+  /** 세금이 붙는 몫이 전체에서 차지하는 비율. 전원이면 1. */
+  whShare: number
   costTotal: number
   pool: number
+  /** 당일 일급이 사례비 예산을 넘어선 금액. 안 넘었으면 0.
+   *  pool 을 0 으로 자르면 넘었다는 사실이 숫자에서 사라진다 —
+   *  재원도 0, 잔액도 0 이라 화면만 보면 딱 맞아떨어진 것처럼 보인다. */
+  dayOver: number
   days: number[]
   /** 사람마다 등급별 일수 [정상, 부분, 예외] */
   dayGrades: [number, number, number][]
@@ -119,6 +131,11 @@ export function memberDayPay(
   return a * rates[0] + b * rates[1] + c * rates[2]
 }
 
+/** 이 사람에게 원천세가 붙는가. 안 적혀 있으면 붙는다. */
+export function memberWh(m: CalcMember | null | undefined): boolean {
+  return !m?.nowh
+}
+
 /** 대표가 직접 정한 금액. 비어 있으면 null. */
 export function memberFix(m: CalcMember | null | undefined): number | null {
   if (!m) return null
@@ -166,14 +183,34 @@ export function compute(ev: CalcEvent): Calc {
      마블은 원천세 3.3% 를 떼지 않고 전액 보내고 회사가 따로 신고한다.
      그 3.3% 도 이 행사가 쓰는 돈이다. 예산 전부를 사람에게 나눠 주면
      세금 낼 몫이 예산 밖으로 새고, 행사는 3.3% 만큼 조용히 적자가 난다.
-     그래서 나눠 줄 수 있는 몫은 예산을 1.033 으로 나눈 것이다. */
-  const whBudget = fundBase - Math.round(fundBase / (1 + WH_RATE))
+     그래서 나눠 줄 수 있는 몫은 예산을 1.033 으로 나눈 것이다.
+
+     다만 모두에게 붙는 건 아니다. 계산서를 끊는 사업자는 원천세가
+     없는데, 그 사람 몫까지 3.3% 를 떼 두면 쓸 수 있는 돈이 괜히
+     줄어든다. 그래서 세금이 붙는 사람 몫이 전체에서 차지하는 만큼만
+     잡는다 — 전원에게 붙으면 지금까지와 똑같은 1.033 이다.
+     붙는 비율은 나눠 주려는 금액으로 잰다. 아직 아무 금액도 안 적혀
+     있으면 사람 수로 센다 — 금액을 적기 전에도 예산이 보여야 한다. */
+  const whList = ms.map(memberWh)
+  const wish = ms.map((m, i) => dayPay[i] + (memberFix(m) ?? 0))
+  const wishAll = wish.reduce((a, b) => a + b, 0)
+  const whShare =
+    wishAll > 0
+      ? wish.reduce((a, b, i) => a + (whList[i] ? b : 0), 0) / wishAll
+      : ms.length
+        ? whList.filter(Boolean).length / ms.length
+        : 1
+  const whBudget = fundBase - Math.round(fundBase / (1 + WH_RATE * whShare))
   const payBudget = fundBase - whBudget
 
   /* 당일 일급도 사례비 예산에서 나간다. 예전에는 「운영비 별도」로
      빼 둘 수 있었는데, 그러면 일급이 예산 밖으로 새면서 지급 후
      잔액이 남는 것처럼 보였다. 실제로는 적자인데 화면은 흑자였다. */
   let pool = payBudget - dayTotal
+  /* ── 넘은 만큼을 따로 들고 간다 (2026-12-15) ──
+     0 으로 자르기만 하면 「실제로는 적자인데 화면은 흑자」가 바로 위
+     주석의 경고 그대로 다시 일어난다. 자르되, 얼마나 넘었는지는 남긴다. */
+  const dayOver = pool < 0 ? -pool : 0
   if (pool < 0) pool = 0
 
   /* 금액은 대표가 적는다. 점수로 나누던 것은 걷어냈다. */
@@ -206,6 +243,8 @@ export function compute(ev: CalcEvent): Calc {
   const payTotal0 = dayTotal + prepTotal
   let whTotal = 0
   ms.forEach((_m, i) => {
+    /* 사업자는 빼고 센다. 안 빼면 신고할 일 없는 세금이 장부에 남는다. */
+    if (!whList[i]) return
     const a = dayPay[i] + num(alloc[i], 0)
     if (a <= 0) return
     whTotal += Math.floor(a * INC_RATE) + Math.floor(a * LOC_RATE)
@@ -224,8 +263,11 @@ export function compute(ev: CalcEvent): Calc {
     whBudget,
     payBudget,
     whTotal,
+    wh: whList,
+    whShare,
     costTotal: payTotal0 + whTotal,
     pool,
+    dayOver,
     days: dayList,
     dayGrades: gradeList,
     dayPay,

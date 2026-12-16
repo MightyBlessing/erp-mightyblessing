@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useCollection } from '../../hooks/useCollection'
 import { put, remove, newId } from '../../services/docs'
@@ -7,11 +7,16 @@ import {
   sumLedger,
   ledgerMonths,
   bankBalance,
+  groupOf,
+  LED_SORTS,
+  LED_SORT_LABEL,
   type LedRowFull,
+  type LedSort,
   type Dir,
 } from './ledger'
 import { won, today } from '../format'
 import { useLists } from '../conf/lists'
+import { itemNames } from '../report/detail'
 import type { Bank, MbEvent } from '../../types/db'
 
 type BankFull = Bank & { open?: number; openOn?: string }
@@ -34,9 +39,13 @@ export function BookTab({ canEdit }: { canEdit: boolean }) {
   const month = sp.get('month') ?? ''
   const bank = sp.get('bank') ?? ''
   const biz = sp.get('biz') ?? ''
+  const sort = (LED_SORTS as string[]).includes(sp.get('sort') ?? '')
+    ? (sp.get('sort') as LedSort)
+    : 'new'
 
   const [draft, setDraft] = useState<Partial<LedRowFull> | null>(null)
   const [err, setErr] = useState('')
+  const [del, setDel] = useState('')
 
   function setParam(k: string, v: string) {
     const next = new URLSearchParams(sp)
@@ -63,9 +72,23 @@ export function BookTab({ canEdit }: { canEdit: boolean }) {
     )
   }
 
-  const rows = filterLedger(ledger, { month, bank, biz })
+  const rows = filterLedger(ledger, { month, bank, biz, sort })
   const { inSum, outSum, moveN } = sumLedger(rows)
   const months = ledgerMonths(ledger)
+
+  /* 머리글마다 그 묶음의 건수와 금액. 끊어만 주고 숫자가 없으면
+     「이 사업에 얼마 썼지」를 또 다른 화면에서 세야 한다. */
+  const cols = 6 + (canEdit ? 1 : 0)
+  const gsum = new Map<string, { n: number; i: number; o: number }>()
+  for (const r of rows) {
+    const g = groupOf(r, sort)
+    if (!g) continue
+    const v = gsum.get(g) ?? { n: 0, i: 0, o: 0 }
+    v.n++
+    if (r.dir === 'in') v.i += Number(r.amt) || 0
+    else if (r.dir === 'out') v.o += Number(r.amt) || 0
+    gsum.set(g, v)
+  }
 
   async function save() {
     const d = draft
@@ -108,7 +131,7 @@ export function BookTab({ canEdit }: { canEdit: boolean }) {
       {canEdit && draft ? (
         <section className="card">
           <h2>{draft.id ? '거래 고치기' : '거래 넣기'}</h2>
-          <div className="row3">
+          <div className="row4">
             <div className="field">
               <label htmlFor="ldOn">날짜</label>
               <input
@@ -117,6 +140,29 @@ export function BookTab({ canEdit }: { canEdit: boolean }) {
                 value={draft.on ?? today()}
                 onChange={(e) => setDraft({ ...draft, on: e.target.value })}
               />
+            </div>
+            <div className="field">
+              <label htmlFor="ldYm">귀속 월</label>
+              <select
+                id="ldYm"
+                value={draft.ym ?? ''}
+                onChange={(e) =>
+                  setDraft({
+                    ...draft,
+                    ym: e.target.value ? Number(e.target.value) : undefined,
+                  })
+                }
+              >
+                <option value="">날짜의 달</option>
+                {Array.from({ length: 12 }, (_, k) => k + 1).map((m) => (
+                  <option key={m} value={m}>
+                    {m}월
+                  </option>
+                ))}
+              </select>
+              {/* 총괄표가 이 칸으로 묶는다. 4 월 행사비를 3 월에 미리
+                  보내는 일이 잦아서, 날짜와 다른 달을 고를 수 있어야 한다. */}
+              <span className="gradefee">총괄에서 셀 달</span>
             </div>
             <div className="field">
               <label htmlFor="ldDir">구분</label>
@@ -228,11 +274,23 @@ export function BookTab({ canEdit }: { canEdit: boolean }) {
             <div className="row2">
               <div className="field">
                 <label htmlFor="ldItem">항목</label>
+                {/* 쓰던 이름이 추천으로 뜬다. 새 항목은 그냥 치면 된다 —
+                    고르는 칸으로 바꾸면 행사가 생길 때마다 설정에
+                    들어가서 항목을 먼저 만들어야 한다. */}
                 <input
                   id="ldItem"
+                  list="ldItemHints"
                   value={draft.item ?? ''}
                   onChange={(e) => setDraft({ ...draft, item: e.target.value })}
                 />
+                <datalist id="ldItemHints">
+                  {itemNames(ledger, draft.biz).map((it) => (
+                    <option key={it} value={it} />
+                  ))}
+                </datalist>
+                <p className="hint" style={{ margin: '6px 0 0' }}>
+                  쓰던 이름 그대로 넣으셔야 보고서에서 한 줄로 묶입니다.
+                </p>
               </div>
               <div className="field">
                 <label htmlFor="ldWay">결제수단</label>
@@ -301,6 +359,20 @@ export function BookTab({ canEdit }: { canEdit: boolean }) {
               </option>
             ))}
           </select>
+          {/* ── 보는 차례 ──
+              사업별로 모아 보기, 오래된 것부터, 금액 큰 것부터.
+              한 덩어리로 쌓여 있으면 몇 줄이든 안 읽힌다. */}
+          <select
+            aria-label="보는 차례"
+            value={sort}
+            onChange={(e) => setParam('sort', e.target.value === 'new' ? '' : e.target.value)}
+          >
+            {LED_SORTS.map((k) => (
+              <option key={k} value={k}>
+                {LED_SORT_LABEL[k]}
+              </option>
+            ))}
+          </select>
           <span style={{ flex: 1 }} />
           {canEdit ? (
             <button
@@ -333,24 +405,58 @@ export function BookTab({ canEdit }: { canEdit: boolean }) {
             <thead>
               <tr>
                 <th>날짜</th>
-                <th>구분</th>
-                <th>통장</th>
+                <th>사업</th>
+                <th>항목</th>
                 <th>적요</th>
+                <th>통장</th>
                 <th style={{ textAlign: 'right' }}>금액</th>
                 {canEdit ? <th /> : null}
               </tr>
             </thead>
             <tbody>
-              {rows.map((r) => (
-                <tr key={r.id}>
+              {rows.map((r, i) => {
+                const g = groupOf(r, sort)
+                const head =
+                  !!g && (i === 0 || groupOf(rows[i - 1], sort) !== g)
+                const v = gsum.get(g)
+                return (
+                <Fragment key={r.id}>
+                {head ? (
+                  <tr>
+                    <th
+                      colSpan={cols}
+                      style={{
+                        textAlign: 'left',
+                        background: 'var(--soft, rgba(0,0,0,.035))',
+                        fontSize: 12.5,
+                        padding: '7px 10px',
+                      }}
+                    >
+                      {g}
+                      {v ? (
+                        <span
+                          style={{
+                            color: 'var(--muted)',
+                            fontWeight: 400,
+                            marginLeft: 8,
+                          }}
+                        >
+                          {v.n}건
+                          {v.i ? ` · 입금 ${won(v.i)}` : ''}
+                          {v.o ? ` · 출금 ${won(v.o)}` : ''}
+                        </span>
+                      ) : null}
+                    </th>
+                  </tr>
+                ) : null}
+                <tr>
                   <td style={{ whiteSpace: 'nowrap' }}>{r.on}</td>
-                  <td>{DIR_LABEL[r.dir] ?? r.dir}</td>
-                  <td>
-                    {bankName(r.bank)}
-                    {r.dir === 'move' ? ` → ${bankName(r.to)}` : ''}
+                  <td style={{ whiteSpace: 'nowrap' }}>
+                    {r.dir === 'move' ? '통장 이동' : r.biz || '—'}
                   </td>
+                  <td>{r.dir === 'move' ? '—' : r.item || '—'}</td>
                   <td>
-                    {r.memo || r.item || '—'}
+                    {r.memo || r.party || '—'}
                     {r.src ? (
                       <span
                         style={{ color: 'var(--faint)', fontSize: 12, marginLeft: 6 }}
@@ -361,6 +467,10 @@ export function BookTab({ canEdit }: { canEdit: boolean }) {
                         {String(r.src).startsWith('sheet:') ? '시트' : '자동'}
                       </span>
                     ) : null}
+                  </td>
+                  <td style={{ whiteSpace: 'nowrap' }}>
+                    {bankName(r.bank)}
+                    {r.dir === 'move' ? ` → ${bankName(r.to)}` : ''}
                   </td>
                   <td
                     style={{
@@ -374,19 +484,42 @@ export function BookTab({ canEdit }: { canEdit: boolean }) {
                   </td>
                   {canEdit ? (
                     <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
-                      <button className="btn sm" onClick={() => setDraft(r)}>
-                        고치기
-                      </button>{' '}
-                      <button
-                        className="btn sm"
-                        onClick={() => void remove('ledger', r.id)}
-                      >
-                        지우기
-                      </button>
+                      {/* ── 한 번 더 묻는다 ──
+                          누르는 즉시 지워지고 있었다. 되돌릴 길이 없는데
+                          「고치기」 바로 옆이라, 한 칸 어긋나면 그대로
+                          사라진다. 옛 erp.html 은 물었다. 행사 정산표의
+                          거래 줄도 묻는다 — 운영 장부만 안 물었다. */}
+                      {del === r.id ? (
+                        <>
+                          <button
+                            className="btn danger sm"
+                            onClick={() => {
+                              setDel('')
+                              void remove('ledger', r.id)
+                            }}
+                          >
+                            지움
+                          </button>{' '}
+                          <button className="btn sm" onClick={() => setDel('')}>
+                            그만
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          <button className="btn sm" onClick={() => setDraft(r)}>
+                            고치기
+                          </button>{' '}
+                          <button className="btn sm" onClick={() => setDel(r.id)}>
+                            지우기
+                          </button>
+                        </>
+                      )}
                     </td>
                   ) : null}
                 </tr>
-              ))}
+                </Fragment>
+                )
+              })}
             </tbody>
           </table>
         )}

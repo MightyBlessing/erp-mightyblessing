@@ -3,6 +3,7 @@ import { put, patch, newId } from '../../services/docs'
 import { compute } from './compute'
 import { INC_RATE, LOC_RATE } from './compute'
 import { won } from '../format'
+import { fullItem } from './items'
 import type { MbEvent, LedgerRow } from '../../types/db'
 import type { ApprovalKind } from './progress'
 
@@ -27,6 +28,33 @@ export async function logApproval(
     uid,
     kind,
     note,
+    at: nowISO(),
+  })
+}
+
+/* ── 의견 ──
+   결재에 올라간 정산은 올린 사람과 회계만 고친다. 그러면 자기
+   금액이 이상해 보이는 팀원은 할 말이 없어진다 — 확인을 누르거나
+   누르지 않거나 둘뿐이고, 누르지 않으면 까닭도 안 남는다.
+
+   그래서 의견을 남긴다. 결재 조건을 세는 데는 쓰지 않는다. 기록에
+   남고 올린 사람과 회계에게 알림이 갈 뿐이다. 고치는 것은 여전히
+   고칠 수 있는 사람의 일이다.
+
+   id 를 새로 뽑아 한 사람이 여러 번 남길 수 있게 둔다. 결재 기록의
+   다른 줄들과 달리 의견은 덮어쓸 것이 아니다 — 나중 말이 앞의 말을
+   지우면 오간 이야기가 사라진다.
+
+   시각만으로는 모자란다. Date.now() 는 밀리초라, 빠르게 두 번
+   누르거나 단추가 두 번 먹으면 같은 id 가 나와 앞의 말이 지워진다. */
+export async function addNote(evId: string, uid: string, note: string) {
+  const text = note.trim()
+  if (!text) throw new Error('의견을 적어주세요')
+  await put('approvals', `${evId}__note__${uid}__${newId('n')}`, {
+    eventId: evId,
+    uid,
+    kind: 'note',
+    note: text,
     at: nowISO(),
   })
 }
@@ -76,11 +104,16 @@ export async function postLedger(
    이미 정해 둔 규칙이라 막는 건 그 규칙과 어긋난다. 문제는 넘었다는
    걸 모르고 지나가는 쪽이었고, 그건 올리기 직전에 확인을 받는 것으로
    잡는다 (ApprovalPanel). */
-export async function submitSettle(ev: MbEvent) {
+export async function submitSettle(ev: MbEvent, uid = '') {
+  /* 올린 것도 결재 기록이다. 옛 앱은 남겼는데 여기서는 상태만
+     바꾸고 있었다 — 그래서 기록이 회계 승인부터 시작했고, 누가
+     언제 올렸는지는 어디에도 없었다. 돌려보냈다가 다시 올리면
+     id 가 같아 줄이 늘지 않고 시각만 새로 적힌다. */
   await patch<MbEvent>('events', ev.id, {
     status: 'submitted',
     updatedAt: nowISO(),
   } as Partial<MbEvent>)
+  if (uid) await logApproval(ev.id, 'submit', uid)
 }
 
 /** 돌려보낸다. 작성중으로 되돌리되 결재 기록은 지우지 않는다 —
@@ -138,7 +171,10 @@ export async function markPaid(
     bank: opts.bank,
     ev: ev.id,
     biz: '다. 예배운영',
-    item: '사례비',
+    /* 코드를 붙여야 총괄에서 그 행사 묶음 밑으로 들어간다. 그냥
+       '사례비'로 두면 행사마다 따로 선 「사례비」가 쌓인다.
+       (2026-12-13 회의 — 세부 항목별로 손익을 본다) */
+    item: fullItem(ev.code ?? '', '사례비'),
     party: `${(ev.members ?? []).length}명`,
     memo: `${ev.name || '행사'} 사례비`,
     way: '계좌이체',
@@ -148,10 +184,15 @@ export async function markPaid(
   })
 }
 
-/** 통장을 안 고르고 지급해서 장부에 빠진 정산을 나중에 넣는다. */
+/** 통장을 안 고르고 지급해서 장부에 빠진 정산을 나중에 넣는다.
+ *
+ *  지급일이 비어 있는 지난 정산이 있다 (마피스피스·에버랜드, 2026-12-14).
+ *  지급이 끝난 정산은 고칠 수 없으니 지급일을 채울 길이 없어서, 여기서
+ *  이체일을 같이 받는다. 받은 날은 행사에도 적어 둔다 — 안 그러면
+ *  장부에는 날이 있는데 행사에는 없는 채로 갈린다. */
 export async function fixLedger(
   ev: MbEvent,
-  opts: { bank: string; ledger: Map<string, LedgerRow> },
+  opts: { bank: string; ledger: Map<string, LedgerRow>; on?: string },
 ) {
   if (ev.status !== 'paid') throw new Error('지급 완료된 정산만 넣을 수 있습니다')
   if (ledIdBySrc(opts.ledger, `ev:${ev.id}`)) {
@@ -160,8 +201,17 @@ export async function fixLedger(
   if (!opts.bank) throw new Error('나간 통장을 골라주세요')
 
   const c = compute(ev)
-  const on = String(ev.paidOn ?? '').slice(0, 10)
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(on)) throw new Error('지급일이 없습니다')
+  const had = String(ev.paidOn ?? '').slice(0, 10)
+  const on = /^\d{4}-\d{2}-\d{2}$/.test(had)
+    ? had
+    : String(opts.on ?? '').slice(0, 10)
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(on)) throw new Error('이체일을 넣어주세요')
+  if (on !== had) {
+    await patch<MbEvent>('events', ev.id, {
+      paidOn: on,
+      updatedAt: nowISO(),
+    } as Partial<MbEvent>)
+  }
 
   await postLedger(opts.ledger, `ev:${ev.id}`, {
     on,
@@ -170,7 +220,10 @@ export async function fixLedger(
     bank: opts.bank,
     ev: ev.id,
     biz: '다. 예배운영',
-    item: '사례비',
+    /* 코드를 붙여야 총괄에서 그 행사 묶음 밑으로 들어간다. 그냥
+       '사례비'로 두면 행사마다 따로 선 「사례비」가 쌓인다.
+       (2026-12-13 회의 — 세부 항목별로 손익을 본다) */
+    item: fullItem(ev.code ?? '', '사례비'),
     party: `${(ev.members ?? []).length}명`,
     memo: `${ev.name || '행사'} 사례비`,
     way: '계좌이체',

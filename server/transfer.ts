@@ -96,6 +96,7 @@ export async function extract(dir, readObject = fetch) {
       if (row.collection === 'config' && row.id === 'slack') {
         delete row.data.hook
         delete row.data.hook2
+        delete row.data.hook3
         if (/^https?:\/\/[^/]+\.vercel\.app(?:\/|$)/i.test(row.data.base || ''))
           delete row.data.base
       }

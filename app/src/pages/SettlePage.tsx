@@ -6,17 +6,24 @@
    지급이 끝난 정산은 못 고치고, 예산을 넘은 채로는 못 올린다. */
 
 import { useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../services/auth'
 import { useCollection, useDoc } from '../hooks/useCollection'
-import { usePeople, useRoles, useMembers } from '../hooks/useOrg'
+import { usePeople, useRoles, useMembers, nameOfWith } from '../hooks/useOrg'
 import { usePendingEdit } from '../hooks/usePendingEdit'
 import { sb } from '../services/client'
 import { patch } from '../services/docs'
 import { paths } from '../routes/paths'
-import { compute, validDayRate } from '../features/settle/compute'
+import { compute, WH_RATE, validDayRate } from '../features/settle/compute'
 import { progress, type ApprovalRec } from '../features/settle/progress'
-import { confirmUidsOf } from '../features/settle/confirm'
+import { confirmListOf } from '../features/settle/confirm'
+import { ItemsCard } from '../features/settle/ItemsCard'
+import { settleLockWhy } from '../features/settle/edit'
+import { diffLine, evDiff, moneyHit } from '../features/settle/evdiff'
+import { settleSay } from '../features/slack/settle'
+import { here, slackSay } from '../features/slack/send'
+import { useNotify } from '../hooks/useNotif'
+import type { SlackConf } from '../features/slack/conf'
 import { ApprovalPanel } from '../features/settle/ApprovalPanel'
 import { addRcv, delRcv } from '../features/settle/rcv'
 import { canDeleteEvent, deleteEvent } from '../features/settle/event'
@@ -57,10 +64,30 @@ const UNITS: [number, string][] = [
   [1, '1원'],
 ]
 
+/** 예산을 몇으로 나눴는지. 전원에게 세금이 붙으면 1.033 이다.
+ *  끝의 0 은 떼어 낸다 — 「1.0330」은 눈에 걸린다. */
+function whDiv(share: number): string {
+  const v = (1 + WH_RATE * share).toFixed(4).replace(/0+$/, '').replace(/\.$/, '')
+  return v
+}
+
+/* ── 한 화면에 쌓여 있던 두 가지 일을 가른다 (2026-12-13 회의) ──
+   「행사 회계 정산과 내부 인건비·사례비 전자결재를 분리」.
+   행사 손익을 보러 온 사람은 팀원 일급표를 지나쳐 내려가야 했고,
+   사례비를 결재하러 온 사람은 매출 표를 지나쳐야 했다. */
+type EvTab = 'pay' | 'acct'
+const EV_TABS: { k: EvTab; label: string }[] = [
+  { k: 'pay', label: '사례비 정산' },
+  { k: 'acct', label: '행사 회계' },
+]
+
 export function SettlePage() {
   const { id } = useParams<{ id: string }>()
   const nav = useNavigate()
-  const { session } = useAuth()
+  /* 어느 자리를 보고 있는지 주소에 남긴다 — 링크로 바로 열린다. */
+  const [sp, setSp] = useSearchParams()
+  const tab: EvTab = sp.get('tab') === 'acct' ? 'acct' : 'pay'
+  const { session, me } = useAuth()
   const uid = session?.user.id ?? ''
   const ev = useDoc<MbEvent>('events', id)
   const { rows: banks } = useCollection<Bank>('banks')
@@ -69,6 +96,8 @@ export function SettlePage() {
   const roles = useRoles()
   const members = useMembers()
   const { rows: apprRows } = useCollection<ApprovalRec & { id: string }>('approvals')
+  const slack = useDoc<SlackConf>('config', 'slack') ?? {}
+  const notify = useNotify()
 
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState(false)
@@ -84,14 +113,72 @@ export function SettlePage() {
      새 글자를 덮어쓴다. */
   const [submitting, setSubmitting] = useState(false)
   const editVersion = id ? sb?.version('events', id) : undefined
-  const { pending, edit, flush } = usePendingEdit<MbEvent>((part) => {
-    return patch<MbEvent>('events', id!, {
+  const { pending, edit, flush } = usePendingEdit<MbEvent>(async (part) => {
+    /* ── 결재가 돌기 시작한 뒤의 수정은 이력에 남긴다 ──
+       확인을 누른 팀원이 본 숫자와 지급되는 숫자가 달라질 수 있다.
+       막지는 않는다 — 결재중에 틀린 걸 고치는 건 회계가 할 일이다.
+       대신 무엇이 언제 누구 손에 바뀌었는지가 남아야 한다.
+
+       작성중에는 안 쌓는다. 아직 아무도 안 본 숫자라 되짚을 것이
+       없고, 글자를 칠 때마다 줄이 늘면 정작 볼 것이 묻힌다. */
+    const rows =
+      ev && ev.status && ev.status !== 'draft'
+        ? evDiff(ev, { ...ev, ...part })
+        : []
+    const log = rows.length
+      ? [
+          ...(ev?.log ?? []),
+          { at: new Date().toISOString(), by: uid, fields: rows },
+        ]
+      : undefined
+
+    await patch<MbEvent>('events', id!, {
       ...part,
+      ...(log ? { log } : {}),
       updatedAt: new Date().toISOString(),
     }, editVersion).catch((error) => {
       setErr(error.message)
       throw error
     })
+
+    /* ── 도장을 찍은 사람에게는 알려야 한다 ──
+       이미 승인하거나 확인한 사람은 「무엇에 찍었는지」가 달라진다.
+       옛 erp.html 은 이걸 보냈는데 옮기면서 빠졌다. 기록에만 남기고
+       아무도 안 부르면, 바뀐 걸 알려면 들어와서 눌러 봐야 한다. */
+    if (rows.length && ev) {
+      const signed = [
+        ...new Set(
+          apprRows
+            .filter(
+              (a) =>
+                a.eventId === ev.id &&
+                (a.kind === 'accounting' ||
+                  a.kind === 'ceo' ||
+                  a.kind === 'confirm'),
+            )
+            .map((a) => a.uid),
+        ),
+      ].filter((u) => u && u !== uid)
+      if (signed.length) {
+        const who = me?.name || '누군가'
+        const sub =
+          who + ' 님이 결재 중에 고쳤습니다' +
+          (moneyHit(rows) ? ' · 돈에 관한 칸입니다' : '')
+        const after = { ...ev, ...part }
+        for (const u of signed) {
+          void slackSay(
+            slack,
+            'edit',
+            settleSay(after, sub, '바뀐 내용 보기', members[u]?.email ?? '', slack, here()),
+            { topic: 'settle' },
+          )
+        }
+        notify(
+          signed,
+          `${who} 님이 「${ev.name || '행사'} 정산」을 고쳤습니다 — ${diffLine(rows)}`,
+        )
+      }
+    }
   })
 
   if (!ev) {
@@ -117,14 +204,24 @@ export function SettlePage() {
   const c = compute(cur)
   /* 결재 패널과 똑같이 센다. 두 군데서 따로 세면 한쪽은 「지급완료」인데
      다른 쪽은 아직 고칠 수 있는 상태가 된다. */
+  const cl = confirmListOf(cur, people, members, roles)
   const p = progress(cur, {
     roles,
     approvals: apprRows.filter((a) => a.eventId === ev.id),
-    confirmUids: confirmUidsOf(cur, people, members),
+    confirmUids: cl.uids,
+    noAcct: cl.noAcct,
+    noAcctNames: cl.noAcctNames,
+    skipped: cl.skipped,
   })
   const paid = p.status === 'paid'
-  const locked = paid || ev.status === 'submitted'
-  const ro = locked || submitting
+  const lockWhy = settleLockWhy(
+    { status: p.status, createdBy: cur.createdBy },
+    uid,
+    { admin: me?.role === 'admin', acc: roles[uid] === 'accounting' },
+    nameOfWith(members, cur.createdBy ?? ''),
+  )
+  const locked = !lockWhy && ev.status === 'submitted'
+  const ro = !!lockWhy || locked || submitting
 
   function changeRate(key: 'rate' | 'rate2' | 'rate3', input: HTMLInputElement) {
     if (input.validity.badInput || !validDayRate(input.value)) {
@@ -209,6 +306,13 @@ export function SettlePage() {
           닫기
         </Link>
       </div>
+      {/* 못 고치는 화면이면 왜 못 고치는지 적는다. 칸이 전부 회색이고
+          까닭이 안 적혀 있으면 고장난 줄 안다. */}
+      {lockWhy ? (
+        <div className="note n-info" style={{ marginBottom: 12, fontSize: 12.5 }}>
+          {lockWhy}
+        </div>
+      ) : null}
       <div className="actions" style={{ marginBottom: 14 }}>
         <span className={`pill p-${p.status}`} style={{ alignSelf: 'center' }}>
           {STATUS_LABEL[p.status] ?? p.status}
@@ -274,8 +378,26 @@ export function SettlePage() {
         </div>
       ) : null}
 
-      <div className="evcols">
+      <div className="filterbar" style={{ marginBottom: 14 }}>
+        {EV_TABS.map((t) => (
+          <button
+            key={t.k}
+            className={'btn sm' + (tab === t.k ? ' primary' : '')}
+            onClick={() => {
+              const next = new URLSearchParams(sp)
+              if (t.k === 'pay') next.delete('tab')
+              else next.set('tab', t.k)
+              setSp(next, { replace: true })
+            }}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      <div className={tab === 'pay' ? 'evcols' : 'stack'}>
         <div className="stack" style={{ minWidth: 0 }}>
+          {tab === 'pay' ? (
           <section className="card">
             <h2>행사</h2>
             <div className="field">
@@ -403,7 +525,10 @@ export function SettlePage() {
               </div>
             )}
           </section>
+          ) : null}
 
+          {tab === 'acct' ? (
+          <>
           {/* ── 받은 수입 ── */}
           <section className="card">
             <h2 style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -605,7 +730,15 @@ export function SettlePage() {
             ) : null}
           </section>
 
+          {/* ── 회계 세부내역 ──
+              매출·공연비·운영비는 회계 시트에만 있었다. 행사를 맡은
+              사람이 자기 행사 숫자를 넣을 자리가 행사 안에 없었다. */}
+          <ItemsCard ev={cur} ro={ro} />
+          </>
+          ) : null}
+
           {/* ── 정산표 ── */}
+          {tab === 'pay' ? (
           <section className="card">
             {/* ── 수빈님 시안 4쪽: 정산표 옆에 「계산 과정 · 계산 설정 ·
                 작성 안내」 ──
@@ -783,8 +916,9 @@ export function SettlePage() {
                   기관이 부담해서 다음 달에 신고합니다 — 그래서 예산을 103.3%로
                   잡습니다.
                   <br />
-                  <b>비고</b>는 공문에 그대로 나갑니다. 사람마다 금액이 다른
-                  이유를 적어 두면 나중에 설명할 일이 없습니다.
+                  <b>원천세</b> 칸은 켜 두는 게 기본입니다. 계산서를 끊는
+                  사업자처럼 세금이 안 붙는 사람만 끄면 됩니다 — 끈 사람은
+                  지급명세서에서 빠지고, 예산의 3.3% 도 그 몫만큼 안 잡습니다.
                 </p>
               </div>
             ) : null}
@@ -820,7 +954,12 @@ export function SettlePage() {
                         </span>
                       </th>
                     ))}
-                    <th>비고</th>
+                    <th
+                      style={{ textAlign: 'center' }}
+                      title="켜 두는 게 기본입니다. 계산서를 끊는 사업자처럼 세금이 안 붙는 사람만 끕니다."
+                    >
+                      원천세
+                    </th>
                     <th className="num">당일 일급</th>
                     <th className="num">준비 사례비</th>
                     <th className="num">지급액</th>
@@ -911,13 +1050,22 @@ export function SettlePage() {
                             </select>
                           </td>
                         ))}
-                        <td>
+                        {/* 원천세는 붙는 쪽이 기본이라 끄는 쪽만 적어 둔다.
+                            그래야 지금까지 넣은 정산이 그대로 계산된다. */}
+                        <td style={{ textAlign: 'center' }}>
                           <input
-                            value={m.memo ?? ''}
+                            type="checkbox"
+                            checked={c.wh[i]}
                             disabled={ro}
-                            placeholder="적을 게 있으면"
-                            style={{ minWidth: 120, padding: '4px 6px', fontSize: 12.5 }}
-                            onChange={(e) => setMember(i, { memo: e.target.value })}
+                            aria-label="원천세"
+                            title={
+                              c.wh[i]
+                                ? '3.3% 를 신고합니다'
+                                : '세금이 안 붙습니다 — 지급명세서에서 빠집니다'
+                            }
+                            onChange={(e) =>
+                              setMember(i, { nowh: e.target.checked ? undefined : true })
+                            }
                           />
                         </td>
                         <td className="num">{day ? day.toLocaleString('ko-KR') : '—'}</td>
@@ -979,6 +1127,7 @@ export function SettlePage() {
                 </tbody>
                 <tfoot>
                   <tr>
+                    {/* 팀원·사전준비·당일역할·정상·부분·예외·원천세 일곱 칸 */}
                     <td colSpan={7}>합계 · 참가 {c.workedCount}일</td>
                     <td className="num">{c.dayTotal.toLocaleString('ko-KR')}</td>
                     <td className="num">{c.prepTotal.toLocaleString('ko-KR')}</td>
@@ -1024,7 +1173,10 @@ export function SettlePage() {
                   ['정산 기준액', won(c.net)],
                   ['사례비 배정 비율', `${Math.round(c.ratio * 100)}%`],
                   ['사례비 예산 (원천세 포함)', won(c.fundBase)],
-                  ['지급 가능액 (예산 ÷ 1.033)', won(c.payBudget)],
+                  /* 나누는 수를 글로 박아 두면 안 된다. 원천세를 끈 사람이
+                     있으면 1.033 이 아니라 그 사람 몫만큼 작아진다 —
+                     화면 숫자와 괄호 안의 설명이 어긋난다. */
+                  [`지급 가능액 (예산 ÷ ${whDiv(c.whShare)})`, won(c.payBudget)],
                   [
                     '일급 (정상 · 부분 · 예외)',
                     `${won(c.rate)} · ${won(c.rate2)} · ${won(c.rate3)}`,
@@ -1051,11 +1203,14 @@ export function SettlePage() {
 
             <SettleNote c={c} />
           </section>
+          ) : null}
         </div>
 
-        <aside className="stack evside">
-          <ApprovalPanel ev={cur} flush={flush} setSubmitting={setSubmitting} />
-        </aside>
+        {tab === 'pay' ? (
+          <aside className="stack evside">
+            <ApprovalPanel ev={cur} flush={flush} setSubmitting={setSubmitting} />
+          </aside>
+        ) : null}
       </div>
     </div>
   )
@@ -1099,10 +1254,22 @@ function SettleNote({ c }: { c: ReturnType<typeof compute> }) {
       </div>
     )
   }
+  /* 넘은 금액을 말해 준다. 「다 썼습니다」까지만 말하면 꼭 맞게 쓴 것과
+     한참 넘긴 것이 같은 문장으로 나온다 — 재원도 0, 잔액도 0 이라
+     숫자로도 구별이 안 된다. 실제로는 적자다. */
+  if (c.dayOver > 0) {
+    return (
+      <div className="note n-bad">
+        당일 일급이 사례비 예산보다 <b>{won(c.dayOver)}</b> 많습니다. 준비
+        사례비는 한 푼도 못 나가고, 그만큼 적자입니다 — 화면의 잔액 0원은
+        맞아떨어진 것이 아니라 잘린 숫자입니다.
+      </div>
+    )
+  }
   if (c.pool === 0 && c.net > 0) {
     return (
       <div className="note n-warn">
-        준비 사례비 재원이 0원입니다. 당일 일급이 사례비 예산을 다 썼습니다.
+        준비 사례비 재원이 0원입니다. 당일 일급이 사례비 예산을 꼭 맞게 썼습니다.
       </div>
     )
   }

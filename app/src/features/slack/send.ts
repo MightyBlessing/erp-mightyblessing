@@ -1,18 +1,19 @@
 import {
   appBase,
-  isMoney,
   sayText,
+  slackCh,
   slackOn,
   type Say,
   type SlackConf,
   type SlackKind,
+  type SlackTopic,
 } from './conf'
 
 export function fnUrl() { return '/api/slack' }
 
-async function notify(text: string, money: boolean, to?: string) {
+async function notify(text: string, ch: string, to?: string) {
   const response = await fetch(fnUrl(), { method: 'POST', headers: {'Content-Type':'application/json'},
-    body: JSON.stringify({action:'notify',text,money,to}) })
+    body: JSON.stringify({action:'notify',text,ch,to}) })
   return response.ok && (await response.json()).ok === true
 }
 
@@ -31,11 +32,11 @@ export async function slackSay(
   sl: SlackConf,
   kind: SlackKind,
   o: Say,
-  _hookOverride?: string,
+  opts: { topic?: SlackTopic } = {},
 ): Promise<boolean> {
   try {
     if (!slackOn(sl, kind)) return false
-    return await notify(sayText(kind,o,appBase(sl,here())),isMoney(kind),o.to)
+    return await notify(sayText(kind,o,appBase(sl,here())),slackCh(kind, opts.topic),o.to)
   } catch {
     return false
   }
