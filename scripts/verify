@@ -16,6 +16,7 @@ npm ci --prefix server --no-audit
 npm --prefix app run lint
 npm --prefix app test
 ./scripts/build-web
+node --test server/test/integrations.test.ts
 node server/test/mcp-smoke.ts
 db_id=$(docker run -d --rm -p 127.0.0.1::5432 -e POSTGRES_PASSWORD=localtest -e POSTGRES_DB=erp_verify postgres:17-alpine)
 s3_id=$(docker run -d --rm -p 127.0.0.1::9000 -e MINIO_ROOT_USER=erpverify -e MINIO_ROOT_PASSWORD=local-test-only minio/minio:RELEASE.2025-09-07T16-13-09Z server /data)
@@ -23,6 +24,8 @@ db_port=$(docker port "$db_id" 5432/tcp)
 s3_port=$(docker port "$s3_id" 9000/tcp)
 export DATABASE_URL="postgresql://postgres:localtest@${db_port}/erp_verify" S3_ENDPOINT="http://${s3_port}"
 export AWS_ACCESS_KEY_ID=erpverify AWS_SECRET_ACCESS_KEY=local-test-only AWS_REGION=us-east-1
+unset GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET SLACK_BOT_TOKEN SLACK_SIGNING_SECRET SLACK_WEBHOOK_URL SLACK_WEBHOOK_MONEY SLACK_WEBHOOK_DOC SLACK_SCHEDULE_ENABLED
+export SMTP_URL=smtp://127.0.0.1:2525 MAIL_FROM=erp@example.test
 export AUTH_SECRET=local-integration-only-not-production-32 APP_ORIGIN=http://localhost EVIDENCE_BUCKET=erp-test
 export MCP_TOKENS=testtoken=tester@mightyblessing.com
 for i in {1..60}; do

@@ -390,6 +390,9 @@ test('메일 발송·외부 허용 명단·링크 한 번 사용', async () => {
 
 test('Slack 이벤트 서명, 동일 이벤트 중복, 한국시간 예약 슬롯', async () => {
   process.env.SLACK_SIGNING_SECRET = 'local-test-signing-key'
+  process.env.SLACK_BOT_TOKEN = 'local-only'
+  process.env.SLACK_WEBHOOK_URL = 'local-only'
+  process.env.SLACK_SCHEDULE_ENABLED = 'true'
   const ts = String(Math.floor(Date.now() / 1000))
   const body = JSON.stringify({
     type: 'event_callback',
@@ -423,13 +426,21 @@ test('Slack 이벤트 서명, 동일 이벤트 중복, 한국시간 예약 슬�
   await pool.query("update slack_jobs set done=true where id='test-event'")
   const { tick } = await import('../jobs.ts')
   const monday = new Date('2026-12-14T00:01:00Z')
-  // No external Slack call when this fixture has no webhook or bot credentials.
+  // Inspect queued slots without sending a single external request.
+  const previousFetch = globalThis.fetch
+  globalThis.fetch = async () => Response.json({ok:false})
+  try {
   await tick(monday).catch(() => {})
   await tick(monday).catch(() => {})
   await tick(new Date('2026-12-13T00:00:00Z')).catch(() => {})
   await tick(new Date('2026-12-14T10:00:00Z')).catch(() => {})
   await tick(new Date('2026-12-14T10:59:59Z')).catch(() => {})
   await tick(new Date('2026-12-14T11:00:00Z')).catch(() => {})
+  } finally {
+    globalThis.fetch = previousFetch
+    for (const key of ['SLACK_SIGNING_SECRET','SLACK_BOT_TOKEN','SLACK_WEBHOOK_URL','SLACK_SCHEDULE_ENABLED'])
+      delete process.env[key]
+  }
   const kinds = (
     await pool.query(
       "select id from slack_jobs where kind in ('nag','digest') order by id",
@@ -1394,6 +1405,73 @@ test('브라우저 회계 승인과 과반 확인 직후 다음 담당자의 알
       await ctx.close()
     }
   } finally {
+    await browser.close()
+  }
+})
+
+test('Slack·MCP 미연결 시 API와 예약 차단 및 대기 중인 영수증 보존', async () => {
+  const {tick} = await import('../jobs.ts')
+  const previous = process.env.MCP_TOKENS
+  delete process.env.MCP_TOKENS
+  try {
+    const headers = actor('team')
+    const state = await request('/api/integrations','GET',undefined,headers)
+    assert.deepEqual(await state.json(), {
+      receipts:false,notifications:false,digest:false,reminders:false,mcp:false,
+    })
+    assert.equal((await request('/api/integrations')).status,401)
+    for (const path of ['/api/slack','/api/slack/events','/api/mcp'])
+      assert.equal((await request(path,'POST',{action:'notify'},headers)).status,404)
+    await pool.query("insert into slack_jobs(id,kind) values('paused-receipt','receipt')")
+    const jobs = async () => (await pool.query("select id, attempts, done from slack_jobs order by id")).rows
+    const before = await jobs()
+    await tick(new Date('2026-12-21T00:30:00Z'))
+    assert.deepEqual(await jobs(),before)
+  } finally {
+    if (previous) process.env.MCP_TOKENS = previous
+  }
+})
+
+test('로그인 화면은 설정된 수단만 표시하고 비활성 API는 거부한다', async () => {
+  const { chromium } = await import('playwright')
+  const { existsSync } = await import('node:fs')
+  const chrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
+  const browser = await chromium.launch({ executablePath: existsSync(chrome) ? chrome : undefined })
+  const smtp = process.env.SMTP_URL, from = process.env.MAIL_FROM
+  try {
+    const page = await browser.newPage()
+    page.setDefaultTimeout(5000)
+    const check = async (email, google) => {
+      const methods = await request('/api/auth/methods')
+      assert.deepEqual(await methods.json(),{email, google})
+      await page.goto(base+'/login',{ waitUntil:'domcontentloaded' })
+      await page.getByRole('button',{name:email?'로그인 링크 받기':'구글로 로그인'}).waitFor()
+      assert.equal(await page.locator('#mail').count(),Number(email))
+      assert.equal(await page.getByRole('button',{name:'구글로 로그인'}).count(),Number(google))
+    }
+    await check(true,false)
+    assert.equal((await request('/api/auth/google')).status,404)
+    assert.equal((await request('/api/auth/google/callback')).status,404)
+    process.env.GOOGLE_CLIENT_ID = 'local'
+    process.env.GOOGLE_CLIENT_SECRET = 'test'
+    await check(true,true)
+    delete process.env.SMTP_URL
+    delete process.env.MAIL_FROM
+    await check(false,true)
+    for (const path of ['/api/auth/email','/api/auth/verify'])
+      assert.equal((await request(path,'POST',{email:'test@example.test'})).status,404)
+    await page.context().addCookies([{name:'erp_session',value:'team',url:base}])
+    await page.goto(base+'/conf/slack')
+    await page.getByText(/슬랙 알림이 꺼져 있어도/).waitFor()
+    assert.equal(await page.locator('#slCmd,#slBase').count(),0)
+    await page.goto(base+'/old/#docs/print-test')
+    await page.getByRole('button',{name:'PDF 저장'}).waitFor()
+    assert.equal(new URL(page.url()).pathname,'/docs/d/print-test')
+  } finally {
+    process.env.SMTP_URL = smtp
+    process.env.MAIL_FROM = from
+    delete process.env.GOOGLE_CLIENT_ID
+    delete process.env.GOOGLE_CLIENT_SECRET
     await browser.close()
   }
 })

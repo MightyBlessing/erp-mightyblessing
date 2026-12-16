@@ -18,6 +18,7 @@ import { compute, WH_RATE, validDayRate } from '../features/settle/compute'
 import { progress, type ApprovalRec } from '../features/settle/progress'
 import { confirmListOf } from '../features/settle/confirm'
 import { ItemsCard } from '../features/settle/ItemsCard'
+import { useIntegrations } from '../services/integrations'
 import { roundRecords } from '../features/settle/round'
 import { settleLockWhy } from '../features/settle/edit'
 import { diffLine, evDiff, moneyHit } from '../features/settle/evdiff'
@@ -97,6 +98,7 @@ export function SettlePage() {
   const roles = useRoles()
   const members = useMembers()
   const { rows: apprRows } = useCollection<ApprovalRec & { id: string }>('approvals')
+  const integrations = useIntegrations()
   const slack = useDoc<SlackConf>('config', 'slack') ?? {}
   const notify = useNotify()
 
@@ -429,7 +431,7 @@ export function SettlePage() {
                 />
               </div>
             </div>
-            <div className="field">
+            {integrations?.receipts && <div className="field">
               <label htmlFor="evSlack">슬랙 채널</label>
               <input
                 id="evSlack"
@@ -444,7 +446,7 @@ export function SettlePage() {
                   행사 없이 들어옵니다.
                 </p>
               ) : null}
-            </div>
+            </div>}
 
             <div className="field">
               <label>잔여액 산출</label>

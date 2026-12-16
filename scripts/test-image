@@ -26,6 +26,7 @@ GRANT USAGE ON SCHEMA public TO erp_runtime;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO erp_runtime;
 GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO erp_runtime;
 SQL
+options+=(-e AUTH_SECRET=local-integration-only-not-production-32 -e SMTP_URL=smtp://127.0.0.1:2525 -e MAIL_FROM=erp@example.test)
 options+=(-e DATABASE_URL=postgresql://erp_runtime:localtest@db/erp_verify)
 if [[ ${ERP_LOAD_SECONDS:-0} -gt 0 ]]; then
   storage=$(docker run --rm -d --network "$network" --network-alias s3 -e MINIO_ROOT_USER=erpverify -e MINIO_ROOT_PASSWORD=local-test-only minio/minio:RELEASE.2025-09-07T16-13-09Z server /data)

@@ -2,6 +2,12 @@
 
 운영 전환 목표 주소는 `https://erp.mightyblessing.com`이다. AWS 전환 전까지 기존 운영 서비스는 기존 배포본을 사용한다.
 
+## 6단계 외부 연동 선택
+
+[팀원용 외부 연동 가이드](docs/external-integrations.md)를 참고한다. 최초 운영에는 이메일 또는 Google 중 한 가지 이상의 로그인 수단과 기존 DB·세션·증빙 설정이 필요하다. Slack과 MCP는 나중에 켤 수 있다. 이때까지 ERP 내부 알림과 직접 증빙 등록을 사용한다.
+
+교체 전 최신 `deploy/check-settings.py`를 ERP 전용 호스트에 설치하고 `sudo python3 /etc/mb-erp/check-settings.py /etc/mb-erp`를 실행한다. 웹과 워커는 로그인 수단이 없거나 연동 설정 조합이 잘못되면 기동을 거부한다. 초기화와 이관용 프로세스에는 로그인 자격을 전달하지 않는다. 서버의 설정 검사는 외부 계정의 정상 작동을 보장하지 않는다.
+
 ## 개발 검증
 
 Node 24, npm, Python 3, Docker Compose v2, bash, curl, jq를 준비하고 저장소 루트에서 `./scripts/verify`를 실행한다. 임시 PostgreSQL·MinIO 컨테이너는 임의의 루프백 포트에서만 열리고 종료 시 제거된다. 팀원 요청부터 배포까지의 작업 방식은 [AI 작업 지침](AGENTS.md)에 있다.
@@ -40,14 +46,15 @@ ERP_LOAD_SECONDS=7200 ./scripts/test-image mb-erp:local
 
 | 런타임 변수 | 값 |
 |---|---|
-| APP_ORIGIN, APP_BASE_URL | 운영 시 `https://erp.mightyblessing.com`. Google에 `/api/auth/google/callback`을 등록한다. |
+| APP_ORIGIN, APP_BASE_URL | 운영 시 `https://erp.mightyblessing.com`. Google 사용 시 `/api/auth/google/callback`을 등록한다. |
 | DATABASE_URL, DB_POOL_SIZE | ERP 역할 전용 PostgreSQL 연결 정보 및 서비스별 최대 연결 수 |
 | AUTH_SECRET | 임의 생성한 32자 이상 비밀값 |
-| GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET | Google OAuth 클라이언트 |
-| SMTP_URL, MAIL_FROM | 이메일 링크·인증 코드 발송용 SMTP와 인증된 발신 주소 |
+| GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET | Google 로그인 선택 시 두 값 모두 필요 |
+| SMTP_URL, MAIL_FROM | 메일 로그인 선택 시 SMTP와 인증된 발신 주소 모두 필요 |
 | EVIDENCE_BUCKET, AWS_REGION | 증빙 버킷과 리전. S3_ENDPOINT는 로컬 S3 호환 테스트용이다. |
 | SLACK_BOT_TOKEN, SLACK_SIGNING_SECRET, SLACK_WEBHOOK_URL, SLACK_WEBHOOK_MONEY, SLACK_WEBHOOK_DOC | Slack 앱 자격과 알림 채널. 금액·전자결재 전용 채널은 선택이며 미설정 시 기본 채널을 사용한다. 슬래시 명령과 이벤트 URL은 `/api/slack/events`다. |
-| MCP_TOKENS | 사용자별 토큰과 기존 명부 메일의 매핑. 클라이언트는 `/api/mcp`에 Bearer 인증으로 연결한다. |
+| SLACK_SCHEDULE_ENABLED | 기본 꺼짐. `true`일 때만 기본 웹후크로 일일 요약, 봇으로 결재 독촉을 예약한다. |
+| MCP_TOKENS | 선택. 사용자별 토큰과 기존 명부 메일의 매핑. 클라이언트는 `/api/mcp`에 Bearer 인증으로 연결한다. |
 
 ## 이관과 검증
 
@@ -60,7 +67,7 @@ ERP_LOAD_SECONDS=7200 ./scripts/test-image mb-erp:local
 
 ## 전환과 복구
 
-ERP 변경을 처음 병합하기 전에 기존 Vercel 운영이 마지막 정상 버전에 고정됐는지 확인한다. 최초 설치는 `bootstrap`과 `control/paused`를 유지하고 워커가 DB 연결만 검사한다. 호스트에서 ERP_ALB_DNS를 통해 ERP 도메인의 TLS와 배포 SHA를 확인한다. DNS 전환 후 외부 `/api/health`가 대상 SHA 및 `paused=true`를 반환하는지 확인한다. 원본 대조, 이전 쓰기·예약 중단, 새 연동 검수와 전환 승인을 마친 뒤 운영자가 두 파일을 해제한다. 외부에서 `paused=false`와 로그인·예약·증빙을 확인한 뒤 자동배포를 활성화한다.
+ERP 변경을 처음 병합하기 전에 기존 Vercel 운영이 마지막 정상 버전에 고정됐는지 확인한다. 최초 설치는 `bootstrap`과 `control/paused`를 유지하고 워커가 DB 연결만 검사한다. 호스트에서 ERP_ALB_DNS를 통해 ERP 도메인의 TLS와 배포 SHA를 확인한다. DNS 전환 후 외부 `/api/health`가 대상 SHA 및 `paused=true`를 반환하는지 확인한다. 원본 대조, 이전 쓰기·예약 중단, 새 연동 검수와 전환 승인을 마친 뒤 운영자가 두 파일을 해제한다. 외부에서 `paused=false`와 로그인·증빙·활성화한 연동을 확인한 뒤 자동배포를 활성화한다.
 
 일상 배포에서는 진행 중 작업이 30초 안에 끝나지 않으면 교체를 보류한다. `current`에는 정상 digest와 SHA가 기록된다. `switching`이 남은 경우 다음 실행은 복구부터 시도하고 실패 상태로 종료한다. 복구 이미지가 없거나 자원이 모자라면 점검 상태를 유지한다. 최초 설치 실패로 직전 버전이 없으면 원인을 해소하고 ERP 컨테이너 정지와 쓰기 미개방을 확인한 뒤 운영자가 `switching`을 해제하고 재시도한다. 공용 DB나 Docker 전체를 초기화하지 않는다.
 
@@ -112,5 +119,5 @@ ERP 변경을 처음 병합하기 전에 기존 Vercel 운영이 마지막 정�
 1. Supabase 프로젝트 접근이 가능한 읽기 전용 계정으로 현황 SQL을 실행한다. 기존 운영 쓰기·예약은 유지한다. 접근 제한된 암호화 볼륨에 별도 시점 사본과 동일 시점 증빙을 준비한다. 실제 운영에서 일관된 시점을 보장할 수 없으면 차이를 기록하고 최종 대조는 승인 후 쓰기 동결 시에만 한다. 일반 임시 폴더에 운영 원본을 저장하지 않는다.
 2. 합성 시험은 `./scripts/rehearse-restore --sample`, 사본은 `./scripts/rehearse-restore /절대경로/스냅샷`으로 실행한다. 저장소 밖의 manifest.json과 objects만 포함한 디렉터리를 사용한다. DB 768 MiB, 증빙 1024 MiB의 임시 파일시스템 한도에 인덱스와 저장소 오버헤드를 고려한다. 규모가 크면 자원을 먼저 재산정한다. DB 및 파일 원본과 별도로 직인·인라인 첨부 렌더링, 지급 이력과 금액도 대조한다.
 3. [ERP 전용 S3 권한안](deploy/evidence-policy.json)은 아직 적용하지 않았다. 런타임에 전용 자격만 연결하고 _provision/ 경로 거부를 검증한다. 별도 이관 계정은 ListBucket과 증빙 읽기·생성 권한이 필요하다. 원본이나 계정 키를 저장소, GitHub 출력, 채팅에 남기지 않는다.
-4. 서버의 root 전용 파일을 준비한 뒤 `sudo python3 deploy/check-settings.py /etc/mb-erp`로 파일 권한과 필수 설정을 점검한다. 단순 KEY=value 형식을 사용한다. 이 검사는 값의 유효성이나 서비스 접근을 보증하지 않는다. 현재 runtime.env와 migrate.env는 미등록이다. Google OAuth, 메일, Slack, MCP와 S3는 격리된 자격으로 실연동을 검증한다. 기존 발송·콜백·예약 설정은 변경하지 않는다.
+4. 서버의 root 전용 파일을 준비한 뒤 `sudo python3 deploy/check-settings.py /etc/mb-erp`로 파일 권한과 필수 설정을 점검한다. 단순 KEY=value 형식을 사용한다. 이 검사는 값의 유효성이나 서비스 접근을 보증하지 않는다. 현재 runtime.env와 migrate.env는 미등록이다. 선택한 로그인 수단과 S3는 격리된 자격으로 실연동을 검증한다. Slack과 MCP는 담당자가 연결할 때 검증한다. 기존 발송·콜백·예약 설정은 변경하지 않는다.
 5. Vercel 팀 접근을 확보해 현재 운영 배포와 자동 교체 방지 절차를 확인한다. 기존 운영과 분리된 GitHub 검증 환경에서 최신 커밋 이미지를 빌드해 OIDC, ECR, SSM, ALB HTTPS를 대조한다. 이전 단계의 QA 이미지는 이번 이관 수정 전 버전이다. 실제 전환 전까지 운영 hold와 GitHub 배포 잠금은 해제하지 않는다.

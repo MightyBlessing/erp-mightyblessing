@@ -1,3 +1,4 @@
+import { integrations, validateIntegrations } from './integrations.ts'
 import { existsSync } from 'node:fs'
 import { writeFile, unlink } from 'node:fs/promises'
 import { registerChanges } from './changes.ts'
@@ -75,6 +76,7 @@ export function createApp(options = {}) {
     if (!req.member) return res.sendStatus(401)
     next()
   })
+  app.get('/api/integrations', (_req, res) => res.json(integrations()))
   slackNotifications(app)
   app.locals.closeChanges = registerChanges(app)
   registerFiles(app)
@@ -146,6 +148,7 @@ if (
   import.meta.url === pathToFileURL(resolve(process.argv[1])).href
 ) {
   if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL required')
+  if (process.argv[2] !== 'migrate') validateIntegrations()
   if (process.argv[2] === 'migrate') {
     await migrate()
     await pool.end()

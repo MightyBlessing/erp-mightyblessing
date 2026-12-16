@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Navigate, useSearchParams } from 'react-router-dom'
 import { sb, isConfigured } from '../services/client'
 import { useAuth } from '../services/auth'
@@ -7,6 +7,16 @@ import logo from '../assets/logo.png'
 export function LoginPage() {
   const [sp] = useSearchParams()
   const { ready, session } = useAuth()
+  const [methods, setMethods] = useState<{ email: boolean; google: boolean } | null>()
+  useEffect(() => {
+    if (!isConfigured || !ready || session) return
+    const controller = new AbortController()
+    void fetch('/api/auth/methods', { signal: controller.signal })
+      .then(r => r.ok ? r.json() : null)
+      .then(value => { if (!controller.signal.aborted) setMethods(value) })
+      .catch(() => { if (!controller.signal.aborted) setMethods(null) })
+    return () => controller.abort()
+  }, [ready, session])
   const [mail, setMail] = useState('')
   const [code, setCode] = useState('')
   const [sent, setSent] = useState(false)
@@ -76,7 +86,11 @@ export function LoginPage() {
           <small>업무관리시스템</small>
         </div>
 
-        {!sent ? (
+        {methods === undefined ? <p>로그인 방법을 확인하고 있습니다.</p> : null}
+        {methods === null || (methods && !methods.email && !methods.google) ? (
+          <div className="note n-bad">로그인 설정을 확인할 수 없습니다. 새로고침 후에도 계속되면 ERP 담당자에게 문의해 주세요.</div>
+        ) : null}
+        {methods?.email && !sent ? (
           <>
             <label htmlFor="mail">회사 메일</label>
             <input
@@ -94,11 +108,14 @@ export function LoginPage() {
             >
               {busy ? '보내는 중…' : '로그인 링크 받기'}
             </button>
-            <button className="btn" onClick={() => void google()}>
-              구글로 로그인
-            </button>
           </>
-        ) : (
+        ) : null}
+        {methods?.google && !sent ? (
+          <button className={methods.email ? 'btn' : 'btn primary'} onClick={() => void google()}>
+            구글로 로그인
+          </button>
+        ) : null}
+        {methods?.email && sent ? (
           <>
             <div className="note n-info">
               <b>{mail}</b> 으로 링크를 보냈습니다.
@@ -124,7 +141,7 @@ export function LoginPage() {
               메일 주소 다시 넣기
             </button>
           </>
-        )}
+        ) : null}
 
         {err ? <div className="note n-bad">{err}</div> : null}
       </div>

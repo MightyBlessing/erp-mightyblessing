@@ -1,4 +1,5 @@
 import { createHash, createHmac, randomBytes, randomInt } from 'node:crypto'
+import { loginMethods } from './integrations.ts'
 import nodemailer from 'nodemailer'
 import * as oidc from 'openid-client'
 import { pool, transaction } from './db.ts'
@@ -68,6 +69,16 @@ export async function identity(req) {
   )
 }
 export function registerAuth(app, getProvider?) {
+  const methods = () => {
+    const flags = loginMethods()
+    if (getProvider) flags.google = true
+    return flags
+  }
+  app.get('/api/auth/methods', (_req, res) => res.json(methods()))
+  app.use(['/api/auth/email', '/api/auth/verify'], (_req, res, next) =>
+    methods().email ? next() : res.sendStatus(404))
+  app.use('/api/auth/google', (_req, res, next) =>
+    methods().google ? next() : res.sendStatus(404))
   app.get('/api/session', async (req, res) => {
     const m = await identity(req)
     res.json(m ? { user: { id: m.uid, email: m.email } } : null)

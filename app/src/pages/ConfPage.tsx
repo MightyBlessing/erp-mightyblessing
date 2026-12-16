@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Navigate, useParams } from 'react-router-dom'
+import { useIntegrations } from '../services/integrations'
 import { useAuth } from '../services/auth'
 import { useDoc } from '../hooks/useCollection'
 import { useBrand } from '../hooks/useOrg'
@@ -104,6 +105,7 @@ function OrgTab() {
 /* config/slack 한 장에 다 들어 있다. 옛 erp.html 과 같은 계약이라
    어느 쪽에서 고쳐도 같이 보인다. */
 function SlackTab() {
+  const flags = useIntegrations()
   const { isAdmin, me } = useAuth()
   const saved = useDoc<SlackConf>('config', 'slack')
   const [d, setD] = useState<SlackConf | null>(null)
@@ -116,8 +118,8 @@ function SlackTab() {
   const set = (part: Partial<SlackConf>) => setD({ ...sl, ...part })
 
   useEffect(() => {
-    void loadChannels().then((r) => setChs(r.rows))
-  }, [])
+    if (flags?.receipts) void loadChannels().then((r) => setChs(r.rows))
+  }, [flags])
 
   function say(m: string) {
     setMsg(m)
@@ -144,7 +146,6 @@ function SlackTab() {
     }
   }
 
-  /* 아직 저장 안 하고 눌러보는 사람이 많다. 화면에 적힌 주소로 바로 쏜다. */
   async function test() {
     setBusy(true)
     setErr('')
@@ -171,18 +172,16 @@ function SlackTab() {
     else setErr('전송에 실패했습니다. 서버의 Slack 설정을 확인해 주세요.')
   }
 
+  if (!flags) return <section className="card">{flags === null ? '연동 설정을 불러오지 못했습니다. 새로고침해 주세요.' : '연동 설정 확인 중…'}</section>
   return (
     <section className="card">
       <h2>슬랙 알림</h2>
-      <p className="hint" style={{ margin: '0 0 12px' }}>
-        소통과 진행은 슬랙에서 하고, <b>공식 기록만 여기 남깁니다.</b> ERP에서
-        일이 생기면 슬랙으로 알리고, 알림에는 그 문서로 바로 가는 링크가
-        붙습니다.
+      <p className="hint">
+        채널 알림 {flags.notifications ? '켜짐' : '꺼짐'} · 지출 등록 {flags.receipts ? '켜짐' : '꺼짐'} ·
+        일일 요약 {flags.digest ? '켜짐' : '꺼짐'} · 결재 독촉 {flags.reminders ? '켜짐' : '꺼짐'}
       </p>
-
-      <p>알림 채널의 웹후크는 ERP 서버에서 관리합니다.</p>
-
-
+      {!flags.notifications && <p>슬랙 알림이 꺼져 있어도 ERP 안에서 결재 알림을 받을 수 있습니다.</p>}
+      {flags.receipts && (
       <div className="field">
         <label htmlFor="slCmd">지출 올리는 채널</label>
         <input
@@ -206,6 +205,8 @@ function SlackTab() {
         </p>
       </div>
 
+      )}
+      {flags.notifications && <>
       <div className="field">
         <label htmlFor="slBase">알림 링크에 쓸 ERP 주소</label>
         <input
@@ -250,20 +251,21 @@ function SlackTab() {
         </div>
       </div>
 
-      {isAdmin ? (
+      </>}
+      {(flags.notifications || flags.receipts) && (isAdmin ? (
         <div className="actions">
           <button className="btn primary sm" disabled={busy} onClick={() => void save()}>
             저장
           </button>
-          <button className="btn sm" disabled={busy} onClick={() => void test()}>
+          {flags.notifications && <button className="btn sm" disabled={busy} onClick={() => void test()}>
             {busy ? '보내는 중…' : '시험 삼아 한 번 보내기'}
-          </button>
+          </button>}
         </div>
       ) : (
         <div className="note n-info" style={{ fontSize: 12.5 }}>
           보기만 됩니다. 고치는 건 관리자만 할 수 있습니다.
         </div>
-      )}
+      ))}
       {err ? (
         <div className="note n-bad" style={{ fontSize: 12.5 }}>
           {err}

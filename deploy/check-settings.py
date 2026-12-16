@@ -2,6 +2,7 @@
 from pathlib import Path
 from urllib.parse import urlsplit, parse_qs
 import os
+import re
 import sys
 import stat
 
@@ -44,9 +45,33 @@ def check(root):
             if env.get('NODE_EXTRA_CA_CERTS') != '/run/erp-control/rds-ca.pem':
                 errors.append('NODE_EXTRA_CA_CERTS')
             if role == 'runtime':
-                for key in ['GOOGLE_CLIENT_ID','GOOGLE_CLIENT_SECRET','SMTP_URL','MAIL_FROM',
-                            'SLACK_BOT_TOKEN','SLACK_SIGNING_SECRET','SLACK_WEBHOOK_URL','MCP_TOKENS',
-                            'AWS_ACCESS_KEY_ID','AWS_SECRET_ACCESS_KEY','EVIDENCE_BUCKET']:
+                email = bool(env.get('SMTP_URL') and env.get('MAIL_FROM'))
+                google = bool(env.get('GOOGLE_CLIENT_ID') and env.get('GOOGLE_CLIENT_SECRET'))
+                if not (email or google):
+                    errors.append('login method required')
+                for first, second in [('SMTP_URL', 'MAIL_FROM'), ('GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET')]:
+                    if bool(env.get(first)) != bool(env.get(second)):
+                        errors.append(first + '/' + second)
+                if email and not re.match(r'^smtps?://[^/\s]+', env['SMTP_URL'], re.I):
+                    errors.append('SMTP_URL')
+                bot = env.get('SLACK_BOT_TOKEN')
+                hook = env.get('SLACK_WEBHOOK_URL')
+                if env.get('SLACK_SIGNING_SECRET') and not bot:
+                    errors.append('SLACK_BOT_TOKEN')
+                if (env.get('SLACK_WEBHOOK_DOC') or env.get('SLACK_WEBHOOK_MONEY')) and not hook:
+                    errors.append('SLACK_WEBHOOK_URL')
+                schedule = env.get('SLACK_SCHEDULE_ENABLED', '')
+                if schedule not in ('true', 'false', '') or (schedule == 'true' and not (bot or hook)):
+                    errors.append('SLACK_SCHEDULE_ENABLED')
+                tokens = set()
+                if env.get('MCP_TOKENS'):
+                    for pair in env['MCP_TOKENS'].split(','):
+                        match = re.fullmatch(r'([^\s,=]+)=([^\s,=@]+@[^\s,=@]+)', pair.strip())
+                        if not match or match[1] in tokens:
+                            errors.append('MCP_TOKENS')
+                            break
+                        tokens.add(match[1])
+                for key in ['AWS_ACCESS_KEY_ID','AWS_SECRET_ACCESS_KEY','EVIDENCE_BUCKET']:
                     if not env.get(key):
                         errors.append(key)
                 if len(env.get('AUTH_SECRET','')) < 32:

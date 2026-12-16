@@ -1,7 +1,9 @@
+import { integrations } from './integrations.ts'
 import { rpc, emailForToken } from './settlement-mcp.ts'
 import { transaction } from './db.ts'
 export function registerMcp(app) {
   app.post('/api/mcp', async (req, res) => {
+    if (!integrations().mcp) return res.sendStatus(404)
     const token = /^Bearer (.+)$/i.exec(req.get('Authorization') || '')?.[1]
     const email = token && emailForToken(token)
     if (!email) return res.sendStatus(401)

@@ -29,6 +29,7 @@ cat >> "$dir/compose.yml" <<'YAML'
 YAML
 printf 'DATABASE_URL=postgresql://postgres:localtest@db/erp_verify\n' > "$dir/runtime.env"
 cp "$dir/runtime.env" "$dir/migrate.env"
+printf 'AUTH_SECRET=local-integration-only-not-production-32\nSMTP_URL=smtp://127.0.0.1:2525\nMAIL_FROM=erp@example.test\n' >> "$dir/runtime.env"
 printf 'ERP_REPOSITORY=mock/erp\nAWS_REGION=test\nERP_ALB_DNS=test.ap-northeast-2.elb.amazonaws.com\n' > "$dir/limits.env"
 sed -e 's/ERP_PORT=4101/ERP_PORT="$TEST_PORT"/' -e 's/ps -q)/ps -q web worker)/' deploy/release.sh > "$dir/release.sh"
 touch "$dir/capacity.py"

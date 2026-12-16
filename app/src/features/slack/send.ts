@@ -1,3 +1,4 @@
+import { readIntegrations } from '../../services/integrations'
 import {
   appBase,
   sayText,
@@ -35,7 +36,7 @@ export async function slackSay(
   opts: { topic?: SlackTopic } = {},
 ): Promise<boolean> {
   try {
-    if (!slackOn(sl, kind)) return false
+    if (!slackOn(sl, kind) || !(await readIntegrations()).notifications) return false
     return await notify(sayText(kind,o,appBase(sl,here())),slackCh(kind, opts.topic),o.to)
   } catch {
     return false

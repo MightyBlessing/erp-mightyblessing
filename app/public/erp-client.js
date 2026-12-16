@@ -1,6 +1,10 @@
 // 기존 북마크의 해시 경로를 현재 앱 경로로 연결한다.
 if (location.pathname === '/' && /^#(?:docs|settle|acct|report|roles|conf)(?:\/|$)/.test(location.hash)) {
-  history.replaceState(null, '', '/' + location.hash.slice(1))
+  const route = location.hash.slice(1).replace(
+    /^docs\/(?!new$|mine$|todo$|progress$|approved$|rejected$|all$)([^/?#]+)$/,
+    'docs/d/$1',
+  )
+  history.replaceState(null, '', '/' + route)
 }
 window.erpClient = (() => {
   const versions = new Map()
