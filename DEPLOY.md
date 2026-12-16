@@ -129,3 +129,21 @@ ERP 변경을 처음 병합하기 전에 기존 Vercel 운영이 마지막 정�
 - ERP S3는 공개 차단 네 항목과 AES256을 확인했다. 준비용 객체 2개만 있었고 버전 관리는 활성화되지 않았다. 운영 증빙 적재 전 별도 원본 복구 수단과 비용을 확인한다.
 - 로컬에서 `./scripts/verify` 689건, `./scripts/test-db-isolation`, `./scripts/rehearse-restore --sample`을 통과했다. 두 독립 환경에서 회원·Google 연결·허용 주소 각 1건, 업무 레코드 314건(장부 300건, 문서 12건, 정산·상신 각 1건), 증빙 12개(12 MiB)를 두 번씩 적재했다. 행과 파일 대조 및 입금·출금·이체별 원 단위 합계가 일치했다. 정산 팀원의 준비 업무가 증빙 경로로 잘못 판정되던 문제를 수정하고 중첩 증빙 누락도 시험했다.
 - 다음 작업은 권한 확보 후 실제 시점 사본과 증빙을 같은 격리 절차로 대조하는 것이다. FE에 설치된 release.sh는 구형 웹 파일을 검사하며 check-settings.py와 운영 환경 파일은 아직 없다. 실제 교체 전에 최신 파일을 적용하고 ERP 역할·S3 전용 권한·로그인 수단을 검증한다. 이 기록만으로 운영 개방을 결정하지 않는다.
+
+## 8단계 AWS 배포 사전 검증 · 2026-12-16
+
+7단계 이후 임시 AWS 로그인으로 다시 확인했다. Supabase 원본 조회와 운영 전환은 보류했다.
+
+- GitHub production 변수 6개가 AWS 배포 대상과 일치했다. OIDC 신뢰 조건은 이 저장소의 production 환경과 sts.amazonaws.com으로 제한됐다. FE의 SSM 에이전트는 Online, mb-erp-release 문서는 Active(v1)였다. 문서는 digest와 커밋 SHA만 받아 설치된 release.sh를 호출한다.
+- GitHub ERP_PRODUCTION_ENABLED=false, CloudFormation AllowRelease=false, IAM ERPReleaseHold 전체 거부, FE hold를 확인했다. FE에서 기존 스크립트를 release.sh.before-47b2c3a로 백업하고 release.sh와 check-settings.py를 설치했다. 설치본을 별도 임시 디렉터리에서 실행하자 hold로 종료 코드 1을 반환했다. 운영 SSM 명령은 보내지 않았다.
+- 커밋 `47b2c3a4657e8ffa1331e1b5a13cc232235bde16`으로 빌드한 linux/arm64 이미지를 비공개 mb-erp ECR에 qa-<커밋 SHA>로 등록했다. digest는 `sha256:83fa24a8e1c39110332023165d9a2c51da35005fd8016fc0a825c278add57c90`이다. 로컬에서 digest로 받아 아키텍처와 커밋을 확인했다. FE에서는 /etc/mb-erp/bin/aws로 동일한 manifest를 조회했다. 이 이미지는 검수 전용이다.
+- 로컬 test-image에서 증빙 전송과 제한, 동시 결재, MCP를 검증했다. 10초간 요청 50건의 p95는 9.48 ms, DB 연결은 최대 4개였다. 모의 환경 test-cutover에서 교체 9초, 복구 17초를 기록했다. FE 격리 프록시 시험에서 HTTPS, 점검 중 503과 Retry-After, 정상 복귀를 확인했다.
+- RDS PostgreSQL 17.9는 사용 가능 상태이며 비공개, 암호화, 백업 보존 7일을 확인했다. 증빙 버킷은 공개 차단 4개와 AES256이 적용됐고 객체 2개가 있었다. 버전 관리는 꺼져 있다.
+- erp.mightyblessing.com 인증서는 발급됐으나 연결되지 않았다. 해당 DNS 레코드와 ALB의 명시적 도메인 규칙은 없었다. 운영 nginx 설정을 다시 불러오지 않았다. 검수 웹과 DB는 계속 실행 중이며 기존 ERP와 GrapeTree는 점검 전후 HTTP 200이었다.
+
+### 전환 전 남은 검증
+
+1. 실제 원본의 독립 복원과 증빙 대조, 복구 수단 검증을 재개한다. ERP 전용 RDS 역할과 S3 권한을 검증한다.
+2. 설정 검사에서 누락으로 나온 runtime.env와 migrate.env를 준비하고 로그인 수단 한 가지 이상을 실검증한다.
+3. 기존 Vercel 배포 고정과 GitHub 필수 검사 적용을 확인한다. 별도 검증 환경에서 GitHub OIDC 발급부터 ECR, SSM 실행, 실제 ALB HTTPS와 버전 확인까지 검증한다. 이번 점검은 이 전체 경로의 성공을 보증하지 않는다.
+4. 운영 전환 지시 전까지 배포 잠금과 기존 라우팅을 유지한다. 전환 직전에 공유 서버 여유 자원과 복구 절차를 다시 확인한다.
