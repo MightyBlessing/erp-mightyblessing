@@ -516,6 +516,15 @@ test('데이터·파일 이관 미리보기와 재실행 및 누락 감지', asy
     })
     await stage([file], /Invalid ledger amount/)
     tables.docs.pop()
+    const event = {
+      collection: 'events', id: 'imported-member', updated_by: file.owner_uid,
+      updated_at: '2026-12-12T00:00:00.000Z',
+      data: { members: [{ n: '예시', p: '사전 준비', files: [{ p: 'missing', n: 'proof' }] }] },
+    }
+    tables.docs.push(event)
+    await stage([file], /Missing evidence reference/)
+    event.data.members[0].files[0].p = file.path
+    await stage([], /Missing evidence reference/)
     await stage([file, file], /Repeated evidence/)
     await stage([{ ...file, path: '_provision/input' }], /Unsupported evidence/)
     await stage([{ ...file, owner_uid: 'missing' }], /Unknown evidence owner/)

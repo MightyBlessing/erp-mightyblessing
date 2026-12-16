@@ -197,17 +197,24 @@ export async function transfer(dir, mode) {
       throw new Error('Unknown evidence owner')
   }
 
-  function checkRefs(value) {
+  // 정산 팀원의 n과 p는 이름과 준비 업무다. 해당 행 자체만 제외하고
+  // 그 안의 첨부와 기존 문서의 증빙 참조는 계속 검사한다.
+  function checkRefs(value, eventMembers) {
     if (!value || typeof value !== 'object') return
     if (
+      !eventMembers?.has(value) &&
       typeof value.p === 'string' &&
       ('n' in value || 't' in value) &&
       !paths.has(value.p)
     )
       throw new Error('Missing evidence reference')
-    for (const child of Object.values(value)) checkRefs(child)
+    for (const child of Object.values(value)) checkRefs(child, eventMembers)
   }
-  for (const row of m.tables.docs) checkRefs(row.data)
+  for (const row of m.tables.docs) {
+    const eventMembers = row.collection === 'events' && Array.isArray(row.data.members)
+      ? new Set(row.data.members) : undefined
+    checkRefs(row.data, eventMembers)
+  }
   const counts = {}
   for (const [table, { keys }] of Object.entries(tables)) {
     const list = m.tables[table],

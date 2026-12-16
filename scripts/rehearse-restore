@@ -33,8 +33,12 @@ for(let i=0;i<12;i++){
   const path='proof/'+i
   writeFileSync(dir+'/objects/'+sha256,b)
   files.push({path,bytes:b.length,content_type:'application/octet-stream',sha256,owner_uid:uid})
-  docs.push({collection:'docs',id:'test-'+i,updated_by:uid,updated_at:created_at,data:{status:'paid',attachments:[{p:path,n:'sample'}]}})
+  docs.push({collection:'docs',id:'test-'+i,updated_by:uid,updated_at:created_at,data:{status:'paid',[i%2?'attachments':'files']:[{p:path,n:'sample'}]}})
 }
+docs.push({collection:'events',id:'sample-event',updated_by:uid,updated_at:created_at,
+  data:{status:'submitted',createdBy:uid,members:[{n:'예시',p:'리허설 준비',days:1,nowh:true}]}})
+docs.push({collection:'approvals',id:'sample-submit',updated_by:uid,updated_at:created_at,
+  data:{eventId:'sample-event',kind:'submit',uid,at:created_at}})
 for(let i=0;i<300;i++)docs.push({collection:'ledger',id:String(i),updated_by:uid,updated_at:created_at,data:{dir:['in','out','move'][i%3],amt:i+1}})
 writeFileSync(dir+'/manifest.json',JSON.stringify({format:1,files,tables:{members,docs,allowed_emails:[{email:members[0].email,note:null,created_at}],google_identities:[{uid,subject:'sample'}]}}))
 JS
@@ -76,6 +80,15 @@ try {
    assert.deepEqual(counts,baseline)
    console.log(process.env.RUN,mode,Date.now()-start,'ms',counts.members,'members',counts.docs,'docs',counts.evidence,'files')
  }
+ stage='ledger'
+ const {rows}=await pool.query(`
+   select data->>'dir' as direction, sum((data->>'amt')::numeric) as won
+   from docs where collection='ledger' and data->>'dir' in ('in','out','move')
+   group by 1`)
+ const totals={in:0,out:0,move:0}
+ for (const row of rows) totals[row.direction]=Number(row.won)
+ assert.deepEqual(totals,baseline.ledgerWon)
+ console.log(process.env.RUN,'ledger totals matched',baseline.google_identities,'Google identities',baseline.allowed_emails,'allowed emails')
 } catch(error) {
  console.error('STOP',process.env.RUN,stage,error.name,error.code || '')
  process.exitCode=1
