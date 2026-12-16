@@ -265,3 +265,23 @@ describe('돌려보냈다 다시 올린 정산', () => {
     expect(p.okConf).toEqual([T1, T2])
   })
 })
+
+describe('결재 직후 알림 대상', () => {
+  for (const approvalRound of [undefined, 'AWS']) {
+    it(approvalRound ? '서버 회차를 기준으로 팀원과 대표를 호출한다' : '이관 후 마지막 상신 이후의 승인만 센다', () => {
+      const event = { ...ev(1), approvalRound }
+      const input: ProgressInput = {
+        roles, confirmUids: [T1],
+        approvals: [
+          { eventId: 'ev1', uid: CEO, kind: 'ceo', at: '2026-12-01', round: 'old' },
+          { eventId: 'ev1', uid: CEO, kind: 'submit', at: '2026-12-10', round: approvalRound },
+          { eventId: 'ev1', uid: ACC_A, kind: 'accounting', at: '2026-12-11', round: approvalRound },
+          { eventId: 'ev1', uid: ACC_B, kind: 'accounting', at: '2026-12-12', round: approvalRound },
+        ],
+      }
+      expect(evTurn(event, input)).toEqual([T1])
+      input.approvals.push({ eventId: 'ev1', uid: T1, kind: 'confirm', at: '2026-12-13', round: approvalRound })
+      expect(evTurn(event, input)).toEqual([CEO])
+    })
+  }
+})

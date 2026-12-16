@@ -52,7 +52,7 @@ start() {
     sleep 1
   done
   [[ $ready == true ]] || return 1
-  for path in / /old/ /erp-client.js /old/jspdf.umd.min.js; do
+  for path in / /erp-client.js; do
     curl --fail --silent --max-time 3 -o /dev/null "$base$path" || return 1
   done
   "${compose[@]}" up -d --wait --wait-timeout 30 --no-deps worker || return 1

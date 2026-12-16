@@ -1,3 +1,4 @@
+import { roundRecords } from '../app/src/features/settle/round.ts'
 import { pool } from './db.ts'
 import { storeEvidence } from './files.ts'
 const J = (b: unknown, s = 200) =>
@@ -103,11 +104,17 @@ function daysBetween(from: string, to: string) {
    차례가 아닌 사람에게는 아무것도 안 간다. 할 일이 없는 사람에게
    매시간 울리면 그 사람은 다음부터 이 알림을 안 본다. */
 export function currentApprovals(events, approvals) {
-  const rounds = new Map(events.map(({ id, data }) => [id, data.approvalRound]))
-  return approvals.filter(({ data }) => {
-    const round = rounds.get(data?.eventId)
-    return !round || data.round === round
-  })
+  const groups = new Map()
+  for (const { data } of approvals) {
+    if (!groups.has(data.eventId)) groups.set(data.eventId, [])
+    groups.get(data.eventId).push(data)
+  }
+  const active = new Set()
+  for (const { id, data } of events) {
+    for (const stamp of roundRecords(data.approvalRound, groups.get(id) || []))
+      active.add(stamp)
+  }
+  return approvals.filter(row => active.has(row.data))
 }
 
 async function nag() {
@@ -457,28 +464,6 @@ async function slackSigned(raw: string, ts: string, sig: string) {
 
 const ephemeral = (text: string) => J({ response_type: 'ephemeral', text })
 
-function docNoPrefix(y: number) {
-  if (y <= 2026) return '마블 제2024/2026'
-  const b = 2027 + Math.floor((y - 2027) / 2) * 2
-  return `마블 제${b}/${b + 1}`
-}
-/* ERP 의 nextNo 와 같은 규칙이어야 한다. 번호가 겹치면 종이로 나간
-   문서와 대조가 안 된다. */
-function nextExpenseNo(rows: { data: Record<string, any> }[]) {
-  const y = new Date().getFullYear()
-  const pre = '마블 지출 ' + docNoPrefix(y).replace('마블 제', '')
-  const re = new RegExp(
-    '^' + pre.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '-(\\d+)호$',
-  )
-  let mx = 0
-  for (const r of rows) {
-    if (r.data?.type !== 'expense') continue
-    const m = re.exec(String(r.data?.no || ''))
-    if (m) mx = Math.max(mx, parseInt(m[1], 10))
-  }
-  return `${pre}-${String(mx + 1).padStart(3, '0')}호`
-}
-
 /* 행사 채널에서 쓰는 돈이 다 그 행사 것은 아니다. 사무실 커피, 택배비처럼
    회사 운영비가 섞인다. 「운영비」 한 마디를 넣으면 행사에 안 단다.
    거꾸로는 안 둔다 — 운영 채널에서 행사 이름을 받아 적게 하면 오타가 나고,
@@ -557,13 +542,12 @@ async function slashExpense(text: string, who: string, chId = '', chName = '') {
     )
   }
   const ev = cut.ops ? null : linked
-  const rows = await docs('docs')
   const now = new Date().toISOString()
   const id = 'd' + Date.now() + Math.floor(Math.random() * 1000)
   const body = {
     type: 'expense',
     title: '지출결의서',
-    no: nextExpenseNo(rows),
+    no: '',
     date: todayKST(),
     eventId: ev?.id || '',
     account: '기타',
@@ -928,7 +912,7 @@ async function receiptToExpense(ev: any, eventId: string) {
   const body = {
     type: 'expense',
     title: '지출결의서',
-    no: nextExpenseNo(rows),
+    no: '',
     date: todayKST(),
     eventId: evt?.id || '',
     account: '기타',

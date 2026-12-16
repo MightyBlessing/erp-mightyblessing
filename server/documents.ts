@@ -1,9 +1,12 @@
+import { roundRecords } from '../app/src/features/settle/round.ts'
+import { settleEditable } from '../app/src/features/settle/edit.ts'
+import { evDiff, moneyHit } from '../app/src/features/settle/evdiff.ts'
 import { METHODS } from '../app/src/features/docs/methods.ts'
 import { isDeepStrictEqual as equal } from 'node:util'
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { transaction } from './db.ts'
 import { compute, num, validDayRate } from '../app/src/features/settle/compute.ts'
-import { docStatus, currentStep } from '../app/src/features/docs/doc.ts'
+import { docStatus, currentStep, nextDocNo } from '../app/src/features/docs/doc.ts'
 export function requireValue(value, status = 403) {
   if (!value)
     throw Object.assign(new Error('요청을 처리할 수 없습니다'), { status })
@@ -59,9 +62,7 @@ async function approvals(db, id, ev, roleMap) {
       [id],
     )
   ).rows.map((r) => r.data)
-  const records = history.filter(
-    (a) => !ev.approvalRound || a.round === ev.approvalRound,
-  )
+  const records = roundRecords(ev.approvalRound, history)
   const accountants = Object.keys(roleMap).filter(
     (u) => roleMap[u] === 'accounting',
   )
@@ -162,8 +163,43 @@ function validateDoc(old, data, uid, admin, accountant) {
     ),
   )
 }
+async function assignNumber(db, old, data) {
+  // 기존 번호는 재승인해도 유지한다. 번호가 없을 때만 최종 승인과 함께 발급한다.
+  requireValue((data.no || '') === (old?.no || ''))
+  if (old?.no || docStatus(data) !== 'approved') return
+  await db.query('select pg_advisory_xact_lock(572002)')
+  const { rows } = await db.query(
+    "select data->>'type' as type, data->>'no' as no from docs where collection='docs' and data->>'no' <> ''",
+  )
+  const year = Number(new Intl.DateTimeFormat('en', { timeZone: 'Asia/Seoul', year: 'numeric' }).format())
+  data.no = nextDocNo(rows, String(data.type || ''), year)
+}
+
 function validateRates(event) {
   requireValue([event.rate, event.rate2, event.rate3].every(validDayRate), 400)
+}
+
+async function prepareEvent(db, id, old, data, uid, admin, accounting) {
+  validateRates(data)
+  requireValue(['draft', 'submitted', undefined].includes(data.status))
+  requireValue(equal(old?.approvalRound, data.approvalRound), 409)
+  requireValue(settleEditable(old || data, uid, { admin, acc: accounting }))
+  if (old) requireValue(old.createdBy === data.createdBy)
+  const submitted = old?.status === 'submitted'
+  if (submitted) requireValue(data.status === 'submitted')
+  const fields = submitted ? evDiff(old, data) : []
+  // 편집자가 보낸 이력 대신 DB의 이전 값으로 기록한다.
+  if (fields.length)
+    data.log = [...(old.log || []), { at: iso(), by: uid, fields }]
+  else if (old?.log) data.log = old.log
+  else delete data.log
+  if (data.status !== 'submitted' || (submitted && !moneyHit(fields))) return
+  const at = iso()
+  data.approvalRound = randomUUID()
+  await write(db, 'approvals', [id, 'submit', uid].join('__'), {
+    eventId: id, uid, kind: 'submit', round: data.approvalRound, at,
+    note: submitted ? '금액 또는 팀원 변경으로 재검토' : '',
+  }, uid)
 }
 
 export async function change(req, res) {
@@ -191,7 +227,7 @@ export async function change(req, res) {
           (collection !== 'docs' ||
             (docStatus(old) === 'draft' &&
               (old.drafter === member.uid || admin))) &&
-          (collection !== 'events' || old.status === 'draft'),
+          (collection !== 'events' || (old.status === 'draft' && settleEditable(old, member.uid, admin))),
       )
       if (collection === 'events') {
         requireValue(
@@ -216,26 +252,17 @@ export async function change(req, res) {
     }
     requireValue(data && typeof data === 'object' && !Array.isArray(data), 400)
     requireValue((row?.version ?? null) === (req.body.version ?? null), 409)
-    if (collection === 'docs') validateDoc(old, data, member.uid, admin, acct)
+    if (collection === 'docs') {
+      validateDoc(old, data, member.uid, admin, acct)
+      await assignNumber(db, old, data)
+    }
     if (collection === 'config' && id === 'slack') {
       delete data.hook
       delete data.hook2
       delete data.hook3
     }
-    if (collection === 'events') {
-      validateRates(data)
-      if (old?.status === 'paid') requireValue(false)
-      requireValue(['draft', 'submitted', undefined].includes(data.status))
-      if (old && old.status === 'submitted') {
-        requireValue(
-          data.status === 'submitted' &&
-            different(old, data).every((k) => ['updatedAt'].includes(k)),
-        )
-      }
-      requireValue(equal(old?.approvalRound, data.approvalRound))
-      if (data.status === 'submitted' && old?.status !== 'submitted')
-        data.approvalRound = iso()
-    }
+    if (collection === 'events')
+      await prepareEvent(db, id, old, data, member.uid, admin, role === 'accounting')
     if (collection === 'approvals') {
       const ev = (await read(db, 'events', data.eventId))?.data
       const key = [data.eventId, data.kind, member.uid].join('__')
@@ -251,14 +278,8 @@ export async function change(req, res) {
         requireValue(ev?.status === 'submitted' && id === key)
       }
       const p = await approvals(db, data.eventId, ev, roleMap)
-      if (data.kind === 'submit')
-        requireValue(
-          !ev.createdBy ||
-            ev.createdBy === member.uid ||
-            admin ||
-            role === 'ceo',
-        )
-      else if (data.kind === 'accounting') requireValue(role === 'accounting')
+      if (!note) requireValue((data.round ?? null) === (ev.approvalRound ?? null), 409)
+      if (data.kind === 'accounting') requireValue(role === 'accounting')
       else if (data.kind === 'confirm')
         requireValue(p.acct && p.team.includes(member.uid))
       else if (data.kind === 'ceo')
@@ -290,7 +311,8 @@ export async function change(req, res) {
       )
       requireValue(!duplicate.rowCount, 409)
     }
-    return write(db, collection, id, data, member.uid)
+    const saved = await write(db, collection, id, data, member.uid)
+    return ['docs', 'events', 'approvals'].includes(collection) ? { ...saved, data } : saved
   })
   if (result) res.json(result)
   else res.sendStatus(204)

@@ -11,7 +11,7 @@
    줄 모양은 옛 erp.html 의 ev.log 를 그대로 이어받았다. 같은 DB 를
    쓰고 옛 행사에 이미 쌓인 줄이 있다 — 모양을 바꾸면 그게 안 읽힌다. */
 
-import { won } from '../format'
+import { won } from '../format.ts'
 import type { EventMember, MbEvent } from '../../types/db'
 
 export interface DiffRow {
@@ -49,6 +49,8 @@ const EVF: Record<string, string> = {
 
 /** 돈이 움직이는 칸. 알림에 「돈에 관한 칸입니다」를 붙일지 가른다. */
 const EVMONEY: Record<string, true> = {
+  mode: true,
+  unit: true,
   net: true,
   rev: true,
   opex: true,
@@ -87,7 +89,10 @@ const same = (a: unknown, b: unknown) =>
 /* 팀원은 줄마다 본다. 한 사람의 금액이 바뀐 걸 「팀원이 바뀌었습니다」
    한 줄로 뭉뚱그리면 누구 돈이 움직였는지 알 수 없다. */
 const MF: [keyof EventMember, string][] = [
+  ['n', '이름'],
+  ['pid', '명부 연결'],
   ['fix', '사례비'],
+  ['w', '기존 참석 여부'],
   ['days', '정상 참석 일수'],
   ['d2', '부분 참석 일수'],
   ['d3', '예외적 지원 일수'],

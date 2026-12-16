@@ -6,7 +6,7 @@
 
 Node 24, npm, Python 3, Docker Compose v2, bash, curl, jq를 준비하고 저장소 루트에서 `./scripts/verify`를 실행한다. 임시 PostgreSQL·MinIO 컨테이너는 임의의 루프백 포트에서만 열리고 종료 시 제거된다. 팀원 요청부터 배포까지의 작업 방식은 [AI 작업 지침](AGENTS.md)에 있다.
 
-로컬 이미지는 `docker build -t mb-erp:local .`로 만들고, 호스트와 같은 아키텍처를 지정해 `ERP_PLATFORM=linux/amd64 ./scripts/test-image mb-erp:local`로 제한된 컨테이너의 기동, 버전, 신·구 웹 및 자원 상한을 검사한다. ARM 이미지에는 `linux/arm64`를 지정한다. `./scripts/verify`는 회귀 검사와 짧은 부하 검사를 수행한다. 장시간 시험은 아래 명령으로 별도 실행한다.
+로컬 이미지는 `docker build -t mb-erp:local .`로 만들고, 호스트와 같은 아키텍처를 지정해 `ERP_PLATFORM=linux/amd64 ./scripts/test-image mb-erp:local`로 제한된 컨테이너의 기동, 버전, React 앱 및 자원 상한을 검사한다. ARM 이미지에는 `linux/arm64`를 지정한다. `./scripts/verify`는 회귀 검사와 짧은 부하 검사를 수행한다. 장시간 시험은 아래 명령으로 별도 실행한다.
 
 ```bash
 export ERP_PLATFORM=linux/arm64
@@ -17,6 +17,13 @@ ERP_LOAD_SECONDS=7200 ./scripts/test-image mb-erp:local
 ```
 
 교체 시험은 임시 Compose 프로젝트에서 외부 레지스트리, 호스트 용량 검사, TLS 경로를 모의 처리한다. 공유 부하는 같은 두 CPU에서 가상 이웃 서비스의 5분 6,913건과 13,826건을 단독·ERP 동시 조건으로 세 차례씩 비교한다. 실제 GrapeTree와 운영 RDS의 응답 보장은 별도 검증 대상이다.
+
+## 5단계 병합 후 운영 전 점검
+
+- 웹은 React 앱 하나만 배포한다. 기존 `/old/` 주소는 루트로 이동하며 `#settle/행사ID` 같은 기존 링크는 현재 경로로 변환한다. 첫 교체 전에 서버의 ERP 전용 `release.sh`를 저장소 버전으로 맞춘다. 이전 검사기는 삭제된 구형 웹 파일도 검사한다.
+- 원본 대조 시 상신 시각이 있는 자료와 없는 자료를 나눠 확인한다. 서버 회차가 있으면 해당 회차만 사용하고, 회차가 없는 자료는 마지막 상신부터 센다. 상신 기록이 없는 기존 자료는 승인 기록을 유지한다.
+- 결재 중 작성자·회계·관리자가 금액 또는 팀원 정보를 수정하면 새 회차로 회계 검토를 시작한다. 장소 등 일반 수정은 이력만 남긴다. 지급 완료 후 정산 금액은 수정할 수 없다.
+- 문서번호는 한국 시간 기준 최종 승인 시 서버에서 직렬 발급한다. 기존 번호는 유지한다. 전환 전 기존 번호 중복을 점검하고 이전 서비스의 쓰기를 중지한 후 신규 발급을 연다.
 
 ## 최초 AWS 준비
 

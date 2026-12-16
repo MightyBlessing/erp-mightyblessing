@@ -22,11 +22,13 @@ export async function logApproval(
   kind: ApprovalKind,
   uid: string,
   note = '',
+  round?: string,
 ) {
   await put('approvals', approvalId(evId, kind, uid), {
     eventId: evId,
     uid,
     kind,
+    round,
     note,
     at: nowISO(),
   })
@@ -113,13 +115,15 @@ export async function submitSettle(ev: MbEvent, uid = '') {
     status: 'submitted',
     updatedAt: nowISO(),
   } as Partial<MbEvent>)
-  if (uid) await logApproval(ev.id, 'submit', uid)
+  // AWS는 상태 변경과 상신 기록을 같은 트랜잭션에서 저장한다.
+  if (uid && (typeof window === 'undefined' || import.meta.env.VITE_DEMO === '1'))
+    await logApproval(ev.id, 'submit', uid)
 }
 
 /** 돌려보낸다. 작성중으로 되돌리되 결재 기록은 지우지 않는다 —
  *  누가 언제 돌려보냈는지가 남아야 한다. */
 export async function rejectSettle(ev: MbEvent, uid: string, note = '') {
-  await logApproval(ev.id, 'reject', uid, note)
+  await logApproval(ev.id, 'reject', uid, note, ev.approvalRound)
   if (typeof window !== 'undefined' && 'erpClient' in window && import.meta.env.VITE_DEMO !== '1') return
   await patch<MbEvent>('events', ev.id, {
     status: 'draft',

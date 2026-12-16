@@ -1,9 +1,6 @@
-/* Shared by the React application and the original document editor. */
-if (
-  location.pathname === '/' &&
-  /^#(?:docs|settle|acct|report|roles|conf)(?:\/|$)/.test(location.hash)
-) {
-  location.replace('/old/' + location.hash)
+// 기존 북마크의 해시 경로를 현재 앱 경로로 연결한다.
+if (location.pathname === '/' && /^#(?:docs|settle|acct|report|roles|conf)(?:\/|$)/.test(location.hash)) {
+  history.replaceState(null, '', '/' + location.hash.slice(1))
 }
 window.erpClient = (() => {
   const versions = new Map()
@@ -172,8 +169,14 @@ window.erpClient = (() => {
             )
             if (response) {
               const current = versions.get(key(col, id))
-              if (!current || BigInt(response.version) >= BigInt(current))
+              if (!current || BigInt(response.version) >= BigInt(current)) {
                 versions.set(key(col, id), response.version)
+                if (response.data) {
+                  const row = { ...response, id, collection: col }
+                  snapshots.get(col)?.set(id, row)
+                  observers.forEach(fn => fn({ eventType: 'UPDATE', new: row }))
+                }
+              }
             } else versions.delete(key(col, id))
             return response
           }

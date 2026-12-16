@@ -3,6 +3,7 @@
    누가 승인해야 돈이 나가는지를 정하는 자리라, 계산과 마찬가지로
    화면에서 떼어내고 테스트를 붙였다. */
 
+import { roundRecords } from './round'
 import { compute, num, type CalcEvent, type CalcMember } from './compute'
 
 /* ─── 회계는 언제나 전원이다 (2026-12-10, 현빈님) ───
@@ -90,25 +91,7 @@ export function progress(
   ev: CalcEvent & { approvalRound?: string; id?: string; status?: string; members?: CalcMember[] },
   { roles, approvals, confirmUids, noAcct: noAcctIn, noAcctNames, skipped }: ProgressInput,
 ): ProgressOut {
-  const list = approvals.filter(a => !ev.approvalRound || a.round === ev.approvalRound).sort((a, b) =>
-    (a.at ?? '') < (b.at ?? '') ? -1 : 1,
-  )
-  /* ── 이번 회차의 도장만 센다 (2026-12-15) ──
-     돌려보내도 결재 기록은 지우지 않는다 — 누가 언제 돌려보냈는지가
-     남아야 한다. 그런데 세는 쪽까지 지난 회차를 같이 세고 있었다.
-     그래서 다시 올리는 순간 회계 승인이 이미 끝난 것으로 잡혔고,
-     회계가 바뀐 숫자를 보기도 전에 팀원 확인이 열렸다. 회의에서 정한
-     「회계가 승인하지 않은 지출은 장부에 안 넣는다」가 여기서 뚫린다.
-
-     마지막 「결재 올리기」 시각을 회차의 시작으로 본다. 그 전 도장은
-     기록에 그대로 남지만 세지 않는다 — 지운 게 아니라 안 세는 것이다.
-
-     올린 기록이 아예 없는 옛 정산은 가를 선이 없으니 전부 센다.
-     없는 기록을 근거로 이미 받은 승인을 무르면 그게 더 틀리다. */
-  const subs = list.filter((a) => a.kind === 'submit')
-  const since = subs.length ? (subs[subs.length - 1].at ?? '') : ''
-  const round = since ? list.filter((a) => (a.at ?? '') >= since) : list
-
+  const round = roundRecords(ev.approvalRound, approvals)
   const acc = Object.keys(roles).filter((u) => roles[u] === 'accounting')
   const ceo = Object.keys(roles).filter((u) => roles[u] === 'ceo')
 

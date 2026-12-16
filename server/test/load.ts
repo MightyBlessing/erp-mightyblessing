@@ -69,7 +69,7 @@ async function user(i) {
         '/api/docs/profiles/' + ids[i],
         '/api/docs/ledger',
         '/',
-        '/old/',
+        '/erp-client.js',
       ][op]
       const r = await fetch(url + path, {
         headers: { cookie: cookie(i), 'content-type': 'application/json' },

@@ -22,7 +22,7 @@ export function createApp(options = {}) {
       paused() &&
       !(
         req.method === 'GET' &&
-        ['/', '/old/', '/erp-client.js', '/old/jspdf.umd.min.js'].includes(
+        ['/', '/erp-client.js'].includes(
           req.path,
         )
       )
@@ -132,6 +132,7 @@ export function createApp(options = {}) {
     })
   app.use('/api', (req, res) => res.sendStatus(404))
   const dist = resolve(process.env.DIST_DIR || 'app/dist')
+  app.get(/^\/old(?:\/.*)?$/, (_req, res) => res.redirect(302, '/'))
   app.use(express.static(dist))
   app.get('/{*path}', (req, res) => res.sendFile(resolve(dist, 'index.html')))
   app.use((err, req, res, next) => {

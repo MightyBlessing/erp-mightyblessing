@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useAuth } from '../services/auth'
+import { isDemo } from '../services/demo'
 import { useCollection, useDoc } from '../hooks/useCollection'
 import { useMembers, useBrand, useRoles, nameOfWith } from '../hooks/useOrg'
 import { useNotify } from '../hooks/useNotif'
@@ -13,7 +14,7 @@ import {
   removeStep,
   stepRoleLabel,
 } from '../features/docs/line'
-import { put, patch, remove } from '../services/docs'
+import { getSnapshot, put, patch, remove } from '../services/docs'
 import { paths } from '../routes/paths'
 import { docSay, docLabel, type DocMove } from '../features/slack/doc'
 import { docNotifs } from '../features/docs/notify'
@@ -250,7 +251,7 @@ export function DocPage({ edit = false }: { edit?: boolean }) {
        번호가 비어 있을 때만 매긴다. 반려됐다 다시 승인돼도 번호는
        처음 것 그대로다 — 같은 문서가 두 번호로 돌아다니면 안 된다. */
     const no =
-      !d!.no && docStatus(after) === 'approved'
+      isDemo && !d!.no && docStatus(after) === 'approved'
         ? nextDocNo(allDocs, String(d!.type ?? ''))
         : ''
     if (no) after.no = no
@@ -259,6 +260,7 @@ export function DocPage({ edit = false }: { edit?: boolean }) {
       ...(no ? { no } : {}),
       updatedAt: new Date().toISOString(),
     })
+    if (!isDemo) after.no = getSnapshot<Doc>('docs').byId.get(d!.id)?.no
     setMemo('')
     /* 찍기 전 문서로 알리면 결재선이 한 칸 뒤처져 보인다 — 방금
        승인한 사람이 아직 「대기」로 나간다. */

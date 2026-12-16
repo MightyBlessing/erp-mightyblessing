@@ -18,6 +18,7 @@ import { compute, WH_RATE, validDayRate } from '../features/settle/compute'
 import { progress, type ApprovalRec } from '../features/settle/progress'
 import { confirmListOf } from '../features/settle/confirm'
 import { ItemsCard } from '../features/settle/ItemsCard'
+import { roundRecords } from '../features/settle/round'
 import { settleLockWhy } from '../features/settle/edit'
 import { diffLine, evDiff, moneyHit } from '../features/settle/evdiff'
 import { settleSay } from '../features/slack/settle'
@@ -148,10 +149,9 @@ export function SettlePage() {
     if (rows.length && ev) {
       const signed = [
         ...new Set(
-          apprRows
+          roundRecords(ev.approvalRound, apprRows.filter(a => a.eventId === ev.id))
             .filter(
               (a) =>
-                a.eventId === ev.id &&
                 (a.kind === 'accounting' ||
                   a.kind === 'ceo' ||
                   a.kind === 'confirm'),
@@ -163,7 +163,7 @@ export function SettlePage() {
         const who = me?.name || '누군가'
         const sub =
           who + ' 님이 결재 중에 고쳤습니다' +
-          (moneyHit(rows) ? ' · 돈에 관한 칸입니다' : '')
+          (moneyHit(rows) ? ' · 회계 검토부터 다시 진행합니다' : '')
         const after = { ...ev, ...part }
         for (const u of signed) {
           void slackSay(
@@ -175,7 +175,7 @@ export function SettlePage() {
         }
         notify(
           signed,
-          `${who} 님이 「${ev.name || '행사'} 정산」을 고쳤습니다 — ${diffLine(rows)}`,
+          `${who} 님이 「${ev.name || '행사'} 정산」을 고쳤습니다 — ${diffLine(rows)}${moneyHit(rows) ? ' · 회계 재검토 필요' : ''}`,
         )
       }
     }
@@ -220,8 +220,7 @@ export function SettlePage() {
     { admin: me?.role === 'admin', acc: roles[uid] === 'accounting' },
     nameOfWith(members, cur.createdBy ?? ''),
   )
-  const locked = !lockWhy && ev.status === 'submitted'
-  const ro = !!lockWhy || locked || submitting
+  const ro = !!lockWhy || submitting
 
   function changeRate(key: 'rate' | 'rate2' | 'rate3', input: HTMLInputElement) {
     if (input.validity.badInput || !validDayRate(input.value)) {
@@ -367,9 +366,9 @@ export function SettlePage() {
         ) : null}
       </div>
 
-      {locked ? (
+      {!ro && ev.status === 'submitted' ? (
         <div className="note n-info" style={{ margin: '0 0 14px' }}>
-          {paid ? '지급 완료된 정산이라 수정할 수 없습니다.' : '상신한 정산은 돌려보낸 뒤 수정할 수 있습니다.'}
+          금액이나 팀원 정보를 수정하면 회계 검토부터 다시 진행합니다.
         </div>
       ) : null}
       {err ? (

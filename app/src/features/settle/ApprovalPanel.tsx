@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { paths } from '../../routes/paths'
+import { getSnapshot } from '../../services/docs'
 import { useAuth } from '../../services/auth'
 import { useCollection } from '../../hooks/useCollection'
 import { useRoles, useMembers, usePeople, nameOfWith } from '../../hooks/useOrg'
@@ -120,6 +121,12 @@ export function ApprovalPanel({ ev, flush, setSubmitting }: {
     setBusy(true)
     setErr('')
     try {
+      if (ev.status === 'submitted') {
+        await flush()
+        const current = getSnapshot<MbEvent>('events').byId.get(ev.id)
+        if (current?.status !== ev.status || current.approvalRound !== ev.approvalRound)
+          throw new Error('정산이 변경되었습니다. 최신 내용을 확인하고 다시 진행해 주세요.')
+      }
       await fn()
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e))
@@ -177,11 +184,9 @@ export function ApprovalPanel({ ev, flush, setSubmitting }: {
       setTimeout(() => setNudged(''), 3000)
     })
   }
-  /* 방금 누른 내 기록은 아직 안 돌아왔다. 나를 손으로 보태서 센다. */
-  const withMe = (kind: 'accounting' | 'ceo' | 'confirm'): ApprovalRec[] => [
-    ...mine,
-    { eventId: ev.id, uid, kind, round: ev.approvalRound, at: '' } as ApprovalRec,
-  ]
+  // 저장 응답의 서버 시각과 회차를 사용한다. 이미 저장된 승인을 중복 집계하지 않는다.
+  const savedApprovals = () =>
+    getSnapshot<ApprovalRec>('approvals').rows.filter(a => a.eventId === ev.id)
 
   /** 지금 이 정산이 누구 손에 있는가. 독촉이 이 답을 보고 간다. */
   const turn = evTurn(ev, { roles, approvals: mine, confirmUids }) ?? []
@@ -384,10 +389,10 @@ export function ApprovalPanel({ ev, flush, setSubmitting }: {
             disabled={busy}
             onClick={() =>
               void run(async () => {
-                await logApproval(ev.id, 'accounting', uid)
+                await logApproval(ev.id, 'accounting', uid, '', ev.approvalRound)
                 const pz = progress(ev, {
                   roles,
-                  approvals: withMe('accounting'),
+                  approvals: savedApprovals(),
                   confirmUids,
                 })
                 const left = pz.acc.filter((u) => !pz.okAcc.includes(u))
@@ -432,7 +437,7 @@ export function ApprovalPanel({ ev, flush, setSubmitting }: {
             disabled={busy}
             onClick={() =>
               void run(async () => {
-                await logApproval(ev.id, 'confirm', uid)
+                await logApproval(ev.id, 'confirm', uid, '', ev.approvalRound)
                 /* ── 과반을 채운 사람이 대표를 부른다 ──
                    회계가 끝날 때 대표에게 「과반까지 N명 남았습니다」가
                    가고, 그걸로 끝이었다. 그 N명이 다 누르고 차례가
@@ -443,7 +448,7 @@ export function ApprovalPanel({ ev, flush, setSubmitting }: {
                    남은 사람이 누를수록 대표 쪽이 시끄러워진다. */
                 const pz = progress(ev, {
                   roles,
-                  approvals: withMe('confirm'),
+                  approvals: savedApprovals(),
                   confirmUids,
                 })
                 if (pz.confirmDone && !pz.ceoDone && !p.confirmDone) {
@@ -500,7 +505,7 @@ export function ApprovalPanel({ ev, flush, setSubmitting }: {
                   /* 과반을 넘겨 열렸어도 확인 안 한 사람 이름은 남는다. */
                   note = `팀원 확인 ${p.missConf.length}명 미확인 — ${p.missConf.map(name).join(', ')}`
                 }
-                await logApproval(ev.id, 'ceo', uid, note)
+                await logApproval(ev.id, 'ceo', uid, note, ev.approvalRound)
                 /* 「지급만 남았습니다」를 기안자에게만 보내던 때가 있었다.
                    기안자가 대표일 때가 많아 자기가 자기한테 보내는 꼴이었고,
                    정작 돈을 보내는 회계는 한 통도 못 받았다. */

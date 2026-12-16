@@ -39,7 +39,7 @@ for i in {1..45}; do
   sleep 1
 done
 curl -fsS "http://$address/api/health" | jq -e '.release=="image-test"'
-for route in / /old/ /erp-client.js /old/jspdf.umd.min.js; do curl -fsS -o /dev/null "http://$address$route"; done
+for route in / /erp-client.js; do curl -fsS -o /dev/null "http://$address$route"; done
 docker inspect "$web" "$worker" | jq -e 'all(.[]; .HostConfig | .PidsLimit==96 and .ReadonlyRootfs and .MemorySwap==.Memory) and (.[0].HostConfig | .Memory==268435456 and .NanoCpus==300000000) and (.[1].HostConfig | .Memory==134217728 and .NanoCpus==100000000)'
 docker inspect "$web" "$worker" | jq -e --arg cpu "${ERP_TEST_CPU:-1}" 'all(.[]; .HostConfig.CpusetCpus==$cpu and .HostConfig.CpuShares==128)'
 docker exec "$worker" test -s /tmp/erp-worker-heartbeat

@@ -2,9 +2,3 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 npm run build --prefix app
-scratch=$(mktemp -d)
-trap 'rm -rf "$scratch"' EXIT
-cp build.sh erp.html "$scratch/"
-sh "$scratch/build.sh"
-mkdir -p app/dist/old
-cp "$scratch/index.html" logo.png app/node_modules/html2canvas/dist/html2canvas.min.js app/node_modules/jspdf/dist/jspdf.umd.min.js app/dist/old/

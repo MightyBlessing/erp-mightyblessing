@@ -144,11 +144,12 @@ test('정산 결재 순서와 중복 지급의 원자성', async () => {
     rev: 2000000,
     members: [{ n: 'team', pid: 'one', days: 1, d2: 1, d3: 1, fix: 0 }, { pid: 'reviewer', fix: 0 }],
   })
+  let round
   async function approve(m, kind, version?) {
     return request(
       '/api/docs/approvals/show__' + kind + '__' + m.uid,
       'PUT',
-      { data: { eventId: 'show', kind, uid: m.uid }, version },
+      { data: { eventId: 'show', kind, uid: m.uid, round }, version },
       { cookie: m.cookie },
     )
   }
@@ -183,7 +184,9 @@ test('정산 결재 순서와 중복 지급의 원자성', async () => {
     await pool.query("select data from docs where collection='approvals'")
   ).rows
   const { currentApprovals } = await import('../slack.ts')
-  assert.equal(currentApprovals(events, approvals).length, 0)
+  round = events.find(e => e.id === 'show').data.approvalRound
+  assert.ok(round)
+  assert.deepEqual(currentApprovals(events, approvals).map(a => a.data.kind), ['submit'])
   assert.equal(
     (await approve(a, 'accounting', (await approval.json()).version)).status,
     200,
@@ -231,7 +234,7 @@ test('정산 결재 순서와 중복 지급의 원자성', async () => {
   assert.equal(entries.rows[0].data.amt, 290100)
 })
 
-test('신·구 ERP에서 쿠키 세션 공유 및 직링크 새로고침', async () => {
+test('구형 링크 전환, PDF 출력, 일급 등급 저장 및 직링크 새로고침', async () => {
   const { chromium } = await import('playwright')
   const { existsSync } = await import('node:fs')
   const chrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
@@ -288,18 +291,11 @@ test('신·구 ERP에서 쿠키 세션 공유 및 직링크 새로고침', async
     await page.goto(base + '/old/#settle/grades', {
       waitUntil: 'domcontentloaded',
     })
-    await page.waitForFunction(
-      () =>
-        document.body.innerText.includes('로그아웃') ||
-        document.body.innerText.includes('대시보드'),
-    )
-    await page
-      .locator('select[data-f="d2"]')
-      .selectOption('1', { timeout: 5000 })
-    await page
-      .locator('select[data-f="d3"]')
-      .selectOption('1', { timeout: 5000 })
-    await page.locator('[data-fold="evset"]').click({ timeout: 5000 })
+    await page.waitForSelector('select.dsel')
+    assert.equal(new URL(page.url()).pathname, '/settle/grades')
+    await page.locator('select.dsel').nth(1).selectOption('1')
+    await page.locator('select.dsel').nth(2).selectOption('1')
+    await page.getByRole('button', { name: '계산 설정' }).click()
     const gradeSaved = page.waitForResponse(
       (response) => {
         const req = response.request()
@@ -311,10 +307,10 @@ test('신·구 ERP에서 쿠키 세션 공유 및 직링크 새로고침', async
       },
       { timeout: 6000 },
     )
-    await page.locator('#rate2').fill('120000', { timeout: 5000 })
+    await page.locator('#evRate2').fill('120000', { timeout: 5000 })
     assert.equal((await gradeSaved).status(), 200)
     await page.waitForFunction(
-      () => document.querySelector('.day-pay')?.textContent === '320,000',
+      () => document.querySelector('tbody')?.innerText.includes('320,000'),
       null,
       { timeout: 5000 },
     )
@@ -1095,7 +1091,7 @@ test('두 정산 화면의 동시 편집에서 먼저 저장한 금액 보존 �
   }
 })
 
-test('일급 입력 검증과 상신 후 변경 차단', async () => {
+test('일급 입력 검증과 상신 후 수정 이력', async () => {
   const writer = { cookie: 'erp_session=team' }
   const path = '/api/docs/events/rate-guard'
   for (const key of ['rate', 'rate2', 'rate3']) {
@@ -1121,20 +1117,16 @@ test('일급 입력 검증과 상신 후 변경 차단', async () => {
       await request('/api/docs/events?id=rate-guard', 'GET', undefined, writer)
     ).json()
   )[0]
-  assert.equal(
-    (
-      await request(
-        path,
-        'PUT',
-        { version: row.version, data: { ...row.data, rate: 1000 } },
-        writer,
-      )
-    ).status,
-    403,
-  )
+  const changed = await request(path, 'PUT', {
+    version: row.version, data: { ...row.data, rate: 1000 },
+  }, writer)
+  assert.equal(changed.status, 200)
+  const {data: edited} = await changed.json()
+  assert.notEqual(edited.approvalRound, row.data.approvalRound)
+  assert.equal(edited.log.at(-1).fields[0].k, 'rate')
 })
 
-test('신·구 정산표의 저장 대기, 실패 시 상신 차단, 단가 기본값, 잠금과 합계 열', async () => {
+test('신·구 링크의 저장 대기, 실패 시 상신 차단, 단가 기본값, 재검토 안내와 합계 열', async () => {
   const { chromium } = await import('playwright')
   const { existsSync } = await import('node:fs')
   const chrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
@@ -1180,20 +1172,15 @@ test('신·구 정산표의 저장 대기, 실패 시 상신 차단, 단가 기�
         await page.goto(base + (legacy ? '/old/#settle/' : '/settle/') + id, {
           waitUntil: 'domcontentloaded',
         })
-        const config = legacy
-          ? page.locator('[data-fold="evset"]')
-          : page.getByRole('button', { name: '계산 설정' })
-        await config.click()
-        const field = page.locator(legacy ? '#rate2' : '#evRate2')
-        const submit = page
-          .locator(legacy ? '[data-act="submit"]' : 'button')
-          .filter({ hasText: legacy ? '상신' : '결재 올리기' })
+        await page.getByRole('button', { name: '계산 설정' }).click()
+        const field = page.locator('#evRate2')
+        const submit = page.getByRole('button', { name: '결재 올리기' })
         const total = page
           .locator('tfoot tr')
           .filter({ hasText: '합계 · 참가' })
         assert.equal(
           await total.locator('td').first().getAttribute('colspan'),
-          legacy ? '8' : '7',
+          '7',
         )
         await field.fill('-1')
         assert.equal(await field.inputValue(), '120000')
@@ -1213,11 +1200,11 @@ test('신·구 정산표의 저장 대기, 실패 시 상신 차단, 단가 기�
           assert.deepEqual(writes, ['draft'])
         } else {
           await page
-            .getByText('상신한 정산은 돌려보낸 뒤 수정할 수 있습니다.')
+            .getByText('금액이나 팀원 정보를 수정하면 회계 검토부터 다시 진행합니다.')
             .waitFor()
           assert.deepEqual(writes, ['draft', 'submitted'])
-          assert.ok(await field.isDisabled())
-          assert.ok(await page.locator('select.dsel').first().isDisabled())
+          assert.ok(await field.isEnabled())
+          assert.ok(await page.locator('select.dsel').first().isEnabled())
           assert.equal(await total.locator('td').nth(1).innerText(), '100,000')
         }
         const stored = (
@@ -1278,6 +1265,134 @@ test('회계 시트 재입력은 기존 장부 한 줄만 갱신하고 팀원 �
       cookie: 'erp_session=team',
     })
     assert.equal(denied.status, 403)
+  } finally {
+    await browser.close()
+  }
+})
+
+const actor = (name) => ({ cookie: 'erp_session=' + name })
+async function actorUid(name) {
+  return (await (await request('/api/session', 'GET', undefined, actor(name))).json()).user.id
+}
+
+test('동시 최종 결재 시 번호 중복 방지, 기존 번호 보존과 임의 번호 거부', async () => {
+  const drafter = await actorUid('team'), uid = await actorUid('acct1')
+  async function finalize(i, no = '') {
+    const id = 'number-' + i
+    const data = { drafter, type: 'official', no, status: 'submitted', steps: [{ uid, state: 'pending' }] }
+    const insert = await pool.query(
+      "insert into docs(collection,id,data) values ('docs',$1,$2) returning version", [id, data])
+    data.steps[0].state = 'approved'
+    const save = (no) => request('/api/docs/docs/' + id, 'PUT',
+      { version: insert.rows[0].version, data: { ...data, no } }, actor('acct1'))
+    assert.equal((await save('임의 번호')).status, 403)
+    const approved = await save(no)
+    assert.equal(approved.status, 200)
+    return (await approved.json()).data.no
+  }
+  const numbers = await Promise.all(Array.from({length: 8}, (_, i) => finalize(i)))
+  assert.equal(new Set(numbers).size, 8)
+  for (const no of numbers) assert.match(no, /^마블 제\d{4}\/\d{4}-\d+호$/)
+  assert.equal(await finalize('legacy', '기존 공문 120호'), '기존 공문 120호')
+})
+
+test('이관 자료의 지난 회차는 Slack 독촉과 지급 승인에서 제외한다', async () => {
+  const { currentApprovals } = await import('../slack.ts')
+  const id = 'migrated', data = { status: 'submitted', members: [{days: 1}] }
+  await pool.query("insert into docs(collection,id,data) values('events',$1,$2)", [id, data])
+  const stamps = []
+  for (const name of ['acct1', 'acct2', 'ceo', 'team']) {
+    const kind = name.startsWith('acct') ? 'accounting' : name === 'team' ? 'submit' : 'ceo'
+    const stamp = { eventId: id, kind, uid: await actorUid(name), at: kind === 'submit' ? '2026-12-15' : '2026-12-14' }
+    stamps.push({ data: stamp })
+    await pool.query("insert into docs(collection,id,data) values('approvals',$1,$2)", [id + name, stamp])
+  }
+  assert.deepEqual(currentApprovals([{id, data}], stamps).map(s => s.data.kind), ['submit'])
+  const pay = () => request('/api/pay/events/' + id, 'POST', {on:'2026-12-16'}, actor('acct1'))
+  assert.equal((await pay()).status, 403)
+  await pool.query("delete from docs where collection='approvals' and id='migratedteam'")
+  assert.equal((await pay()).status, 200)
+})
+
+test('상신과 기록은 한 트랜잭션이며 금액 변경 후 이전 회차 승인을 거부한다', async () => {
+  const id = 'atomic-submit'
+  const createdBy = await actorUid('team')
+  const reviewer = await actorUid('acct1')
+  const save = (name, row) => request('/api/docs/events/' + id, 'PUT', row, actor(name))
+  const draft = await (await save('team', { data: {
+    createdBy, status: 'draft', net: 2000000, members: [{days:1}], rate: 100000,
+  }})).json()
+  draft.data.status = 'submitted'
+  assert.equal((await save('acct1', draft)).status, 403)
+  // 상신 기록을 쓴 다음 행사 저장만 실패시켜 롤백까지 검증한다.
+  await pool.query("alter table docs add constraint fail_submit_test check (id <> 'atomic-submit' or data->>'status' <> 'submitted')")
+  try {
+    assert.equal((await save('team', draft)).status, 500)
+    assert.equal((await pool.query("select 1 from docs where collection='approvals' and data->>'eventId'=$1", [id])).rowCount, 0)
+  } finally {
+    await pool.query('alter table docs drop constraint fail_submit_test')
+  }
+  const submitted = await (await save('team', draft)).json()
+  const first = submitted.data.approvalRound
+  assert.ok(first)
+  const approve = (round, version?) => request('/api/docs/approvals/' + id + '__accounting__' + reviewer,
+    'PUT', { version, data: { eventId: id, kind: 'accounting', uid: reviewer, round } }, actor('acct1'))
+  const accepted = await approve(first)
+  assert.equal(accepted.status, 200)
+  const {version} = await accepted.json()
+  submitted.data.place = '서울'
+  const unchanged = await (await save('team', submitted)).json()
+  assert.equal(unchanged.data.approvalRound, first)
+  unchanged.data.rate = 130000
+  unchanged.data.log = []
+  assert.equal((await save('ceo', unchanged)).status, 403)
+  const changed = await (await save('acct1', unchanged)).json()
+  assert.equal(changed.data.log.length, 2)
+  assert.equal(changed.data.log.at(-1).by, reviewer)
+  assert.notEqual(changed.data.approvalRound, first)
+  assert.equal((await approve(first, version)).status, 409)
+  assert.equal((await approve(changed.data.approvalRound, version)).status, 200)
+})
+
+test('브라우저 회계 승인과 과반 확인 직후 다음 담당자의 알림이 저장된다', async () => {
+  const { chromium } = await import('playwright')
+  const { existsSync } = await import('node:fs')
+  const chrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
+  const id = 'notify-flow'
+  const createdBy = await actorUid('team')
+  const save = await request('/api/docs/events/' + id, 'PUT', { data: {
+    name: id, createdBy, status: 'submitted', net: 2000000, members: [{n:'team', pid:'one', days:1}],
+  } }, actor('team'))
+  assert.equal(save.status, 200)
+  const {approvalRound: round} = (await save.json()).data
+  const uid = await actorUid('acct1')
+  assert.equal((await request('/api/docs/approvals/' + id + '__accounting__' + uid, 'PUT', {
+    data: { eventId: id, kind: 'accounting', uid, round },
+  }, actor('acct1'))).status, 200)
+  const browser = await chromium.launch({ executablePath: existsSync(chrome) ? chrome : undefined })
+  try {
+    for (const [name, button, target, text] of [
+      ['acct2', '회계 승인', 'team', '내 사례비를 확인해 주세요'],
+      ['team', '내 금액 확인했습니다', 'ceo', '최종결재 차례입니다'],
+    ]) {
+      const ctx = await browser.newContext()
+      await ctx.addCookies([{name:'erp_session',value:name,url:base}])
+      const page = await ctx.newPage()
+      page.setDefaultTimeout(6000)
+      await page.route('**/api/slack', route => route.fulfill({ json: { ok:true } }))
+      await page.goto(base + '/settle/' + id, {waitUntil:'domcontentloaded'})
+      await page.waitForFunction(() => window.erpClient.version('people', 'one'))
+      const [notification] = await Promise.all([
+        page.waitForResponse(r => r.request().method() === 'PUT' &&
+          r.url().includes('/api/docs/notifs/') && r.request().postDataJSON().data.text.includes(text)),
+        page.getByRole('button', {name:button,exact:true}).click(),
+      ])
+      assert.equal(notification.status(), 200)
+      const row = notification.request().postDataJSON().data
+      assert.deepEqual(row.to, [await actorUid(target)])
+      assert.equal(row.go.uid, id)
+      await ctx.close()
+    }
   } finally {
     await browser.close()
   }
