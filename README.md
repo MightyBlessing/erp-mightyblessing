@@ -2,6 +2,7 @@
 
 내부 전자결재·행사 정산·회계 ERP입니다. 이 브랜치는 React 화면과 기존 공문 화면을 같은 ERP 서버의 PostgreSQL·비공개 객체 저장소에 연결합니다.
 
+- [Supabase 담당자 가이드](docs/supabase-handoff.md) · [AI 작업 지시문](docs/supabase-ai-prompt.md)
 - [개발 검증·배포·복구](DEPLOY.md)
 - [이전 요구사항과 인수 기준](docs/aws-migration-plan.md)
 - [팀원과 AI의 작업 방식](AGENTS.md)
