@@ -133,6 +133,21 @@ describe('지출결의서', () => {
   it('내역이 비면 빈 줄 대신 「내역 없음」', () => {
     expect(expensePreview(doc({ type: 'expense', items: [] }), ctx)).toContain('내역 없음')
   })
+
+  /* 돈을 돌려받을 사람이 누군지가 종이에서 빠져 있었다. 결재를 돌고
+     지급까지 끝난 뒤에 장부를 거슬러 보면, 이 돈을 누가 썼는지 종이만
+     보고는 알 수 없었다. */
+  it('기안자 이름이 종이에 찍힌다', () => {
+    const html = expensePreview(doc({ type: 'expense', drafter: 'u1' }), ctx)
+    expect(html).toContain('기　안　자')
+    expect(html).toContain('김회계')
+  })
+
+  it('기안자를 모르면 빈칸이 아니라 — 로 둔다', () => {
+    const html = expensePreview(doc({ type: 'expense', drafter: '' }), ctx)
+    expect(html).toContain('기　안　자')
+    expect(html).toContain('<b>기　안　자</b>—')
+  })
 })
 
 describe('신청서', () => {

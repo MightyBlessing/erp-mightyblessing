@@ -661,7 +661,13 @@ async function eventOfChannel(chId: string, chName: string) {
   return null;
 }
 
-async function slashExpense(text: string, who: string, chId = "", chName = "") {
+async function slashExpense(
+  text: string,
+  who: string,
+  chId = "",
+  chName = "",
+  whoId = "",
+) {
   const linked = await eventOfChannel(chId, chName);
   const cmd = await cmdChannel();
   if (!linked && !sameCh(cmd, chName) && !sameCh(cmd, chId)) {
@@ -681,6 +687,16 @@ async function slashExpense(text: string, who: string, chId = "", chName = "") {
     );
   }
   const ev = cut.ops ? null : linked;
+  /* ── 기안자는 슬랙에서 올린 사람이다 (2026-12-20) ──
+     여태 비워 두고 「ERP 에서 집는 사람이 1차 결재자가 된다」고 적어
+     뒀는데, 그 바람에 지출결의서에 기안자 칸이 빈 채로 나갔다. 돈을
+     돌려받을 사람이 누군지가 빠진 것이다. 결재선은 그대로 비워 둔다 —
+     비는 게 맞는 건 결재선이지 기안자가 아니었다.
+
+     슬랙 사람과 ERP 사람을 잇는 것은 메일 주소뿐이다. 못 찾으면
+     예전처럼 비워 두고 넘어간다. 기안자를 못 찾았다고 지출을 아예
+     막으면 슬랙에서 올리는 길이 통째로 끊긴다. */
+  const mine = await erpUidOf(whoId);
   const rows = await docs("docs");
   const now = new Date().toISOString();
   const id = "d" + Date.now() + Math.floor(Math.random() * 1000);
@@ -696,14 +712,17 @@ async function slashExpense(text: string, who: string, chId = "", chName = "") {
     payeeBank: "",
     payeeAcct: "",
     dueDate: "",
-    note: `슬랙에서 ${who} 님이 올린 초안입니다. 내용을 확인하고 올려주세요.`,
+    note: mine
+      ? `슬랙에서 ${who} 님이 올린 초안입니다. 내용을 확인하고 결재선을 넣어 올려주세요.`
+      : `슬랙에서 ${who} 님이 올린 초안입니다. ERP 계정을 못 찾아 기안자가 비어 ` +
+        `있습니다 — 슬랙 메일과 ERP 로그인 메일이 같아야 합니다.`,
     items: [{ name: got.what || got.payee, qty: 1, price: got.amt, note: "" }],
     pay: { state: "pending", at: "", by: "", memo: "" },
-    /* 기안자와 결재선은 비워 둔다. ERP 에서 집는 사람이 1차 결재자가 된다. */
+    /* 결재선은 비워 둔다. ERP 에서 집는 사람이 1차 결재자가 된다. */
     steps: [],
     status: "draft",
-    drafter: "",
-    fromSlack: { user: who, at: now },
+    drafter: mine?.uid || "",
+    fromSlack: { user: who, uid: whoId, at: now },
     createdAt: now,
     updatedAt: now,
   };
@@ -752,6 +771,10 @@ function kindOf(w: string) {
 async function slash(raw: string) {
   const f = new URLSearchParams(raw);
   const who = f.get("user_name") || "누군가";
+  /* 이름만 받아 적고 id 는 버렸다. 이름으로는 ERP 사람을 찾을 수
+     없어서 기안자가 늘 빈칸이 됐다. 영수증 답장 쪽은 id 로 찾아
+     제대로 적고 있었는데 이 길만 안 했다. */
+  const whoId = f.get("user_id") || "";
   const chId = f.get("channel_id") || "";
   const chName = f.get("channel_name") || "";
   let text = (f.get("text") || "").trim();
@@ -761,7 +784,7 @@ async function slash(raw: string) {
     kind = kindOf(first);
     text = rest.join(" ");
   }
-  if (kind === "expense") return await slashExpense(text, who, chId, chName);
+  if (kind === "expense") return await slashExpense(text, who, chId, chName, whoId);
   return ephemeral(
     "쓸 수 있는 것 — `지출`\n예) `/지출 교촌치킨 52000 스태프 야식 카드`\n" +
       "끝에 `카드` · `대납` · `현금` 을 붙이면 어떻게 결제했는지 같이 적힙니다.",

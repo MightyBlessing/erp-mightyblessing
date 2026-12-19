@@ -205,6 +205,13 @@ export function expensePreview(d: Doc, ctx: PreviewCtx): string {
     signBox(d, ctx) +
     '<div class="to"><b>문서번호</b>' + esc(d.no || '—') + '</div>' +
     '<div class="to"><b>기안일자</b>' + esc(d.date || '—') + '</div>' +
+    /* 기안자 칸이 아예 없었다 (2026-12-20).
+       공문과 신청서 종이에는 기안자가 찍히는데 지출결의서에만 없었다.
+       돈을 돌려받을 사람이 누군지가 빠진 종이가 결재를 돌고 지급까지
+       끝났다. 나중에 장부를 거슬러 볼 때 이 돈을 누가 썼는지를
+       종이만 보고는 알 수 없다. */
+    '<div class="to"><b>기　안　자</b>' +
+    esc(d.drafter ? ctx.nameOf(String(d.drafter)) || '—' : '—') + '</div>' +
     '<div class="to"><b>행　　사</b>' + esc(evName || '—') + '</div>' +
     '<div class="to"><b>계정과목</b>' + esc(d.account || '—') + '</div>' +
     '<div class="to"><b>지급수단</b>' + esc(METHODS[String(d.method ?? '')] || '—') + '</div>' +
