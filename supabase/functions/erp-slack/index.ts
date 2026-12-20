@@ -697,6 +697,20 @@ async function slashExpense(
      예전처럼 비워 두고 넘어간다. 기안자를 못 찾았다고 지출을 아예
      막으면 슬랙에서 올리는 길이 통째로 끊긴다. */
   const mine = await erpUidOf(whoId);
+  /* ── 대납은 받는사람이 가게가 아니라 올린 사람이다 (2026-12-20) ──
+     명령어의 첫 낱말을 그대로 받는사람에 넣었다. 그래서 본인 돈으로
+     내고 돌려받는 건인데 받는사람이 식당 이름으로 적혔고, 계좌는
+     빈 칸이라 회계가 슬랙 스레드를 거슬러 올라가 계좌를 손으로
+     찾아 이체했다. 돈이 어디로 가는지가 종이에 안 적힌 것이다.
+
+     쓴 곳은 버리지 않는다 — 내역 비고에 남긴다. 어디서 썼는지는
+     나중에 장부를 볼 때 필요한 정보다. */
+  const adv = pay.method === "adv";
+  const spentAt = adv && mine ? got.payee : "";
+  const payTo = spentAt ? mine!.name || got.payee : got.payee;
+  const wallet = adv && mine
+    ? await payInfoOf(mine.uid)
+    : { bank: "", acct: "" };
   const rows = await docs("docs");
   const now = new Date().toISOString();
   const id = "d" + Date.now() + Math.floor(Math.random() * 1000);
@@ -708,15 +722,20 @@ async function slashExpense(
     eventId: ev?.id || "",
     account: "기타",
     method: pay.method,
-    payee: got.payee,
-    payeeBank: "",
-    payeeAcct: "",
+    payee: payTo,
+    payeeBank: wallet.bank,
+    payeeAcct: wallet.acct,
     dueDate: "",
     note: mine
       ? `슬랙에서 ${who} 님이 올린 초안입니다. 내용을 확인하고 결재선을 넣어 올려주세요.`
       : `슬랙에서 ${who} 님이 올린 초안입니다. ERP 계정을 못 찾아 기안자가 비어 ` +
         `있습니다 — 슬랙 메일과 ERP 로그인 메일이 같아야 합니다.`,
-    items: [{ name: got.what || got.payee, qty: 1, price: got.amt, note: "" }],
+    items: [{
+      name: got.what || got.payee,
+      qty: 1,
+      price: got.amt,
+      note: spentAt ? `${spentAt}에서 씀` : "",
+    }],
     pay: { state: "pending", at: "", by: "", memo: "" },
     /* 결재선은 비워 둔다. ERP 에서 집는 사람이 1차 결재자가 된다. */
     steps: [],
@@ -748,6 +767,14 @@ async function slashExpense(
     `:memo: *지출결의서 초안* — ${got.payee} ${won(got.amt)}` +
       (got.what ? `\n${got.what}` : "") +
       `\n*결제* ${METHOD_KO[pay.method] || pay.method}` +
+      (spentAt ? `\n*받는사람* ${payTo}` : "") +
+      (adv && mine && !wallet.acct
+        ? `\n:warning: 계좌가 명부에 없어 비워 뒀습니다. ERP 명부에 넣어 두시면 ` +
+          `다음부터 저절로 적힙니다.`
+        : "") +
+      (adv && !mine
+        ? `\n:warning: ERP 계정을 못 찾아 받는사람을 그대로 뒀습니다.`
+        : "") +
       (ev
         ? `\n*행사* ${ev.name}`
         : cut.ops
@@ -897,6 +924,24 @@ async function erpUidOf(slackUser: string) {
   if (!r.ok) return null;
   const rows = await r.json().catch(() => []);
   return rows?.[0] ? { uid: String(rows[0].uid), name: String(rows[0].name || "") } : null;
+}
+
+/* 명부에 적힌 그 사람 계좌. 대납은 돈이 그 사람한테 돌아가는 것이라
+   받는사람도 계좌도 올린 사람 것이어야 한다. 명부에 없으면 빈 칸으로
+   두고 슬랙 답장에 그렇게 적는다 — 조용히 비워 두면 회계가 스레드를
+   거슬러 올라가 계좌를 손으로 찾게 된다. */
+async function payInfoOf(uid: string) {
+  if (!uid) return { bank: "", acct: "" };
+  try {
+    const rows = await docs("people");
+    for (const r of rows) {
+      const a = r.data as Record<string, any>;
+      if (String(a?.uid || "") === uid) {
+        return { bank: String(a?.bank || ""), acct: String(a?.acct || "") };
+      }
+    }
+  } catch { /* 명부를 못 읽어도 지출은 올라가야 한다 */ }
+  return { bank: "", acct: "" };
 }
 
 /* 회계 역할인 사람. config/roles 문서에 담겨 있다. */
