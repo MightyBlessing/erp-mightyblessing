@@ -38,6 +38,27 @@ export function addCoop(steps: Step[], uid: string): Step[] {
   return out
 }
 
+/** ── 기안 자리는 고르는 게 아니라 올린 사람이다 (2026-12-20) ──
+ *  결재선 맨 위 칸이 종이에 「기안」으로 찍히는데, 그 자리를 비워 두고
+ *  아무나 골라 넣게 돼 있었다. 그래서 남의 이름으로 기안한 문서를 만들 수
+ *  있었다. 그 사람이 승인을 눌러야 넘어가긴 하지만, 눌러 준 순간 종이에는
+ *  그 사람이 올린 것으로 남는다 — 누가 쓴 돈인지가 뒤집히는 것이다.
+ *
+ *  ERP 에서 새로 만든 문서는 firstStep 이 이미 올린 사람을 세워 뒀는데,
+ *  슬랙에서 온 초안은 결재선이 비어 있어 그 자리까지 골라야 했다.
+ *
+ *  올린 사람을 늘 맨 위에 세운다. 이미 결재선 어딘가에 있으면 찍힌 도장은
+ *  그대로 두고 자리만 올린다. 협조로 들어와 있었더라도 맨 위는 기안이므로
+ *  그 표를 뗀다 — 안 떼면 1번 칸이 「협조」로 찍힌다. */
+export function drafterFirst(steps: Step[], drafter: string): Step[] {
+  if (!drafter) return steps
+  const mine = steps.find((s) => s.uid === drafter)
+  const rest = steps.filter((s) => s.uid !== drafter)
+  const { role: _r, ...head } = mine ?? newStep(drafter)
+  void _r
+  return [head as Step, ...rest]
+}
+
 /** 결재선 끝에 한 사람 더. 이미 있으면 그대로 둔다. */
 export function addStep(steps: Step[], uid: string): Step[] {
   if (steps.some((s) => s.uid === uid)) return steps

@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest'
-import { addCoop, addStep, coopPick, moveStep, pickable, removeStep, stepRoleLabel } from './line'
+import {
+  addCoop,
+  addStep,
+  coopPick,
+  drafterFirst,
+  moveStep,
+  pickable,
+  removeStep,
+  stepRoleLabel,
+} from './line'
 import type { Step } from './doc'
 import type { Role } from '../settle/progress'
 
@@ -29,6 +38,50 @@ describe('결재선에 사람 넣기', () => {
 
   it('지우면 그 자리만 빠진다', () => {
     expect(removeStep([S('a'), S('b'), S('c')], 1).map((s) => s.uid)).toEqual(['a', 'c'])
+  })
+})
+
+describe('기안 자리는 올린 사람 것이다', () => {
+  it('결재선이 비어 있으면 올린 사람을 세운다', () => {
+    /* 슬랙에서 온 초안이 이랬다. 비워 두면 그 자리까지 골라야 했다. */
+    expect(drafterFirst([], 't1').map((s) => s.uid)).toEqual(['t1'])
+  })
+
+  it('남이 맨 위에 있으면 올린 사람을 그 앞에 세운다', () => {
+    /* 남의 이름으로 기안한 문서를 만들 수 있던 구멍이다. */
+    expect(drafterFirst([S('boss'), S('acc1')], 't1').map((s) => s.uid)).toEqual([
+      't1',
+      'boss',
+      'acc1',
+    ])
+  })
+
+  it('이미 맨 위면 그대로 둔다', () => {
+    const out = drafterFirst([S('t1'), S('boss')], 't1')
+    expect(out.map((s) => s.uid)).toEqual(['t1', 'boss'])
+  })
+
+  it('아래에 있던 올린 사람은 도장을 지키며 올라온다', () => {
+    const out = drafterFirst([S('boss'), S('t1', 'approved')], 't1')
+    expect(out.map((s) => s.uid)).toEqual(['t1', 'boss'])
+    expect(out[0].state).toBe('approved')
+  })
+
+  it('두 번 들어가지 않는다', () => {
+    expect(drafterFirst([S('t1'), S('boss')], 't1')).toHaveLength(2)
+  })
+
+  it('협조 표를 달고 있어도 맨 위는 기안이다', () => {
+    /* 안 떼면 1번 칸이 「협조」로 찍힌다. */
+    const out = drafterFirst([S('boss'), S('t1', 'pending', 'coop')], 't1')
+    expect(out[0].role).toBeUndefined()
+    expect(stepRoleLabel(out[0], 0)).toBe('기안')
+  })
+
+  it('올린 사람을 모르면 손대지 않는다', () => {
+    /* 슬랙 메일과 ERP 메일이 달라 계정을 못 찾은 초안이다. */
+    const was = [S('boss')]
+    expect(drafterFirst(was, '')).toBe(was)
   })
 })
 

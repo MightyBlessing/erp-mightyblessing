@@ -8,6 +8,7 @@ import {
   addCoop,
   addStep,
   coopPick,
+  drafterFirst,
   moveStep,
   pickable,
   removeStep,
@@ -144,6 +145,12 @@ export function DocPage({ edit = false }: { edit?: boolean }) {
    *  화면이 닫히면, 다시 「고치기」를 눌러 들어와야 한다. */
   async function save(send: boolean) {
     const body = { ...d!, ...cur } as Doc
+    /* 화면에서만 맨 위에 세워 둔 기안 칸을 여기서 실제로 박는다.
+       슬랙에서 온 초안은 결재선이 비어 있어, 안 박으면 보이는 것과
+       저장되는 것이 어긋난다. */
+    if (st === 'draft') {
+      body.steps = drafterFirst(body.steps ?? [], String(body.drafter ?? ''))
+    }
     const miss = send ? missingFields(body) : []
     if (miss.length) {
       throw new Error(miss.join(' · ') + '을(를) 채워주세요')
@@ -292,9 +299,14 @@ export function DocPage({ edit = false }: { edit?: boolean }) {
     }
   }
 
-  /** 결재선을 고친다. 작성중일 때만 부른다. */
+  /** 결재선을 고친다. 작성중일 때만 부른다.
+   *  무엇을 고쳤든 올린 사람은 맨 위로 되돌린다 — 기안 자리는 고르는
+   *  자리가 아니다. */
   function setSteps(steps: Step[]) {
-    void patch<Doc>('docs', d!.id, { steps, updatedAt: new Date().toISOString() })
+    void patch<Doc>('docs', d!.id, {
+      steps: drafterFirst(steps, String(d!.drafter ?? '')),
+      updatedAt: new Date().toISOString(),
+    })
   }
 
   /* 지급 처리는 「실제로 통장을 열어 송금한 사람」이 누른다.
@@ -304,12 +316,18 @@ export function DocPage({ edit = false }: { edit?: boolean }) {
   const canPay = st === 'approved' && ps !== 'paid' && isAcc
   const bankName = (b: string) => banks.find((x) => x.id === b)?.name ?? ''
 
-  const steps = d.steps ?? []
   const docLog = (d.log as DocLog[] | undefined) ?? []
   const coop = coopPick(d, roles)
   /* 결재선은 작성중일 때만 짠다. 결재가 돌기 시작한 뒤에 사람을
      넣거나 빼면, 이미 승인한 사람이 못 본 자리가 생긴다. */
   const lineEditable = st === 'draft' && canEdit
+  const drafter = String(d.drafter ?? '')
+  /* 작성중에는 올린 사람을 맨 위에 세워 놓고 보여 준다. 슬랙에서 온
+     초안은 결재선이 비어 있어 기안 자리까지 골라야 했다 — 그 자리는
+     고르는 자리가 아니다. 결재가 돌기 시작한 뒤에는 손대지 않는다. */
+  const steps = lineEditable ? drafterFirst(d.steps ?? [], drafter) : (d.steps ?? [])
+  /* 맨 위가 올린 사람이면 그 칸은 빼지도 옮기지도 못한다. */
+  const headLocked = Boolean(drafter) && steps[0]?.uid === drafter
   const canPick = lineEditable ? pickable(steps, members, lnQ).slice(0, 8) : []
 
   return (
@@ -465,12 +483,16 @@ export function DocPage({ edit = false }: { edit?: boolean }) {
                       {s.memo ? ` — ${s.memo}` : ''}
                     </div>
                   </div>
-                  {lineEditable ? (
+                  {/* 기안 칸은 손댈 수 없다. 뺐다가 다른 사람을 넣으면
+                      그 사람이 올린 문서가 되어 버린다. 단추를 흐리게
+                      두지 않고 아예 안 보여 준다 — 누를 수 없는 단추는
+                      「왜 안 되지」만 남긴다. */}
+                  {lineEditable && !(headLocked && i === 0) ? (
                     <span style={{ whiteSpace: 'nowrap' }}>
                       <button
                         className="btn sm"
                         aria-label="위로"
-                        disabled={i === 0}
+                        disabled={i === 0 || (headLocked && i === 1)}
                         onClick={() => setSteps(moveStep(steps, i, -1))}
                       >
                         ↑
@@ -566,11 +588,15 @@ export function DocPage({ edit = false }: { edit?: boolean }) {
                         if (miss.length) {
                           throw new Error(miss.join(' · ') + '을(를) 채워주세요')
                         }
+                        /* 화면에 세워 둔 기안 칸을 같이 박는다. 여기만
+                           상태를 바꾸고 결재선을 안 건드리면, 슬랙에서 온
+                           초안이 결재선 없이 올라간다. */
                         await patch<Doc>('docs', d!.id, {
                           status: 'submitted',
+                          steps,
                           updatedAt: new Date().toISOString(),
                         })
-                        tell({ ...d!, status: 'submitted' }, 'submit')
+                        tell({ ...d!, status: 'submitted', steps }, 'submit')
                       })
                     }
                   >
