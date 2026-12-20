@@ -168,6 +168,15 @@ export const DOC_STATUS_LABEL: Record<DocState, string> = {
   canceled: '취소',
 }
 
+/* ── 월급은 지출결의서를 타고 간다 ──
+   월급 문서를 새 종류로 만들면 결재·지급·장부·증빙·슬랙이 저마다
+   「지출결의서일 때만」으로 적힌 자리를 전부 새로 쳐야 한다. 하나만
+   빠뜨려도 결재는 끝났는데 지급 단추가 안 보이는 문서가 생긴다.
+   월급도 결재받아 돈이 나가고 장부에 꽂히는 지출결의서가 맞으므로,
+   종류는 그대로 두고 form 에 표를 단다. 표는 여기 둔다 — 화면과
+   종이가 이름을 물어보는 자리가 여기다. */
+export const PAYROLL_FORM = 'payroll'
+
 export const DOC_KIND_LABEL: Record<string, string> = {
   official: '공문',
   expense: '지출결의서',
@@ -175,4 +184,11 @@ export const DOC_KIND_LABEL: Record<string, string> = {
   goods: '물품구매 신청서',
   trip: '출장신청서',
   general: '일반 품의서',
+}
+
+/** 사람이 보는 문서 이름. 목록에 「지출결의서」라고만 적혀 있으면
+ *  한 달치 월급과 밥값이 구분되지 않는다. */
+export function docKind(d: Doc): string {
+  if (d.form === PAYROLL_FORM) return '급여'
+  return DOC_KIND_LABEL[d.type] ?? d.type
 }

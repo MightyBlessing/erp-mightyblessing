@@ -1,0 +1,411 @@
+/* ─── 월급 ───
+   달마다 같은 사람에게 같은 돈이 나간다. 행사 정산처럼 매번 표를
+   새로 짤 일이 아니라, 명단을 한 번 적어 두고 달마다 「만들기」를
+   누르는 자리다.
+
+   만들어진 것은 지출결의서다. 그래서 여기서 결재하거나 지급하지
+   않는다 — 그건 문서를 열고 금액과 받는 사람을 눈으로 본 뒤에 하는
+   일이고, 쓰던 화면이 이미 있다. 여기는 「이번 달 것이 다 섰는가」만
+   답한다. */
+
+import { useState } from 'react'
+import { Link, useSearchParams } from 'react-router-dom'
+import { useCollection, useDoc } from '../../hooks/useCollection'
+import { usePeople, useRoles } from '../../hooks/useOrg'
+import { useAuth } from '../../services/auth'
+import { put } from '../../services/docs'
+import { paths } from '../../routes/paths'
+import { DOC_STATUS_LABEL, docStatus, type Doc } from '../docs/doc'
+import { accountingUids } from '../docs/line'
+import { payState } from '../acct/pay'
+import { won } from '../format'
+import {
+  dropRow,
+  newPayrollBody,
+  payOnOf,
+  payrollDocId,
+  payrollDue,
+  payrollLines,
+  payrollTodo,
+  payrollTotal,
+  setRow,
+  thisYm,
+  ymLabel,
+  ymShift,
+  PAY_DAY_DEF,
+  type PayrollConf,
+  type PayrollLine,
+} from './payroll'
+
+function Tile({ k, v, s, hot }: { k: string; v: string; s?: string; hot?: boolean }) {
+  return (
+    <div className={hot ? 'tile hot' : 'tile'}>
+      <div className="k">{k}</div>
+      <div className="v">{v}</div>
+      {s ? <div className="s">{s}</div> : null}
+    </div>
+  )
+}
+
+/** 한 줄이 지금 어디까지 왔는가. 문서가 없으면 아직 안 선 것이다. */
+function lineState(l: PayrollLine): { t: string; tone: '' | 'ok' | 'wait' } {
+  if (!l.doc) return { t: '아직 안 만듦', tone: '' }
+  if (payState(l.doc) === 'paid') return { t: '지급 완료', tone: 'ok' }
+  return { t: DOC_STATUS_LABEL[docStatus(l.doc)] ?? '진행 중', tone: 'wait' }
+}
+
+export function PayrollTab({ canEdit }: { canEdit: boolean }) {
+  const { session } = useAuth()
+  const uid = session?.user.id ?? ''
+  const roles = useRoles()
+  const people = usePeople()
+  const { rows: docs } = useCollection<Doc>('docs')
+  const conf = useDoc<PayrollConf>('config', 'payroll')
+  const [sp, setSp] = useSearchParams()
+
+  const [payOn, setPayOn] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState('')
+  const [err, setErr] = useState('')
+
+  const ym = sp.get('ym') || thisYm()
+  const lines = payrollLines(conf, people, docs, ym)
+  const due = payrollDue(lines)
+  const todo = payrollTodo(lines)
+  const total = payrollTotal(lines)
+  const on = payOn || payOnOf(ym, conf?.day ?? PAY_DAY_DEF)
+  const noAcct = due.filter((l) => l.noAcct)
+  const madeN = due.filter((l) => l.doc).length
+  const paidN = due.filter((l) => l.doc && payState(l.doc) === 'paid').length
+
+  function goYm(next: string) {
+    const q = new URLSearchParams(sp)
+    q.set('ym', next)
+    setSp(q, { replace: true })
+    setPayOn('')
+    setMsg('')
+  }
+
+  /** 아직 안 선 사람 것만 만든다. 문서 id 가 달·사람으로 정해져 있어서
+   *  두 번 눌러도 같은 자리에 다시 쓸 뿐 두 장이 되지 않는다. */
+  async function make() {
+    setErr('')
+    setMsg('')
+    if (!todo.length) return
+    setBusy(true)
+    try {
+      const acc = accountingUids(roles)[0]
+      const ceo = Object.keys(roles).find((u) => roles[u] === 'ceo')
+      for (const l of todo) {
+        await put(
+          'docs',
+          payrollDocId(ym, l.pid),
+          newPayrollBody(l, { ym, payOn: on, uid, accountingUid: acc, ceoUid: ceo }),
+        )
+      }
+      setMsg(
+        `${ymLabel(ym)} 급여 ${todo.length}장을 만들었습니다. ` +
+          '각 문서를 열어 결재를 올려주세요.',
+      )
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : '만들지 못했습니다')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="stack">
+      <section className="card">
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 10,
+            flexWrap: 'wrap',
+            marginBottom: 12,
+          }}
+        >
+          <button className="btn sm" onClick={() => goYm(ymShift(ym, -1))} aria-label="지난달">
+            ◀
+          </button>
+          <h2 style={{ margin: 0 }}>{ymLabel(ym)} 급여</h2>
+          <button className="btn sm" onClick={() => goYm(ymShift(ym, 1))} aria-label="다음달">
+            ▶
+          </button>
+          {ym === thisYm() ? null : (
+            <button className="btn sm" onClick={() => goYm(thisYm())}>
+              이번 달로
+            </button>
+          )}
+        </div>
+
+        <div className="tiles">
+          <Tile k="대상" v={`${due.length}명`} s={due.length ? '' : '명단이 비어 있습니다'} />
+          <Tile k="합계" v={won(total)} />
+          <Tile k="문서" v={`${madeN} / ${due.length}장`} hot={Boolean(todo.length)} />
+          <Tile k="지급" v={`${paidN} / ${due.length}건`} />
+        </div>
+
+        <div className="row2" style={{ marginTop: 14 }}>
+          <div className="field">
+            <label htmlFor="prOn">지급 예정일</label>
+            <input
+              id="prOn"
+              type="date"
+              value={on}
+              onChange={(e) => setPayOn(e.target.value)}
+              disabled={!canEdit}
+            />
+            {/* 25일이 성탄절이라 24일에 보냈다. 빨간날은 ERP 가 모른다 —
+                주말만 당겨 주면 「알아서 해 준다」로 읽혀서 설날을 놓친다. */}
+            <p className="hint" style={{ margin: '6px 0 0' }}>
+              매달 {conf?.day ?? PAY_DAY_DEF}일이 기본입니다. 주말이나 빨간날이면 직접
+              당겨주세요 — 공휴일은 ERP가 모릅니다.
+            </p>
+          </div>
+          <div className="field">
+            <label>문서 만들기</label>
+            <button
+              className="btn primary"
+              onClick={() => void make()}
+              disabled={!canEdit || busy || !todo.length}
+            >
+              {busy
+                ? '만드는 중…'
+                : todo.length
+                  ? `${ymLabel(ym)} 급여 ${todo.length}장 만들기`
+                  : due.length
+                    ? '이번 달 것은 다 만들었습니다'
+                    : '명단이 비어 있습니다'}
+            </button>
+            <p className="hint" style={{ margin: '6px 0 0' }}>
+              작성중으로 섭니다. 올리는 것은 사람이 합니다.
+            </p>
+          </div>
+        </div>
+
+        {noAcct.length ? (
+          <div className="note n-warn">
+            <b>계좌가 없는 사람이 {noAcct.length}명 있습니다</b> —{' '}
+            {noAcct.map((l) => l.name || '(이름 없음)').join(', ')}. 문서는 만들 수 있지만
+            받는 계좌 칸이 빈 채로 굳습니다. <Link to={paths.people()}>명부</Link>에 먼저
+            넣어주세요.
+          </div>
+        ) : null}
+        {msg ? <div className="note n-info">{msg}</div> : null}
+        {err ? <div className="note n-bad">{err}</div> : null}
+      </section>
+
+      <section className="card">
+        <h2>이번 달 명단</h2>
+        {!lines.length ? (
+          <div className="empty" style={{ padding: '24px 8px' }}>
+            월급 받는 사람이 아직 없습니다. 아래에서 넣어주세요.
+          </div>
+        ) : (
+          <div className="scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>이름</th>
+                  <th className="num">월액</th>
+                  <th>받을 곳</th>
+                  <th>문서</th>
+                  <th>전업</th>
+                </tr>
+              </thead>
+              <tbody>
+                {lines.map((l) => {
+                  const s = lineState(l)
+                  return (
+                    <tr key={l.pid} style={l.off || l.gone ? { opacity: 0.55 } : undefined}>
+                      <td>
+                        <b>{l.name || '(이름 없음)'}</b>
+                        {l.off ? <span className="hint"> · 이번 달 거름</span> : null}
+                        {l.gone ? <span className="hint"> · 명부에 없음</span> : null}
+                      </td>
+                      <td className="num" style={{ fontFamily: 'var(--font-num)' }}>
+                        {won(l.amt)}
+                      </td>
+                      <td>
+                        {l.noAcct ? (
+                          <span style={{ color: 'var(--warn)' }}>계좌 없음</span>
+                        ) : (
+                          `${l.bank} ${l.acct}`
+                        )}
+                      </td>
+                      <td>
+                        {l.doc ? (
+                          <Link to={paths.doc(l.doc.id)}>{s.t}</Link>
+                        ) : (
+                          <span style={{ color: 'var(--muted)' }}>{s.t}</span>
+                        )}
+                      </td>
+                      <td style={{ color: 'var(--muted)' }}>
+                        {l.since ? ymLabel(l.since) + '부터' : '—'}
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      {canEdit ? <RosterEdit conf={conf} /> : null}
+    </div>
+  )
+}
+
+/* ── 명단 고치기 ──
+   금액과 이름은 코드에 없다. 저장소가 공개라서 설정에만 둔다. */
+function RosterEdit({ conf }: { conf: PayrollConf | undefined }) {
+  const people = usePeople()
+  const [pid, setPid] = useState('')
+  const [amt, setAmt] = useState('')
+  const [since, setSince] = useState('')
+  const [err, setErr] = useState('')
+
+  const rows = conf?.rows ?? []
+  const onList = new Set(rows.map((r) => r.pid))
+  const pickable = Object.values(people)
+    .filter((p) => !onList.has(p.id))
+    .sort((a, b) => String(a.name ?? '').localeCompare(String(b.name ?? ''), 'ko'))
+
+  async function save(next: PayrollConf) {
+    await put('config', 'payroll', { ...next, updatedAt: new Date().toISOString() })
+  }
+
+  async function add() {
+    const n = Number(amt)
+    if (!pid) {
+      setErr('사람을 골라주세요')
+      return
+    }
+    if (!Number.isFinite(n) || n <= 0) {
+      setErr('월액을 넣어주세요')
+      return
+    }
+    setErr('')
+    await save(setRow(conf, { pid, amt: Math.round(n), ...(since ? { since } : {}) }))
+    setPid('')
+    setAmt('')
+    setSince('')
+  }
+
+  return (
+    <section className="card">
+      <h2>월급 명단</h2>
+      <p className="hint">
+        여기 적힌 사람에게 달마다 월급이 나갑니다. 금액과 이름은 코드에 넣지 않습니다 —
+        저장소가 공개라서입니다. 명단을 고치는 것과 실제로 나가는 것은 다릅니다. 나가는
+        것은 문서를 만들고 대표까지 결재가 끝나야 합니다.
+      </p>
+
+      <div className="row3">
+        <div className="field">
+          <label htmlFor="prWho">사람</label>
+          <select id="prWho" value={pid} onChange={(e) => setPid(e.target.value)}>
+            <option value="">고르세요</option>
+            {pickable.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name || '(이름 없음)'}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="field">
+          <label htmlFor="prAmt">월액</label>
+          <input
+            id="prAmt"
+            type="number"
+            value={amt}
+            onChange={(e) => setAmt(e.target.value)}
+            placeholder="원"
+          />
+        </div>
+        <div className="field">
+          <label htmlFor="prSince">전업 선언한 달</label>
+          <input
+            id="prSince"
+            type="month"
+            value={since}
+            onChange={(e) => setSince(e.target.value)}
+          />
+          <p className="hint" style={{ margin: '6px 0 0' }}>
+            기록용입니다. 언제부터 받았는지를 나중에 찾을 수 있게.
+          </p>
+        </div>
+      </div>
+      {err ? <div className="note n-bad">{err}</div> : null}
+      <div className="actions" style={{ marginTop: 10 }}>
+        <button className="btn" onClick={() => void add()}>
+          명단에 넣기
+        </button>
+      </div>
+
+      {rows.length ? (
+        <div className="scroll" style={{ marginTop: 14 }}>
+          <table>
+            <thead>
+              <tr>
+                <th>이름</th>
+                <th className="num">월액</th>
+                <th>이번 달</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.pid}>
+                  <td>{people[r.pid]?.name || '(명부에 없음)'}</td>
+                  <td className="num">
+                    <input
+                      type="number"
+                      value={r.amt}
+                      aria-label="월액"
+                      style={{ width: 110, textAlign: 'right' }}
+                      onChange={(e) =>
+                        void save(setRow(conf, { pid: r.pid, amt: Number(e.target.value) || 0 }))
+                      }
+                    />
+                  </td>
+                  <td>
+                    <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                      <input
+                        type="checkbox"
+                        checked={!r.off}
+                        onChange={(e) =>
+                          void save(
+                            setRow(conf, { pid: r.pid, amt: r.amt, off: !e.target.checked }),
+                          )
+                        }
+                      />
+                      준다
+                    </label>
+                  </td>
+                  <td style={{ textAlign: 'right' }}>
+                    {/* 빼면 전업 선언한 달도 같이 사라진다. 잠시 안 줄
+                        거면 「준다」를 꺼 두는 쪽이 기록이 남는다. */}
+                    <button
+                      className="btn sm"
+                      onClick={() => {
+                        if (confirm(`${people[r.pid]?.name || '이 사람'}을 명단에서 뺄까요?`)) {
+                          void save(dropRow(conf, r.pid))
+                        }
+                      }}
+                    >
+                      빼기
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : null}
+    </section>
+  )
+}

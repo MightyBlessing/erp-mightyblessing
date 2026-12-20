@@ -10,7 +10,7 @@ import {
   docStatus,
   docTurn,
   DOC_STATUS_LABEL,
-  DOC_KIND_LABEL,
+  docKind,
   type Doc,
 } from '../features/docs/doc'
 import { FORMS, FORM_GROUPS } from '../features/docs/forms'
@@ -241,7 +241,7 @@ export function DocListPage() {
                           {docAmount(d) > 0 ? ` · ${won(docAmount(d))}` : ''}
                         </div>
                       </td>
-                      <td>{DOC_KIND_LABEL[d.type] ?? d.type}</td>
+                      <td>{docKind(d)}</td>
                       <td>{name(d.drafter ?? null)}</td>
                       <td>{name(docTurn(d))}</td>
                       <td>{DOC_STATUS_LABEL[st]}</td>

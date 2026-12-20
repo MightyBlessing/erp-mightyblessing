@@ -15,6 +15,7 @@ export type DocTab = (typeof docTabs)[number]
 
 export const acctTabs = [
   'pay',
+  'payroll',
   'spend',
   'book',
   'evpl',
@@ -53,6 +54,7 @@ export const docTabLabel: Record<DocTab, string> = {
 
 export const acctTabLabel: Record<AcctTab, string> = {
   pay: '지급',
+  payroll: '월급',
   spend: '지출 현황',
   book: '장부',
   evpl: '행사별',

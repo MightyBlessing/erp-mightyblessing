@@ -37,7 +37,7 @@ import {
   isMyTurn,
   canEditNow,
   DOC_STATUS_LABEL,
-  DOC_KIND_LABEL,
+  docKind,
   type Doc,
   type Step,
 } from '../features/docs/doc'
@@ -335,7 +335,7 @@ export function DocPage({ edit = false }: { edit?: boolean }) {
       <div className="stack" style={{ minWidth: 0 }}>
         <section className="card">
           <div style={{ fontSize: 12.5, color: 'var(--muted)' }}>
-            {DOC_KIND_LABEL[d.type] ?? d.type}
+            {docKind(d)}
           </div>
           <div style={{ fontSize: 21, fontWeight: 700, margin: '2px 0 10px' }}>
             {cur.title || '(제목 없음)'}

@@ -7,9 +7,9 @@
    칸(#printroot)에 이 HTML 을 그대로 꽂아 놓고 높이를 재서 장을
    나눈다 (paginate). 문자열이어야 그 길이 하나로 끝난다. */
 
-import { esc, num, won, ymd } from '../format'
+import { esc, num, won, ymd, ymLabel } from '../format'
 import { applySchema, isApply, leaveDays } from './apply'
-import { docStatus, DOC_KIND_LABEL, type Doc, type Step } from './doc'
+import { docStatus, docKind, PAYROLL_FORM, type Doc, type Step } from './doc'
 import logoFallback from '../../assets/logo.png'
 
 /* ── 어떻게 결제했는가 ──
@@ -198,9 +198,14 @@ export function expensePreview(d: Doc, ctx: PreviewCtx): string {
     )
     .join('')
   const evName = d.eventId && ctx.eventName ? ctx.eventName(String(d.eventId)) : ''
+  const pay = d.form === PAYROLL_FORM
   return (
     '<div class="doc">' +
-    docHead('지 출 결 의 서', ctx) +
+    /* 월급도 지출결의서를 타고 가지만, 종이에까지 「지출결의서」라고
+       찍히면 묶어 둔 서류철에서 한 달치 월급과 밥값이 구분되지 않는다.
+       「급여명세서」는 근로기준법이 근로자에게 주라고 정한 다른 서류라
+       그 이름은 쓰지 않는다 — 이건 결재받아 돈을 내보내는 종이다. */
+    docHead(pay ? '급 여 지 급 서' : '지 출 결 의 서', ctx) +
     '<hr>' +
     signBox(d, ctx) +
     '<div class="to"><b>문서번호</b>' + esc(d.no || '—') + '</div>' +
@@ -212,7 +217,11 @@ export function expensePreview(d: Doc, ctx: PreviewCtx): string {
        종이만 보고는 알 수 없다. */
     '<div class="to"><b>기　안　자</b>' +
     esc(d.drafter ? ctx.nameOf(String(d.drafter)) || '—' : '—') + '</div>' +
-    '<div class="to"><b>행　　사</b>' + esc(evName || '—') + '</div>' +
+    /* 월급에는 행사가 없다. 빈 칸으로 두면 「행사를 안 적었나」로
+       읽힌다 — 그 자리에 어느 달치인지를 적는다. */
+    (pay
+      ? '<div class="to"><b>귀　속　월</b>' + esc(ymLabel(String(d.ym ?? ''))) + '</div>'
+      : '<div class="to"><b>행　　사</b>' + esc(evName || '—') + '</div>') +
     '<div class="to"><b>계정과목</b>' + esc(d.account || '—') + '</div>' +
     '<div class="to"><b>지급수단</b>' + esc(METHODS[String(d.method ?? '')] || '—') + '</div>' +
     '<div class="to"><b>받는사람</b>' + esc(d.payee || '—') +
@@ -266,7 +275,7 @@ export function applyPreview(d: Doc, ctx: PreviewCtx): string {
     '<hr>' +
     signBox(d, ctx) +
     '<h1 style="text-align:center;font-size:19px;margin:18px 0 6px">' +
-    esc(DOC_KIND_LABEL[d.type] || '') + '</h1>' +
+    esc(docKind(d)) + '</h1>' +
     '<p style="text-align:center;color:#666;font-size:12.5px;margin:0 0 16px">' +
     esc(d.no || '') + (d.date ? ' · ' + esc(d.date) : '') + '</p>' +
     '<table style="width:100%;border-collapse:collapse" class="prev">' +

@@ -3,6 +3,7 @@ import { useAuth } from '../services/auth'
 import { useRoles } from '../hooks/useOrg'
 import { acctTabs, paths, type AcctTab } from '../routes/paths'
 import { PayTab } from '../features/acct/PayTab'
+import { PayrollTab } from '../features/payroll/PayrollTab'
 import { SpendTab } from '../features/acct/SpendTab'
 import { BookTab } from '../features/acct/BookTab'
 import { EvPlTab } from '../features/acct/EvPlTab'
@@ -30,6 +31,7 @@ export function AcctPage() {
   return (
     <div className="stack">
       {t === 'pay' ? <PayTab /> : null}
+      {t === 'payroll' ? <PayrollTab canEdit={canEdit} /> : null}
       {t === 'spend' ? <SpendTab /> : null}
       {t === 'book' ? <BookTab canEdit={canEdit} /> : null}
       {t === 'evpl' ? <EvPlTab /> : null}

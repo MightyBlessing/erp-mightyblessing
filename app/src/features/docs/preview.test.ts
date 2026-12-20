@@ -193,3 +193,34 @@ describe('파일 이름', () => {
     expect(nm).not.toMatch(/[\\/:*?"<>|]/)
   })
 })
+
+/* 월급은 지출결의서를 타고 가지만 종이는 달라야 한다. 서류철에서
+   한 달치 월급과 밥값이 같은 이름으로 쌓이면 나중에 못 가른다. */
+describe('급여 종이', () => {
+  const pr = () =>
+    doc({
+      type: 'expense',
+      form: 'payroll',
+      ym: '2026-12',
+      account: '인건비',
+      payee: '이팀원',
+      items: [{ name: '2026년 12월 급여', qty: 1, price: 1000, note: '' }],
+    })
+
+  it('종이 이름이 급여 지급서다', () => {
+    const h = expensePreview(pr(), ctx)
+    expect(h).toContain('급 여 지 급 서')
+    expect(h).not.toContain('지 출 결 의 서')
+  })
+  it('행사 칸 대신 귀속월이 찍힌다', () => {
+    const h = expensePreview(pr(), ctx)
+    expect(h).toContain('귀　속　월')
+    expect(h).toContain('2026년 12월')
+    expect(h).not.toContain('행　　사')
+  })
+  it('보통 지출결의서는 그대로 지출결의서다', () => {
+    const h = expensePreview(doc({ type: 'expense', payee: '김가게' }), ctx)
+    expect(h).toContain('지 출 결 의 서')
+    expect(h).toContain('행　　사')
+  })
+})

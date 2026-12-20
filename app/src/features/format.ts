@@ -56,6 +56,13 @@ export function ymdhm(v: unknown): string {
   )
 }
 
+/** 'YYYY-MM' → '2026년 12월'. 모양이 아니면 받은 것을 그대로 돌려준다. */
+export function ymLabel(ym: unknown): string {
+  const m = /^(\d{4})-(\d{2})$/.exec(String(ym ?? ''))
+  if (!m) return String(ym ?? '')
+  return `${m[1]}년 ${Number(m[2])}월`
+}
+
 /** 담아둔 값에서 날짜만. 시각이 붙어 있으면 이 컴퓨터 시간으로 바꿔서 끊는다.
  *  toISOString() 을 그냥 자르면 한국에서 새벽 0~9시에 「오늘」이 어제가 된다. */
 export function ymd(v: unknown): string {

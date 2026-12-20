@@ -4,7 +4,7 @@
 
    글 짓는 건 전부 여기(순수 함수)에 있고, 보내는 건 send.ts 다. */
 
-import { DOC_KIND_LABEL, type Doc } from '../docs/doc'
+import { docKind, type Doc } from '../docs/doc'
 import { applySchema, isApply, leaveDays } from '../docs/apply'
 import { expTotal } from '../docs/preview'
 import { num, won, today } from '../format'
@@ -83,7 +83,7 @@ export function docSay(
   ctx: DocSayCtx,
   sl: SlackConf,
 ): { kind: SlackKind; say: Say } | null {
-  const kindName = DOC_KIND_LABEL[d.type] ?? '문서'
+  const kindName = docKind(d) || '문서'
   const who = ctx.nameOf(d.drafter ?? '')
   const rows = docRows(d, ctx.nameOf)
   const waiting = waitingUids(d)
