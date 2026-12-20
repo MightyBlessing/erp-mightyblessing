@@ -1,2 +1,5 @@
 .DS_Store
 node_modules/
+
+# supabase CLI 가 만드는 임시 상태 (연결한 프로젝트 등)
+supabase/.temp/
