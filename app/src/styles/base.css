@@ -101,13 +101,6 @@
   .rail .badge{margin-left:auto; background:var(--bad); color:#fff; font-size:10.5px; font-weight:700;
     border-radius:999px; padding:1px 6px; font-family:var(--font-num)}
   .rail .foot{margin-top:auto; padding:14px 18px; border-top:1px solid var(--line); font-size:11.5px; color:var(--faint)}
-  @media (max-width:900px){
-    .rail{height:auto; position:sticky; top:0; z-index:20}
-    .rail .logo{padding:12px 16px 8px}
-    .rail nav{flex-direction:row; overflow-x:auto; padding:0 10px 10px; gap:4px}
-  .rail nav button,.rail nav a{width:auto; white-space:nowrap}
-    .rail .foot{display:none}
-  }
 
   /* ---- content ---- */
   .main{min-width:0; display:flex; flex-direction:column}
@@ -587,6 +580,28 @@
   .rail a, .navsub a, .tabs a{text-decoration:none}
   .rail a{width:100%; box-sizing:border-box}
   .rail .logo{display:block; text-decoration:none}
+
+  /* ─── 좁은 화면의 메뉴 ───
+     메뉴를 가로로 늘어놓고 하위 항목을 그 밑에 펼쳤더니, 하위가 많은
+     회계·재무에서는 메뉴가 화면 절반을 덮은 채 따라다녔다.
+     평소에는 한 줄만 남기고 누를 때 본문 위로 내려온다.
+     위의 .rail 규칙들을 덮어야 해서 그 뒤에 둔다. */
+  .rail .menubtn,.railshade{display:none}
+  @media (max-width:900px){
+    .rail{height:auto; z-index:20; flex-direction:row; align-items:center;
+      border-right:0; border-bottom:1px solid var(--line)}
+    .rail .logo{width:auto; padding:10px 16px}
+    .rail .logo img{width:96px; margin-bottom:0}
+    .rail .logo small,.rail .foot{display:none}
+    .rail .menubtn{display:flex; width:auto; min-height:40px; margin:0 12px 0 auto; padding:8px 14px;
+      border:1px solid var(--line); background:var(--card); color:var(--ink); font-weight:600}
+    .rail nav{display:none; position:absolute; top:100%; left:0; right:0;
+      max-height:calc(100dvh - 72px - env(safe-area-inset-top,0px)); padding:4px 10px 14px;
+      background:var(--rail); border-bottom:1px solid var(--line); box-shadow:var(--shadow)}
+    .rail.open nav{display:flex}
+    .rail nav a{padding-top:11px; padding-bottom:11px}
+    .railshade{display:block; position:fixed; inset:0; z-index:19; background:rgba(18,18,26,.32)}
+  }
 
 
   /* 걸러내기 줄에 놓인 고르개는 제 몫만 차지한다.

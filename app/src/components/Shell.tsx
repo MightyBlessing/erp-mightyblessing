@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react'
 import { NavLink, Outlet, useLocation } from 'react-router-dom'
 import { Icon } from './Icon'
 import { Bell } from './Bell'
@@ -9,14 +10,15 @@ import { useJoinAnnounce } from '../hooks/useNotif'
 import type { MbDoc } from '../types/db'
 import logo from '../assets/logo.png'
 
+/* sub 는 하위 항목이 있는 메뉴다 (SubNav 와 짝이 맞아야 한다). */
 const NAV = [
   { k: 'dash', t: '대시보드', to: paths.dash(), grp: '내 업무' },
-  { k: 'docs', t: '전자결재', to: paths.docs() },
-  { k: 'acct', t: '회계·재무', to: paths.acct() },
+  { k: 'docs', t: '전자결재', to: paths.docs(), sub: true },
+  { k: 'acct', t: '회계·재무', to: paths.acct(), sub: true },
   { k: 'settle', t: '행사', to: paths.settles() },
-  { k: 'report', t: '보고서', to: paths.report() },
-  { k: 'roles', t: '사용자·권한', to: paths.roles() },
-  { k: 'conf', t: '시스템 설정', to: paths.conf() },
+  { k: 'report', t: '보고서', to: paths.report(), sub: true },
+  { k: 'roles', t: '사용자·권한', to: paths.roles(), sub: true },
+  { k: 'conf', t: '시스템 설정', to: paths.conf(), sub: true },
 ] as const
 
 const TITLE: Record<string, string> = {
@@ -69,13 +71,42 @@ export function Shell() {
   // 결재할 문서 수. 메뉴 옆 숫자는 이것 하나만 늘 보여준다.
   const todo = docs.filter((d) => d.status === 'progress').length
 
+  /* 좁은 화면에서만 쓰는 여닫이. 넓은 화면에서는 단추가 안 보이고
+     메뉴가 늘 펴져 있어 이 값이 아무 일도 하지 않는다. */
+  const [open, setOpen] = useState(false)
+  useEffect(() => {
+    if (!open) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [open])
+
   return (
     <div className="shell">
-      <aside className="rail">
-        <NavLink className="logo" to={paths.dash()} title="대시보드로">
+      {open ? <div className="railshade" onClick={() => setOpen(false)} /> : null}
+      <aside className={open ? 'rail open' : 'rail'}>
+        <NavLink
+          className="logo"
+          to={paths.dash()}
+          title="대시보드로"
+          onClick={() => setOpen(false)}
+        >
           <img src={logo} alt="마이티블레싱" />
           <small>업무관리시스템</small>
         </NavLink>
+
+        <button
+          type="button"
+          className="menubtn"
+          aria-expanded={open}
+          aria-controls="nav"
+          onClick={() => setOpen(!open)}
+        >
+          {open ? '닫기' : '메뉴'}
+          {!open && todo ? <span className="badge">{todo}</span> : null}
+        </button>
 
         <nav id="nav">
           {NAV.map((x) => (
@@ -85,6 +116,9 @@ export function Shell() {
                 to={x.to}
                 end={x.k === 'dash'}
                 aria-current={section === x.k ? 'true' : 'false'}
+                /* 하위가 있으면 열어 둔다. 닫아 버리면 하위를 고르러
+                   메뉴를 한 번 더 열어야 한다. */
+                onClick={() => setOpen('sub' in x)}
               >
                 <span className="ic">
                   <Icon name={x.k} />
@@ -95,7 +129,11 @@ export function Shell() {
 
               {/* 하위는 그 자리에 들어가 있을 때만 펼친다. 늘 펼쳐두면
                   메뉴가 길어져서 아래쪽 「시스템 설정」이 화면 밖으로 밀린다. */}
-              {section === x.k ? <SubNav section={x.k} /> : null}
+              {section === x.k ? (
+                <div onClick={() => setOpen(false)}>
+                  <SubNav section={x.k} />
+                </div>
+              ) : null}
             </div>
           ))}
         </nav>
