@@ -82,6 +82,8 @@ export function Bell() {
                      아무 데도 안 갔다 — 읽고 나서 손으로 찾아가야 했다. */
                   else if (n.go?.v === 'settle' && n.go.uid) {
                     nav(paths.settle(n.go.uid))
+                  } else if (n.go?.v === 'payroll') {
+                    nav(paths.acct('payroll', { ym: n.go.uid }))
                   }
                 }}
               >

@@ -38,6 +38,7 @@ import {
   canEditNow,
   DOC_STATUS_LABEL,
   docKind,
+  PAYROLL_FORM,
   type Doc,
   type Step,
 } from '../features/docs/doc'
@@ -443,6 +444,15 @@ export function DocPage({ edit = false }: { edit?: boolean }) {
       <aside className="stack evside">
         <section className="card">
           <h2>결재선</h2>
+          {/* 알림을 타고 한 장으로 들어온 사람이 나머지를 하나씩 찾아
+              열지 않게. */}
+          {d.form === PAYROLL_FORM ? (
+            <p className="hint">
+              <Link to={paths.acct('payroll', { ym: String(d.ym ?? '') })}>
+                이 달 급여 한 번에 처리하기
+              </Link>
+            </p>
+          ) : null}
           {!steps.length ? (
             <div className="note n-info" style={{ fontSize: 12.5 }}>
               결재선이 아직 없습니다. 결재선을 넣어야 올릴 수 있습니다.

@@ -3,10 +3,9 @@
    새로 짤 일이 아니라, 명단을 한 번 적어 두고 달마다 「만들기」를
    누르는 자리다.
 
-   만들어진 것은 지출결의서다. 그래서 여기서 결재하거나 지급하지
-   않는다 — 그건 문서를 열고 금액과 받는 사람을 눈으로 본 뒤에 하는
-   일이고, 쓰던 화면이 이미 있다. 여기는 「이번 달 것이 다 섰는가」만
-   답한다. */
+   만들어진 것은 사람마다 한 장씩인 지출결의서다. 처음에는 결재와
+   지급을 문서마다 열어서 하게 뒀는데, 사람 수만큼 같은 일을 되풀이하게
+   됐다 (2026-12-22, 현빈님 지적). 그래서 PayrollBatch 가 한 번에 한다. */
 
 import { useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
@@ -19,6 +18,8 @@ import { DOC_STATUS_LABEL, docStatus, type Doc } from '../docs/doc'
 import { accountingUids } from '../docs/line'
 import { payState } from '../acct/pay'
 import { won } from '../format'
+import { expTotal } from '../docs/preview'
+import { PayrollBatch } from './PayrollBatch'
 import {
   dropRow,
   newPayrollBody,
@@ -73,7 +74,10 @@ export function PayrollTab({ canEdit }: { canEdit: boolean }) {
   const due = payrollDue(lines)
   const todo = payrollTodo(lines)
   const total = payrollTotal(lines)
-  const on = payOn || payOnOf(ym, conf?.day ?? PAY_DAY_DEF)
+  /* 이미 만든 문서가 있으면 거기 적힌 날이 먼저다. 기본값으로 돌아가면
+     당겨서 만든 달이 화면에서만 다시 25일로 보인다. */
+  const madeOn = String(due.find((l) => l.doc)?.doc?.dueDate ?? '')
+  const on = payOn || madeOn || payOnOf(ym, conf?.day ?? PAY_DAY_DEF)
   const noAcct = due.filter((l) => l.noAcct)
   const madeN = due.filter((l) => l.doc).length
   const paidN = due.filter((l) => l.doc && payState(l.doc) === 'paid').length
@@ -105,7 +109,7 @@ export function PayrollTab({ canEdit }: { canEdit: boolean }) {
       }
       setMsg(
         `${ymLabel(ym)} 급여 ${todo.length}장을 만들었습니다. ` +
-          '각 문서를 열어 결재를 올려주세요.',
+          '아래에서 한 번에 결재를 올려주세요.',
       )
     } catch (e) {
       setErr(e instanceof Error ? e.message : '만들지 못했습니다')
@@ -197,6 +201,9 @@ export function PayrollTab({ canEdit }: { canEdit: boolean }) {
         {err ? <div className="note n-bad">{err}</div> : null}
       </section>
 
+      {/* 달을 옮기면 펼쳐 둔 확인 칸도 닫는다. */}
+      <PayrollBatch key={ym} ym={ym} docs={due.flatMap((l) => (l.doc ? [l.doc] : []))} />
+
       <section className="card">
         <h2>이번 달 명단</h2>
         {!lines.length ? (
@@ -227,6 +234,13 @@ export function PayrollTab({ canEdit }: { canEdit: boolean }) {
                       </td>
                       <td className="num" style={{ fontFamily: 'var(--font-num)' }}>
                         {won(l.amt)}
+                        {/* 문서를 만든 뒤 명단을 고치면 둘이 갈린다.
+                            나가는 돈은 문서에 적힌 쪽이다. */}
+                        {l.doc && expTotal(l.doc) !== l.amt ? (
+                          <div style={{ color: 'var(--warn)', fontSize: 12 }}>
+                            문서에는 {won(expTotal(l.doc))}
+                          </div>
+                        ) : null}
                       </td>
                       <td>
                         {l.noAcct ? (

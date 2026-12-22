@@ -116,6 +116,7 @@ export const paths = {
     tab: AcctTab = 'pay',
     q?: {
       month?: string
+      ym?: string
       bank?: string
       biz?: string
       q?: string
