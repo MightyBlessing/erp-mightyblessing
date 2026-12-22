@@ -353,6 +353,28 @@
   .cuttag{font-size:11px;color:var(--warn);margin-top:2px;font-weight:600}
     .ceotag{margin-top:2px; font-size:10.5px; color:var(--accent-ink); white-space:nowrap}
   .chk{width:16px; height:16px; accent-color:var(--accent)}
+  /* ─── 월급 ───
+     표를 카드 폭만큼 늘이면 이름과 금액이 화면 양 끝으로 갈라져
+     누구 돈인지 눈으로 따라가야 한다. 폭을 묶어 한눈에 들어오게 둔다. */
+  .ptable{max-width:900px}
+  .ptable.narrow{max-width:560px}
+  .ptable td{vertical-align:middle; white-space:nowrap}
+  .ptable td.num + td,.ptable th.num + th{padding-left:32px}
+  .proster{list-style:none; margin:0; padding:0; max-width:560px}
+  .proster li{display:flex; align-items:center; gap:16px; padding:10px 0; border-bottom:1px solid var(--line)}
+  .proster li:last-child{border-bottom:0}
+  .proster .who{flex:1 1 auto; min-width:0; font-size:14px}
+  .proster .who small{display:block; margin-top:2px; font-size:11.5px; color:var(--muted)}
+  .proster .amt{display:flex; align-items:center; gap:6px; font-size:13px; color:var(--muted)}
+  .proster .amt input{width:120px; text-align:right; font-family:var(--font-num); font-variant-numeric:tabular-nums}
+  .proster .give{display:flex; align-items:center; gap:6px; font-size:13px; white-space:nowrap; cursor:pointer}
+  .proster .btn{flex:0 0 auto}
+  .proster li.off .who,.proster li.off .amt{opacity:.5}
+  @media(max-width:560px){
+    .proster li{flex-wrap:wrap; gap:8px 14px}
+    .proster .who{flex-basis:100%}
+    .proster .btn{margin-left:auto}
+  }
   .del{border:0; background:transparent; color:var(--muted); cursor:pointer; font-size:15px; padding:0 4px}
 
   /* 작성 화면 안의 작은 소제목. 카드 안에서 묶음을 끊어주는 자리라

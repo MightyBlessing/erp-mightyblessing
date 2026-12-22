@@ -33,7 +33,7 @@ type Ask = 'submit' | 'approve' | 'pay' | null
 function List({ docs }: { docs: Doc[] }) {
   return (
     <div className="scroll" style={{ margin: '10px 0' }}>
-      <table>
+      <table className="ptable narrow">
         <tbody>
           {docs.map((d) => (
             <tr key={d.id}>

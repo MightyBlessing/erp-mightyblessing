@@ -49,10 +49,11 @@ function Tile({ k, v, s, hot }: { k: string; v: string; s?: string; hot?: boolea
 }
 
 /** 한 줄이 지금 어디까지 왔는가. 문서가 없으면 아직 안 선 것이다. */
-function lineState(l: PayrollLine): { t: string; tone: '' | 'ok' | 'wait' } {
-  if (!l.doc) return { t: '아직 안 만듦', tone: '' }
-  if (payState(l.doc) === 'paid') return { t: '지급 완료', tone: 'ok' }
-  return { t: DOC_STATUS_LABEL[docStatus(l.doc)] ?? '진행 중', tone: 'wait' }
+function lineState(l: PayrollLine): { t: string; pill: string } {
+  if (!l.doc) return { t: '아직 안 만듦', pill: 'draft' }
+  if (payState(l.doc) === 'paid') return { t: '지급 완료', pill: 'paid' }
+  const st = docStatus(l.doc)
+  return { t: DOC_STATUS_LABEL[st] ?? '진행 중', pill: st }
 }
 
 export function PayrollTab({ canEdit }: { canEdit: boolean }) {
@@ -212,7 +213,7 @@ export function PayrollTab({ canEdit }: { canEdit: boolean }) {
           </div>
         ) : (
           <div className="scroll">
-            <table>
+            <table className="ptable">
               <thead>
                 <tr>
                   <th>이름</th>
@@ -251,7 +252,13 @@ export function PayrollTab({ canEdit }: { canEdit: boolean }) {
                       </td>
                       <td>
                         {l.doc ? (
-                          <Link to={paths.doc(l.doc.id)}>{s.t}</Link>
+                          <Link
+                            className={`pill p-${s.pill}`}
+                            style={{ textDecoration: 'none' }}
+                            to={paths.doc(l.doc.id)}
+                          >
+                            {s.t}
+                          </Link>
                         ) : (
                           <span style={{ color: 'var(--muted)' }}>{s.t}</span>
                         )}
@@ -270,6 +277,45 @@ export function PayrollTab({ canEdit }: { canEdit: boolean }) {
 
       {canEdit ? <RosterEdit conf={conf} /> : null}
     </div>
+  )
+}
+
+/** 월액 한 칸. 치는 동안은 여기서만 들고 있다가 칸을 벗어나거나 엔터를
+ *  칠 때 한 번 저장한다. 글자마다 저장하면 고치려고 지운 순간 0원이
+ *  명단에 적힌다. 비었거나 0이면 저장하지 않고 원래 값으로 돌린다. */
+function AmtInput({
+  value,
+  label,
+  onSave,
+}: {
+  value: number
+  label: string
+  onSave: (n: number) => void
+}) {
+  const [draft, setDraft] = useState<string | null>(null)
+
+  function commit() {
+    if (draft === null) return
+    const n = Number(draft)
+    if (n > 0 && n !== value) onSave(n)
+    setDraft(null)
+  }
+
+  const shown = draft === null ? String(value) : draft
+  return (
+    <span className="amt">
+      <input
+        inputMode="numeric"
+        aria-label={label}
+        value={shown ? Number(shown).toLocaleString('ko-KR') : ''}
+        onChange={(e) => setDraft(e.target.value.replace(/\D/g, ''))}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && !e.nativeEvent.isComposing) e.currentTarget.blur()
+        }}
+      />
+      원
+    </span>
   )
 }
 
@@ -318,6 +364,50 @@ function RosterEdit({ conf }: { conf: PayrollConf | undefined }) {
         것은 문서를 만들고 대표까지 결재가 끝나야 합니다.
       </p>
 
+      {rows.length ? (
+        <ul className="proster">
+          {rows.map((r) => {
+            const name = people[r.pid]?.name || '(명부에 없음)'
+            return (
+              <li key={r.pid} className={r.off ? 'off' : undefined}>
+                <div className="who">
+                  <b>{name}</b>
+                  {r.since ? <small>{ymLabel(r.since)}부터</small> : null}
+                </div>
+                <AmtInput
+                  value={r.amt}
+                  label={`${name} 월액`}
+                  onSave={(n) => void save(setRow(conf, { pid: r.pid, amt: n }))}
+                />
+                <label className="give">
+                  <input
+                    className="chk"
+                    type="checkbox"
+                    checked={!r.off}
+                    onChange={(e) =>
+                      void save(setRow(conf, { pid: r.pid, amt: r.amt, off: !e.target.checked }))
+                    }
+                  />
+                  지급
+                </label>
+                {/* 빼면 전업 선언한 달도 같이 사라진다. 잠시 안 줄
+                    거면 「지급」을 꺼 두는 쪽이 기록이 남는다. */}
+                <button
+                  className="btn sm"
+                  aria-label={`${name} 명단에서 빼기`}
+                  onClick={() => {
+                    if (confirm(`${name}님을 명단에서 뺄까요?`)) void save(dropRow(conf, r.pid))
+                  }}
+                >
+                  빼기
+                </button>
+              </li>
+            )
+          })}
+        </ul>
+      ) : null}
+
+      <h3 className="edh">사람 넣기</h3>
       <div className="row3">
         <div className="field">
           <label htmlFor="prWho">사람</label>
@@ -360,66 +450,6 @@ function RosterEdit({ conf }: { conf: PayrollConf | undefined }) {
         </button>
       </div>
 
-      {rows.length ? (
-        <div className="scroll" style={{ marginTop: 14 }}>
-          <table>
-            <thead>
-              <tr>
-                <th>이름</th>
-                <th className="num">월액</th>
-                <th>이번 달</th>
-                <th />
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((r) => (
-                <tr key={r.pid}>
-                  <td>{people[r.pid]?.name || '(명부에 없음)'}</td>
-                  <td className="num">
-                    <input
-                      type="number"
-                      value={r.amt}
-                      aria-label="월액"
-                      style={{ width: 110, textAlign: 'right' }}
-                      onChange={(e) =>
-                        void save(setRow(conf, { pid: r.pid, amt: Number(e.target.value) || 0 }))
-                      }
-                    />
-                  </td>
-                  <td>
-                    <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                      <input
-                        type="checkbox"
-                        checked={!r.off}
-                        onChange={(e) =>
-                          void save(
-                            setRow(conf, { pid: r.pid, amt: r.amt, off: !e.target.checked }),
-                          )
-                        }
-                      />
-                      준다
-                    </label>
-                  </td>
-                  <td style={{ textAlign: 'right' }}>
-                    {/* 빼면 전업 선언한 달도 같이 사라진다. 잠시 안 줄
-                        거면 「준다」를 꺼 두는 쪽이 기록이 남는다. */}
-                    <button
-                      className="btn sm"
-                      onClick={() => {
-                        if (confirm(`${people[r.pid]?.name || '이 사람'}을 명단에서 뺄까요?`)) {
-                          void save(dropRow(conf, r.pid))
-                        }
-                      }}
-                    >
-                      빼기
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      ) : null}
     </section>
   )
 }
